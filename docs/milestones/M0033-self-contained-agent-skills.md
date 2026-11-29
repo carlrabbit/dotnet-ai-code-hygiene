@@ -1,7 +1,7 @@
 # Milestone — M0033: Self-Contained Agent Skills for Workbench CLIs
 
 **ID:** M0033  
-**State:** ready  
+**State:** implementation complete; awaiting review  
 **Type:** feature  
 **Planning base:** `main` at `27c39e61a9c47f8c81d6b1839d12678fb1efd488`  
 **Methodology:** repository-pinned **Agentic Project Guides 1.1.1**, tag `v1.1.1`, peeled upstream commit `29589dc860a57b077a619a52cfe33f9f933713b8`, fully vendored under `.guide/system/`; project `docs/PROJECT-GUIDANCE.md`
@@ -124,4 +124,18 @@ Use a separate implementation branch based on the **exact accepted planning comm
 
 ## Completion note (implementer fills after delivery)
 
-<Delivered skill show/sync behavior across all three tools, focused test and local-package outcomes, known limitations, and deferred release qualification.>
+**Delivered.** `dotnet autoformat`, `dotnet hygiene` and `agenttrace` each expose `skill show` (exact embedded canonical `SKILL.md` bytes to stdout, read-only) and `skill sync --target <skills-root> [--force]` (explicit, ownership-checked creation or update of `<root>/<skill-name>/`). The canonical skills are `dotnet-autoformat`, `dotnet-hygiene` and `dotnet-agenttrace`. Shared mechanics live in `src/DotNetAiWorkbench.AgentSkills/`, imported as shared source so no package identity or dependency changes. Ownership is a per-skill `.workbench-skill.json` with a SHA-256 of the installed `SKILL.md`.
+
+**Focused verification (this implementation):**
+- `tests/DotNetAiWorkbench.AgentSkills.Tests`: 13 of 13 passed. Covers frontmatter, idempotence, adoption, conflict and scoped `--force`, invalid and colliding targets, junction and symbolic-link redirection, staging recovery, CLI `show` byte parity from a non-repository directory, relative and absolute `sync`, coexistence of three skills, Git non-mutation in a dirty repository, and help/routing.
+- Existing focused suites: Autoformat `eng/autoformat/validate.ps1` (35 of 35), AgentTrace test project (12 of 12), Hygiene `CliProcessTests/RootHelpListsAllReservedCommands` (1 of 1).
+- Local package: `dotnet pack` of AgentTrace, installed from a scratch feed into a separate tool path. The installed `agenttrace` reproduced the canonical bytes for `skill show`, and `skill sync` created then reported `unchanged`, from an unrelated directory.
+
+**Known limitations:**
+- Ownership detects local edits; it is not authentication. A user who edits both `SKILL.md` and its manifest bypasses detection, by design.
+- The target root itself may be a link, because the caller names it explicitly. Redirection is refused at the skill directory and its managed files.
+- Concurrent syncs to the same skill directory are not coordinated; the last atomic replacement wins.
+- An update interrupted between the two managed writes can leave the new `SKILL.md` with the previous ownership record. The next sync sees canonical content and reports `updated`, repairing only the record. An interrupted first install leaves either staging leftovers, which the next sync removes, or a canonical `SKILL.md` without a record, which the next sync adopts.
+- Installing into a folder that already holds an unowned same-name skill requires explicit `--force`, which replaces that skill's two managed files only.
+
+**Deferred release qualification:** installed-consumer matrix for all three packages (Autoformat and Hygiene installs were not run), registry or feed publication, historical package upgrade behavior, platforms beyond documented Windows 11, and the full `eng/validate.ps1` and release validators. These were not run because the milestone excludes them from implementation acceptance.

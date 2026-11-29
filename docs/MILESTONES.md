@@ -237,7 +237,7 @@ Primary milestone: `docs/milestones/M0032-agent-cli-session-tracing.md`.
 Planner-seeded ledger: `.execution/M0032-agent-cli-session-tracing.md`.
 
 ## M0033 — Self-Contained Agent Skills for Workbench CLIs
-**State:** ready for implementation
+**State:** implementation complete; awaiting review
 **Mode:** AI-executed; no formal human acceptance gate
 
 Bundle a portable, canonical Agent Skills `SKILL.md` within each current independent CLI (Autoformat, transitional Hygiene and AgentTrace). Every application exposes a read-only `skill show` stdout mode and an explicit `skill sync --target <skills-root> [--force]` to create/update its named local skill folder. Synchronization is idempotent and uses an ownership fingerprint to prevent overwriting local edits or unrelated skills. The same canonical bytes serve both modes and remain available from the compiled standalone tool. No separate skill repositories, registries, agent-specific plugins or background synchronization.
