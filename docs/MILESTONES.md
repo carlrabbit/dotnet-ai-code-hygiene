@@ -248,10 +248,10 @@ Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
 ## M0034 — Two-Repository Autoformat Review Experiments
-**State:** AWAITING HUMAN REVIEW — both experimental Draft PRs published (yadg#26, workbench#49); owner decision required before closure  
+**State:** first owner-authorized correction underway — initial Draft experiments published (yadg#26, workbench#49), refreshed output and final owner review pending  
 **Mode:** AI-executed investigation; two disposable target PRs left open and unmerged
 
-Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The project owner uses inline/general PR comments to identify optional corrections; the executor publishes evidence and stops at `AWAITING HUMAN REVIEW` until the owner decides what (if anything) to include. No automatic formatter fixes, repeat runs, test suite, or release qualification.
+Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The initial experiments are complete. On 2026-11-29 the owner explicitly authorized a first bounded correction: nullable-safe var modernization, SDK-based expansion of compact statements/blocks and safe owned-policy upgrades, correct member and nested-expression layout, avoidance of redundant `init` project scans, and focused verification. The implementer will append regenerated raw output to the **same** two Draft experiment PRs and run a diagnostic build of each, then request review again. No additional speculative rule families, broad tests or release qualification.
 
 Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.  
 Planner-seeded ledger: `.execution/M0034-two-repo-autoformat-review-experiments.md`.
