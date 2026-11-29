@@ -202,6 +202,54 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // Policy (CORR-02): a valid previous block whose owned lines are in a different order is still the exact previous
+    // revision (same keys and values); the upgrade keeps its existing lines and appends only the missing fixed keys.
+    [Test]
+    public async Task ReorderedPreviousManagedBlockIsUpgradedKeepingItsExistingLines()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string config = Path.Combine(root, ".editorconfig");
+            const string reordered = """
+                root = true
+
+                # autoformat profile:begin
+                [*.cs]
+                indent_style = space
+                indent_size = 4
+                dotnet_sort_system_directives_first = true
+                dotnet_separate_import_directive_groups = false
+                csharp_prefer_braces = true
+                dotnet_diagnostic.IDE0011.severity = error
+                csharp_preferred_modifier_order = public,private,protected,internal,file,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,required,volatile,async
+                dotnet_style_require_accessibility_modifiers = always
+                dotnet_diagnostic.IDE0040.severity = error
+                csharp_style_implicit_object_creation_when_type_is_apparent = true
+                csharp_prefer_simple_default_expression = true
+                dotnet_style_coalesce_expression = true
+                dotnet_style_prefer_inferred_tuple_names = true
+                dotnet_style_prefer_inferred_anonymous_type_member_names = true
+                dotnet_diagnostic.IDE0005.severity = warning
+                dotnet_diagnostic.IDE0004.severity = warning
+                dotnet_diagnostic.IDE0034.severity = warning
+                dotnet_diagnostic.IDE0036.severity = warning
+                dotnet_diagnostic.IDE0037.severity = warning
+                dotnet_diagnostic.IDE0090.severity = warning
+                # autoformat profile:end
+
+                """;
+            File.WriteAllText(config, reordered);
+
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
+            string upgraded = File.ReadAllText(config);
+            await Assert.That(upgraded).StartsWith("root = true\n\n# autoformat profile:begin\n[*.cs]\nindent_style = space\n");
+            await Assert.That(upgraded).Contains("dotnet_diagnostic.IDE0090.severity = warning\ncsharp_preserve_single_line_statements = false\ncsharp_preserve_single_line_blocks = false\ncsharp_new_line_before_members_in_anonymous_types = true\n# autoformat profile:end");
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
+        }
+        finally { DeleteTree(root); }
+    }
+
     // Policy (CORR-02): an ambiguous managed block with an owned key conflict is rejected without writing.
     [Test]
     public async Task AmbiguousManagedBlockIsRejectedWithoutChangingTheFile()

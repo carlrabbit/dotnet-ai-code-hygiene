@@ -66,7 +66,6 @@ public static class AutoformatPolicy
         string text = new System.Text.UTF8Encoding(false, true).GetString(original);
         string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         string currentBlock = BuildEditorConfigBlock(StartMarker, EndMarker);
-        string previousBlock = BuildEditorConfigBlock(StartMarker, EndMarker, RevisionOneOptions);
         PolicyInitialization outcome;
         string next;
         if (text.Contains(StartMarker, StringComparison.Ordinal) || text.Contains(EndMarker, StringComparison.Ordinal))
@@ -79,18 +78,26 @@ public static class AutoformatPolicy
 
             int blockEnd = end + EndMarker.Length;
             string block = text[start..blockEnd].Replace("\r\n", "\n", StringComparison.Ordinal);
-            if (block == currentBlock)
+            switch (ClassifyManagedBlock(block))
             {
-                ValidateEffectiveMechanicalSettings(root, null);
-                return PolicyInitialization.Ready;
+                case ManagedBlockState.Current:
+                    ValidateEffectiveMechanicalSettings(root, null);
+                    return PolicyInitialization.Ready;
+                case ManagedBlockState.Previous:
+                    break;
+                default:
+                    throw new ProductException("Unsupported managed Autoformat policy block: it is neither the exact current nor the exact previous fixed block, so its owned keys are ambiguous. Repair .editorconfig manually or remove the block before initialization.");
             }
 
-            if (block != previousBlock)
+            // Keep the block's existing lines and order; append only the owned keys that the previous revision lacked.
+            List<string> lines = block.Split('\n').ToList();
+            int closing = lines.Count - 1;
+            foreach ((string key, string value) in MechanicalOptions.Skip(RevisionOneOptions.Length))
             {
-                throw new ProductException("Unsupported managed Autoformat policy block: it is neither the exact current nor the exact previous fixed block, so its owned keys are ambiguous. Repair .editorconfig manually or remove the block before initialization.");
+                lines.Insert(closing++, key + " = " + value);
             }
 
-            next = text[..start] + currentBlock.Replace("\n", newline, StringComparison.Ordinal) + text[blockEnd..];
+            next = text[..start] + string.Join(newline, lines) + text[blockEnd..];
             outcome = PolicyInitialization.Upgraded;
         }
         else
@@ -137,6 +144,55 @@ public static class AutoformatPolicy
         }
 
         return outcome;
+    }
+
+    private enum ManagedBlockState
+    {
+        Current,
+        Previous,
+        Unsupported
+    }
+
+    /// <summary>Classifies a managed block by its owned keys and values, independent of line order. Duplicate keys,
+    /// unknown owned keys, comments, missing keys or a conflicting value make the block unsupported.</summary>
+    private static ManagedBlockState ClassifyManagedBlock(string block)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        int sections = 0;
+        foreach (string raw in block.Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line == StartMarker || line == EndMarker)
+            {
+                continue;
+            }
+
+            if (line == "[*.cs]")
+            {
+                sections++;
+                continue;
+            }
+
+            int equals = line.IndexOf('=');
+            if (equals <= 0 || !values.TryAdd(line[..equals].Trim(), line[(equals + 1)..].Trim()))
+            {
+                return ManagedBlockState.Unsupported;
+            }
+        }
+
+        if (sections != 1)
+        {
+            return ManagedBlockState.Unsupported;
+        }
+
+        if (values.Count == MechanicalOptions.Count && MechanicalOptions.All(option => values.TryGetValue(option.Key, out string? actual) && actual == option.Value))
+        {
+            return ManagedBlockState.Current;
+        }
+
+        return values.Count == RevisionOneOptions.Length && RevisionOneOptions.All(option => values.TryGetValue(option.Key, out string? actual) && actual == option.Value)
+            ? ManagedBlockState.Previous
+            : ManagedBlockState.Unsupported;
     }
 
     public static void ValidateEffectiveMechanicalSettings(string root) => ValidateEffectiveMechanicalSettings(root, null);
