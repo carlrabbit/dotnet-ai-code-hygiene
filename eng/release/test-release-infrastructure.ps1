@@ -81,7 +81,7 @@ function New-PushSeam([string] $FailPackageId = '', [string] $Mode = 'real') {
         }
         $result = Invoke-ReleaseProcess -FilePath 'dotnet' -Arguments @('nuget', 'push', $PackagePath, '--source', $Source)
         [pscustomobject]@{ ExitCode = $result.ExitCode; Output = $result.Output }
-    }
+    }.GetNewClosure()
 }
 
 function New-DiagnosticCandidate([string] $PackageDirectory, [string] $QualificationDirectory, [string] $Name) {
@@ -201,7 +201,7 @@ try {
     # Removing the registration while the CLI stays packable must fail discovery rather than silently omitting the tool.
     Write-FixtureRegistry @($otherEntry)
     $unregisteredRegistry = Get-RegistryDefinition -Root $fixture
-    Assert-Throws { Assert-PackableToolDiscovery -Root $fixture -Registry $unregisteredRegistry } 'is not registered' 'an unregistered packable CLI fails discovery'
+    Assert-Throws { Assert-PackableToolDiscovery -Root $fixture -Registry $unregisteredRegistry } 'not registered' 'an unregistered packable CLI fails discovery'
     Write-Output "== Candidate manifest guards (no push may occur)"
     $script:pushCalls.Clear()
     $feedGuard = New-Fixture 'feed-guard'
