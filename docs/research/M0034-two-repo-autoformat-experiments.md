@@ -67,3 +67,18 @@ Timing note: wall times are from `date` stopwatch around each process. The yadg 
 ## Human review
 
 Review is requested on both Draft PRs through inline and general comments. Comments are to be triaged after the owner decides. Selected observations require an explicitly agreed amendment or separate authorized correction before implementation.
+
+## Owner review and first corrective amendment — 2026-11-29
+
+The owner added **24 inline comments**, all against `src/DotNetAiCodeHygiene.Cli/Program.cs` in [Workbench Draft PR #49](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/49). Shorthand `nl` and `.` marks locate examples; they are not individually mandated transformations. Explicit questions concern inconsistent nested wrapping, anonymous-object formatting and declaration group separation.
+
+A subsequent targeted inspection of other changed files found:
+- The formatter-generated `Autoformat.Core/CSharpCanonicalizer.cs` puts `ArrayTypeWithoutSizes` and `InferCollectionType` on one physical line after an expression-bodied conversion.
+- Indentation defects in `GateLocalReview.AcceptedBeforeThisGate` and `ModernizationSourceExceptions` conditional expressions.
+- Oversized nested generic declarations and remaining long source lines, which warrant deliberate evaluation but do **not** themselves mandate a general pretty printer.
+- The already confirmed `CS8600` `var` modernization error on nullable-reassigned `DirectoryInfo.Parent` patterns in **both** experiments.
+- Repeated project-aware effective-policy validation in the workbench `init` path (39.597-s initial one-run observation).
+
+The owner authorized only the specific **first correction amendment** in `docs/milestones/M0034-two-repo-autoformat-review-experiments.md` on the **existing M0034 implementation branch/PR #51**. This research entry is evidence and triage context, not independent implementation authority. Historical timings and raw output commits above remain unchanged.
+
+**Next evidence**: one corrected formatter built independently, fresh baseline runs against both targets, append-only updates to Draft PRs #49/#26, one diagnostic solution build per corrected target, focused direct/SDK regressions, and a new human review of the corrected diffs. The original comments/commits stay visible, possibly as outdated GitHub diff locations. No source hand repairs in the targets, no repeat benchmarking and no PR merge.
