@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>DotNetAiWorkbench.AgentSkills.Tests</AssemblyName>
+    <RootNamespace>DotNetAiWorkbench.AgentSkills.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.72.16" />
+    <PackageReference Include="System.CommandLine" Version="2.0.0" />
+  </ItemGroup>
+  <!-- The mechanism is compiled here directly for deterministic unit tests of sync ownership and safety. -->
+  <Import Project="..\..\src\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
+  <ItemGroup>
+    <!-- Built so the CLI process tests can run each executable; no compile-time reference is taken. -->
+    <ProjectReference Include="..\..\src\DotNetAiWorkbench.Autoformat.Cli\DotNetAiWorkbench.Autoformat.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\DotNetAiCodeHygiene.Cli\DotNetAiCodeHygiene.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\DotNetAiWorkbench.AgentTrace.Cli\DotNetAiWorkbench.AgentTrace.Cli.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="WorkbenchRoot" Value="$(MSBuildThisFileDirectory)..\..\" />
+    <AssemblyMetadata Include="AutoformatCliAssemblyPath" Value="$(MSBuildThisFileDirectory)..\..\src\DotNetAiWorkbench.Autoformat.Cli\bin\$(Configuration)\net11.0\DotNetAiWorkbench.Autoformat.Cli.dll" />
+    <AssemblyMetadata Include="HygieneCliAssemblyPath" Value="$(MSBuildThisFileDirectory)..\..\src\DotNetAiCodeHygiene.Cli\bin\$(Configuration)\net11.0\DotNetAiCodeHygiene.Cli.dll" />
+    <AssemblyMetadata Include="AgentTraceCliAssemblyPath" Value="$(MSBuildThisFileDirectory)..\..\src\DotNetAiWorkbench.AgentTrace.Cli\bin\$(Configuration)\net11.0\DotNetAiWorkbench.AgentTrace.Cli.dll" />
+  </ItemGroup>
+</Project>
