@@ -1,8 +1,8 @@
 # Milestone — M0034: Two-Repository Autoformat Review Experiments
 
 **ID:** M0034  
-**State:** implementing — first owner-approved correction amendment (initial experiments completed; final review pending)  
-**Type:** investigation  
+**State:** A2 planning correction issued; product correction implementation pending; initial experiments complete  
+**Type:** investigation with bounded product correction  
 **Planning base:** workbench `main` at `33f438a3c4507ea5ad86ac12bb587adacc682273`  
 **Methodology:** pinned Agentic Project Guides **1.1.1** in `.guide/system/` and project `docs/PROJECT-GUIDANCE.md`  
 **Target repositories:** `carlrabbit/yadg` (observed `main` `1d3342e136b5b7fb65bd9357ae25d26d416ed23f`); `carlrabbit/dotnet-ai-code-hygiene` (observed `main` `33f438a3c4507ea5ad86ac12bb587adacc682273`)
@@ -11,9 +11,11 @@
 
 Publish **two new, independent, reviewable Autoformat adoption experiments**: one against YADG and one against the workbench itself. In each repository initialize/verify the actual current policy, run **the real mutation-only formatter once** over its eligible C# source, perform **one diagnostic solution build** on the resulting output, and open a **Draft PR against that repository's `main`** containing the unmodified formatter diff. The PRs are intentionally **DO NOT MERGE** and remain available for the project owner to leave inline/general comments about formatting defects, undesirable but policy-compliant changes and possible follow-up issues.
 
-This began as an evidence-and-review milestone, **not an authorization to implement unspecified corrections**. The first owner-approved correction amendment below now authorizes only its explicitly enumerated workbench Autoformat fixes and regenerated review artifacts. The project owner's comments may lead to a subsequent agreed amendment to M0034, a focused correction milestone, or deliberate acceptance of a limitation. Do not silently convert comments into new implementation requirements. The required human review is the reason to keep this milestone open after both PRs are published.
+This began as an evidence-and-review milestone, **not an authorization to implement unspecified corrections**. The A2 correction contract below now authorizes only its explicitly enumerated workbench Autoformat fixes and regenerated review artifacts. The project owner's comments may lead to a subsequent agreed amendment to M0034, a focused correction milestone, or deliberate acceptance of a limitation. Do not silently convert comments into new implementation requirements. The required human review is the reason to keep this milestone open after both PRs are published.
 
-## Architecture, decisions and invariants
+## Historical initial experiment contract (completed; retained for provenance)
+
+The following describes the initial experiment only, not current correction execution. A2 and its corrected experiment route are the operative instructions.
 
 ### Current actual Autoformat contract
 
@@ -44,31 +46,134 @@ The two PRs are **review surfaces**, not production candidates. Leave them open 
 
 Build failure is an **observed outcome**, not automatic experiment failure or permission to edit generated code. Reports must distinguish compilation diagnostics demonstrably introduced by formatting from pre-existing failures and from unknown cases. The current M0031 opinionated modernizations do not promise universal semantic equivalence or compilation; the human reviewer determines which findings matter.
 
-## Owner-authorized first correction amendment — 2026-11-29
+## A2 — Planning correction to the first owner-authorized amendment (2026-11-29)
 
-**This section is effective implementation authority and supersedes only the original investigation-only exclusions where they conflict.** The initial experiment results remain historical evidence. The owner has reviewed initial examples in [Workbench Draft PR #49](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/49) and authorized the **first bounded Autoformat correction**; this is not approval of the generated target output. Maintain the existing M0034 implementation branch/PR #51 for actual product/test/policy fixes, and preserve the original experimental PR commits and comments.
+**Effective implementation contract.** A2 replaces the original correction decisions and ownership table; the original amendment remains in Git history at `ebaf7c196cb43839a2e6c5235385f46622fc5a8b`. Preserve the initial experiment results, all six historical obligation IDs and all eight correction IDs. The owner authorized this planning correction, not new feature families or target repairs. Product correction implementation is pending.
 
-### Correction decisions
+### Planning evidence and decisions
 
-1. **Nullable-safe source-only `var` modernization.** Two confirmed regression sites are YADG `FindRepositoryRoot` and Workbench Autoformat CLI `FindRoot`: `var current/directory = new DirectoryInfo(...)` was rewritten to a non-nullable `DirectoryInfo` local subsequently assigned `.Parent`, producing a YADG error and a Workbench warning (`CS8600`). **Do not invent an explicit nullable annotation from syntax alone.** Retain `var` conservatively whenever the same local may be assigned after its declaration within its enclosing lexical scope, including assignments in nested/control-flow blocks and compound assignments. Preserve existing explicit conversions for locals without subsequent assignment, including known sized arrays. This syntax-only boundary is the planner's chosen contract: the implementer may choose how to inspect syntax, but **may not substitute a different eligibility policy** without reconciling the plan. No semantic-model project overhaul or removal of the entire modernization family.
-2. **SDK-owned compact statement/block expansion and managed policy migration.** **Architecture decision: this family is SDK-owned, not an implementer choice.** Add `csharp_preserve_single_line_statements = false`, `csharp_preserve_single_line_blocks = false`, and `csharp_new_line_before_members_in_anonymous_types = true` to the fixed Autoformat-owned policy and apply them using the **existing SDK `dotnet format whitespace` phase**. The first two own expansion of compact statements/control blocks, and the third owns the physical layout of anonymous-object members. The implementer verifies the expected behavior with the pinned SDK fixture; that check does **not** reopen the SDK-versus-custom decision. Do not write a competing Roslyn transformer for these behaviors. The workbench's already-present managed `.editorconfig` block must be **upgradable through `autoformat init`** rather than failing merely because the owner-added fixed options were absent; preserve non-owned content, newline/encoding where supported, effective override conflict detection, clean source checkpoints and idempotent repeat `init`. YADG must acquire the same effective policy. If the SDK demonstrably fails to enforce one of these **assigned SDK behaviors** on a supported case, report the exact input, effective options, SDK output and consequence as a **planning discrepancy**. Do **not** silently add a custom fallback or revise the architecture; obtain a planner/owner amendment for such a deviation.
-3. **Structural whitespace and member integrity.** Fix the confirmed generated `CSharpCanonicalizer.ArrayTypeWithoutSizes` expression-bodied method followed by `InferCollectionType` on the **same line**. Use the SDK-owned settings above to separate statements and expand eligible control blocks. **Custom final-layout ownership is limited to semantic-preserving member-boundary stabilization and one blank line between adjacent method/constructor/type/record-style members**, including a method following an expression-bodied member. Ensure separate members never share a physical line. These custom rules may not compete with SDK-owned compact-statement/block behavior. Do not scatter blank lines between each field/option initialization: allow cohesive groups, with separation at a declaration/setup boundary as appropriate. Do not split `else`/`catch`/`finally`, attributes from their declarations, comment/documentation attachment, directives, strings or source-local retain exceptions. Respect `READABILITY.md` and distinguish plain line breaks from blank lines; shorthand `nl` comments are examples, not twenty-four independent formal rules.
-4. **Specific nested wrapping and continuation indentation.** Repair the confirmed continuation lines escaping their containing indentation in `GateLocalReview.AcceptedBeforeThisGate` and `ModernizationSourceExceptions` conditional expressions. **Architecture decision:** the SDK owns whitespace/indentation of tokens and anonymous-object *member* newlines under the managed settings. **Autoformat's existing custom layout phase owns only choosing additional line-break boundaries** for lengthy nested argument lists, parenthesized Boolean/conditional expressions, and lambda callbacks such as `SetAction`; it must preserve parser structure and source trivia. For `JsonSerializer.Serialize(new { ... }, Json)`, custom layout may break the outer invocation at argument boundaries, while the SDK owns newlines between anonymous-object members. Any custom-inserted breaks must remain correctly indented after the SDK/final-layout sequence and converge in one pass. Do not choose an alternative formatting engine or implement general SDK whitespace rules in custom Roslyn code. Aim for predictable readable syntactic boundaries, **not** blanket splitting at 120 characters. Preserve complex string literals, raw strings, XML text and deliberately cohesive expressions. Do not redesign nested generic type syntax, extract new locals, or invent a general pretty printer in this first amendment.
-5. **Remove duplicated `init` project evaluation.** Workbench `init` with existing policy took 39.597 s. The current CLI `Initialize`/ `EnsurePolicy` and `AutoformatPolicy.EnsureInitialized` call paths can repeat expensive effective-policy validation three times. Make the actual complete validation occur once per `init` invocation, including managed-block upgrades; preserve all effective nested policy checks and concurrent-change protection. Record one corrected workbench `init` time; this is a single observation, not an SLA. Investigate broader 299.858-s normalization phase performance separately unless a trivial duplicated step is exposed while making these changes.
-6. **Same source-to-source and SDK integration philosophy.** Use compact deterministic in-memory `CSharpCanonicalizer.Normalize(string)` examples for affected rewrites and formatting boundaries, including positive/negative/boundary variants. Use one narrow **real-SDK** fixture for the three mandated `.editorconfig` options and their upgrade, actual statement/block/anonymous-member formatting, final source whitespace, one-pass fixed point, selected comment/trivia cases and the contrast between `normalize` and `format`. These tests must catch cases like `}; private static ...` on one line and a continuation at block indentation or column zero. Focus on the actual source and regenerated diff, not snapshots of whole repositories. No SDK process per table row, full test pyramid, custom analyzer replacement, or release suite.
+At the original formatter source `33f438a`, `RewriteEngine.Rewrite` runs canonicalization (including layout), SDK style, SDK whitespace, final `NormalizeLayout`, then retained-comment indentation restoration. The final pass exists specifically because SDK formatting can undo the full vertical parameter layout. `LayoutRewriter.IndentTrivia` counts type/namespace/block ancestors (including file-scoped namespaces), not actual nested expression continuation levels, and returns existing newline trivia unchanged. `CompactMemberBoundaries` limits excess newlines but does not insert missing ones. The final `VisitBlock` also contains inline-declaration modernization: that is not layout and must not run after SDK style. These observations explain why merely configuring the SDK cannot guarantee final shape. `AutoformatPolicy.EnsureInitialized` and CLI `Initialize/EnsurePolicy` repeat project-aware validation; the existing managed-marker path does not support additive policy upgrades.
 
-### Fixed rule ownership — planner decision
+In raw Workbench PR #49 at `6504bbe`, `Program.cs` lines 35–68 mixes hanging arguments and block-lambda indentation and leaves anonymous report members on one line; lines 20–32 preserve compact control blocks/multiple statements. `GateLocalReview.AcceptedBeforeThisGate` and `ModernizationSourceExceptions` demonstrate nested boolean/conditional continuation defects. Anonymous-object member newline is already normally true in Roslyn; the observed output does not demonstrate that explicitly setting it will fix it. The exact pinned Windows SDK is not available in the planning environment; no SDK capability result is claimed here.
 
-| Formatting behavior | Normative owner | Allowed implementation work |
-|---|---|---|
-| Expand one-line statements and eligible braced control blocks | **.NET SDK** through the existing whitespace phase | Own `csharp_preserve_single_line_statements=false` and `csharp_preserve_single_line_blocks=false` in managed EditorConfig; verify SDK results |
-| Place anonymous-object initializer members on separate lines | **.NET SDK** through the existing whitespace phase | Own `csharp_new_line_before_members_in_anonymous_types=true`; verify SDK results |
-| Regular token indentation and spacing, including after line breaks | **.NET SDK** whitespace formatting | Maintain phase ordering and correct context; do not clone indentation formatter |
-| Ensure physical boundaries and one blank line between adjacent method/type members | **Custom Autoformat final layout** | Small syntax/trivia-preserving member-separation rule |
-| Choose extra wrapping points in nested calls, lambdas and parenthesized conditions that the SDK does not reflow by policy | **Existing custom Autoformat layout** | Bounded syntax-aware line-break selection, preserving comments and stability |
-| Converting `var` with potential later reassignment | **Custom Autoformat modernization** | Preserve `var` under the conservative eligibility contract above |
+### CORR-01 — Source-only var eligibility
 
-The implementer owns internal algorithms and focused verification, **not redistribution of a behavior between SDK and custom formatting**. A documented SDK shortfall is an issue to return to planning, not permission to substitute a homemade implementation. Do not add general formatting settings beyond the three explicitly selected here without another owner decision.
+Keep the existing recognized initializer families and direct-type inference, including sized/jagged array type syntax. For **potentially reference-valued** initializers (object creation including unknown named types, arrays, string literals, reference/unknown element collections), retain var if the local may subsequently be written or exposed by writable reference. This deliberately sacrifices some conversions of reassigned nonnullable references and named structs in exchange for preserving inferred nullable flow without semantic-model project loading. Numeric and bool literals may still convert to their exact inferred primitive type even when later assigned; their explicit type does not narrow nullable reference flow. Do not invent nullable annotations. No blanket removal of var modernization.
+
+Determine candidate writes from the original enclosing syntax scope before rewriting; include simple/compound/coalescing assignments, deconstruction targets, increment/decrement and ref/out arguments or writable ref aliases/escapes, including captured writes inside local functions/lambdas and loop bodies. Member/element writes (e.g. `items[0] = x`, `item.Name = x`) and ordinary reads do not reassign the local. Distinguish clearly separate declarations/scopes and member names from references to the candidate; if binding cannot be determined cheaply from syntax, retain var rather than guess. Preserve existing retain annotations and untargeted collection protections. Other SDK diagnostics retain their existing contract.
+
+Examples: `var directory = new DirectoryInfo(path); directory = directory.Parent;` remains var; `var x = new Widget(); Mutate(ref x);` remains var; `var items = new int[4]; items[0] = 1;` becomes `int[] items = new int[4];`; `var count = 0; count++;` becomes `int count = 0;`; a stable `var widget = new Widget(); Use(widget);` becomes explicit. A captured assignment must retain var. Avoid scanning the entire file per candidate.
+
+### CORR-02–04 — Fixed architecture and bounded SDK capability experiment
+
+**Final output is the contract, not the existence of an EditorConfig option.** Keep SDK style diagnostics and ordinary whitespace as existing batched phases, followed by custom final layout and retained-comment restoration. Custom layout owns the exact line breaks **and indentation of the syntax boundaries it introduces or canonicalizes**, including pre-existing malformed continuations in its supported shapes. Derive indentation from the enclosing construct's actual base indentation and expression nesting, not raw ancestor count; file-scoped namespace adds no level. Do not replace SDK general spacing/indentation or rerun SDK after final custom layout. Keep the final pass layout-only: relocate any inline-declaration modernization to the canonicalization phase, preserving its eligibility and trivia. SDK style still follows canonicalization. Preserve direct file mutation, batching, file selection, checkpoint/partial failure behavior, parse options, newline/encoding, retain and comment/directive boundaries; report actual phases accurately in text/JSON and notices against final output.
+
+Set `csharp_preserve_single_line_statements=false` and `csharp_preserve_single_line_blocks=false` in the managed policy; keep/add `csharp_new_line_before_members_in_anonymous_types=true`. These settings deliberately apply to both commands and the transitional Hygiene delegate, including SDK expansion of eligible accessors and other supported single-line blocks, not just if/try/catch. Compact auto-properties without executable bodies may follow SDK behavior. Ordinary object initializer layout and arbitrary generic-type wrapping are not new rules. `format` remains SDK-whitespace-only (plus existing retained-comment handling), with no custom modernization, wrapping or layout fallback; any SDK limitation is documented. `normalize` must achieve the canonical supported shapes below.
+
+**Bounded experiment, before choosing rule implementation:** on the intended Windows executor with the exact recorded SDK (or explicitly reconcile a changed SDK), use one disposable minimal SDK project with clean baseline and a compact fixture combining same-line statements, if/try/catch, a one-line accessor, an anonymous object inside Serialize, a vertical parameter list and nested lambda/condition. Compare (A) existing SDK whitespace with the old policy and (B) the same command with the three settings, recording exact effective options, source before/after, SDK version and exit. Inspect intermediate and final output, not just configuration. Reuse the same fixture for final verification. Compare only the relevant differences; do not run a repository benchmark or broad SDK test matrix.
+
+For each compact-statement/block or anonymous-member behavior: if B meets the canonical shape and final custom layout preserves it, SDK is the sole owner; otherwise custom **normalize-only** layout owns the missing, specifically demonstrated syntax boundary (statement siblings/braced executable blocks or anonymous initializer members as applicable), including indentation, without duplicating working SDK behavior. No general formatter, no additional SDK diagnostic, no whole-document NormalizeWhitespace, no repeated SDK passes. This fallback is authorized by A2, not an open-ended implementer design decision. If neither candidate can satisfy the examples while preserving trivia, report exact counterexample and return only that unresolved material case to planning. Unsupported/protected cases remain unchanged with the existing soft-line reporting. Do not claim SDK verification until actually run.
+
+**Managed upgrade:** recognize the exact valid previous managed block and add the three missing fixed keys inside it; preserve unrelated bytes/BOM/newline and reject malformed, duplicate or explicitly conflicting owned keys or applicable external overrides. Validate effective values for eligible C# files against the **prospective** policy, including nested/later applicable overrides and missing keys, before publishing a changed file; do not temporarily publish invalid policy. Preserve concurrent-change checks and atomic replacement. A valid already-current block is a no-op; reject unsupported ambiguous old blocks with a specific diagnostic. New installation uses the same prospective validation. `format`/ `normalize` require current complete policy, not implicit upgrade.
+
+### Canonical layout examples (normalize)
+
+The following are exact local conventions for eligible unprotected constructs. A single physical newline separates statements; a blank line means exactly two line endings with no whitespace-only content. Use four spaces per continuation level under the managed policy. Keep short simple invocations on one line when they fit; for long calls (project's 120-character soft target including indentation), or calls containing a multiline argument/block lambda, use full vertical argument layout: opening delimiter remains with callee, each argument starts one level deeper than the invocation's line anchor, closing delimiter returns to that anchor. Nested multiline invocations add another level. A block lambda's braces align with its argument start; body is one level deeper. Keep a short nested expression inline if it fits; do not automatically explode every nested invocation. Once a supported construct is multiline, canonicalize its boundaries consistently so a second normalization does not collapse/re-wrap it. The same conventions apply to existing complete vertical declaration lists (three or more parameters, or existing long-list threshold). Keep receiver/member access together and existing fluent chains. For long logical chains break after the logical operator; for long conditionals put ? and : at one continuation level relative to the owning expression, nested conditionals add one level. Do not split tokens or change grouping/associativity.
+
+```csharp
+root.SetAction(
+    parse => Run(
+        () => parse.GetValue(yoloAll)
+            ? RunYolo(
+                parse.GetValue(attestAudit),
+                parse.GetValue(denyAudit),
+                parse.GetValue(auditDirectory),
+                parse.GetValue(output) ?? "text"
+            )
+            : RunAutonomous(parse.GetValue(output) ?? "text")
+    )
+);
+
+auditNext.SetAction(
+    parse => Run(
+        () =>
+        {
+            AuditNextWork work = new ReadOnlyAuditEngine().Next(parse.GetValue(auditRun)!);
+            Console.WriteLine(JsonSerializer.Serialize(work, Json));
+            return 0;
+        }
+    )
+);
+
+Console.WriteLine(
+    JsonSerializer.Serialize(
+        new
+        {
+            status = "report-complete",
+            reportJson = Path.Combine(directory, "report.json")
+        },
+        Json
+    )
+);
+```
+
+For boolean chains and conditional expressions inside an expression-bodied member, a wrapped continuation is deeper than the actual declaration/body anchor (and deeper still inside nested calls); e.g.:
+
+```csharp
+bool AcceptedBeforeThisGate(Candidate candidate) =>
+    observations.Any(
+        o => o.RuleId == rule.Id &&
+            o.SubjectId == candidate.Subject.Identity &&
+            o.GateId != ruleGateId
+    );
+
+string status = isValid
+    ? isNative
+        ? "native"
+        : "custom"
+    : "invalid";
+```
+
+Every adjacent member has a physical newline, including after an expression-bodied member. Exactly one blank line between adjacent methods, constructors, nested types/records, and boundaries between such members and fields/properties; contiguous fields/options may remain grouped. Attributes/doc comments attach to their member; put the separator before attached trivia, not inside it. Directive/retain or uncertain comment boundaries are protected. Within a block separate declaration/setup groups from subsequent action/control-flow groups: keep consecutive declarations together and consecutive related calls together, but insert one blank line at declaration-to-nondeclaration and nondeclaration-to-declaration transitions (in addition to existing visual-block rule). Do not separate related else/catch/finally or insert blank lines between each option declaration or each registration call. Example:
+
+```csharp
+Option<bool> attest = new("--attest");
+Option<bool> deny = new("--deny");
+
+root.Options.Add(attest);
+root.Options.Add(deny);
+
+Command audit = new("audit");
+Option<string> run = new("--run");
+
+audit.Options.Add(run);
+audit.SetAction(HandleAudit);
+```
+
+Compact executable blocks and statement siblings expand into separate lines; ordinary SDK indentation/brace policy remains the baseline. Anonymous objects in normalize use one initializer member per line, braces at the new-expression anchor; do not reflow protected comment/directive/retain constructs. Canonical examples establish the decision between hanging and vertical wrapping; shorter unwrapped variants remain allowed only under the eligibility rule above. Keep 120 soft, not a hard limit; no semantic refactoring, generic type pretty-printer or new configuration surface.
+
+### CORR-05 — Initialization economy
+
+One project-aware target discovery/effective-policy evaluation per init, whether create, upgrade or validate. Evaluate candidate policy without mutating unrelated content; preserve concurrent-change detection, nested effective override and clean-checkpoint contracts. Remove repeated CLI EnsurePolicy scans; keep the mutation commands' independent entry validation. Record actual changedPaths (upgrade is a change; repeat init is not), one corrected workbench init wall time, no SLA. Do not optimize unrelated normalization performance in this milestone.
+
+### CORR-06 — Focused, discriminating verification
+
+Use existing test projects and source-string tests; no new infrastructure. Assert exact expected strings or relevant contiguous source fragments independent of transformation logic, with positive/negative/boundary contrast:
+- var: both actual DirectoryInfo.Parent shapes and captured/ref/out write vs stable object, primitive reassignment and sized-array element write; distinguish member write from local reassignment, preserve scoped/retained cases. Verify no CS8600 at original sites in corrected target builds.
+- layout: same-line expression-bodied method pair becomes two physical lines with exactly one blank line; already-canonical result unchanged; grouped option declarations and registrations with boundary; full vertical vs short call, nested block lambda, anonymous object, long boolean and nested ternary with exact continuation/closing indentation; verify syntax/token preservation for layout-only paths (including no inline-declaration modernization after SDK). Include protected comment/directive/retain and CRLF cases. A check merely counting line breaks cannot pass.
+- policy: old valid block upgrade vs current no-op, external nested conflict and malformed marker; assert unrelated bytes and unchanged file on rejection, one project-aware scan per successful init, concurrent replacement protection. Use existing seams where possible; no elaborate test instrumentation.
+- one real SDK fixture (reuse capability project) compares old/new settings, then real `format` and `normalize` on identical clean inputs. Assert SDK-only format contains no custom transformation, normalize's final exact canonical shapes including any authorized fallback, existing vertical parameters, actual phase reporting, no unsupported mutation or trivia loss. Run normalize once again on a committed first output and assert identical bytes/zero changed files; do not use repeat runs of full target repositories. Retain the smallest durable real-SDK regression that uniquely detects boundary drift; do not add SDK process per case.
+
+### Amendment acceptance obligations
+
+- **CORR-01:** nullable-sensitive var eligibility above; both original CS8600 patterns fixed; safe conversions retained.
+- **CORR-02:** effective SDK settings and safe additive policy upgrade; evidence of SDK capability and only narrowly authorized normalize fallback; format remains SDK-only.
+- **CORR-03:** exact member/statement and declaration-group boundaries; protected trivia survives.
+- **CORR-04:** canonical nested call/lambda/conditional/boolean/anonymous layout and correct final indentation; no SDK/custom responsibility gap; final pass layout-only.
+- **CORR-05:** one effective project-aware evaluation per init; no weakening of safety; one corrected timing.
+- **CORR-06:** focused discriminating verification above; one reusable SDK fixture, byte fixed point.
+- **CORR-07:** regenerate both raw outputs from original baselines with one pinned corrected CLI; append to existing draft PRs, diagnostic build each, truthful evidence; no merge.
+- **CORR-08:** reconcile operative specs, phase reporting, milestone, ledger, research and PR description; record actual SDK decision/evidence, leave owner review pending.
 
 ### Corrected experiment and review route
 
@@ -78,52 +183,10 @@ Append new policy/output commits to the **existing** [Workbench Draft PR #49](ht
 
 This first amendment allows product and test changes **only in workbench Autoformat and directly affected documentation**, not general target-code changes, formatting Hygiene's own sources as production changes, guide upgrades, installed tool packaging, semantic redesign or release qualification. No further speculative rule families are authorized. The owner will review the **updated** Draft PRs again before declaring M0034 complete; leave `REVIEW-01` pending and report `AWAITING HUMAN REVIEW` after correction outputs are published.
 
-### Amendment acceptance obligations
+## Effective scope, validation and completion
 
-- **CORR-01 — Nullability-sensitive var safety:** the two documented `DirectoryInfo.Parent` patterns no longer introduce `CS8600`; representative reassigned-local variants conservatively keep `var`, while stable eligible explicit-type and array rewrites still occur.
-- **CORR-02 — SDK policy and ownership:** all three assigned SDK controls (nonpreserved single-line statements/blocks and anonymous-member newlines) are fixed and effective via `dotnet format whitespace`; the existing Autoformat-managed block upgrades safely by `init`, subsequent `init` is idempotent, and unrelated EditorConfig content/nested conflicts remain protected. No custom fallback for SDK-owned formatting.
-- **CORR-03 — Structural layout:** separate statements, expanded eligible one-line control blocks, valid member boundaries (including the identified Autoformat method pair), and consistent blank-line member separation without gratuitously splitting cohesive declaration groups.
-- **CORR-04 — Nesting and indentation:** fix the two cited continuation regressions using SDK-owned indentation and the bounded custom line-break choices assigned above; the SDK formats anonymous-object member newlines and custom layout may only wrap the outer call; retain comments/directives and the soft long-line policy.
-- **CORR-05 — Initialization economy:** remove the repeated project-policy scan within one `init` and record one corrected workbench wall-clock observation without weakening policy verification.
-- **CORR-06 — Focused verification:** inexpensive source-to-source regressions plus one relevant SDK fixture demonstrate target behaviors and a one-pass fixed point, without broad suites or benchmarking infrastructure.
-- **CORR-07 — Two corrected review PR outputs:** regenerate both raw diffs from original target baselines with one pinned corrected CLI; append to existing Draft PR #49/#26 without rewriting old history, run a diagnostic build of each updated result and truthfully report compilation outcomes. Do not merge either PR.
-- **CORR-08 — Truthful contract and review state:** reconcile operative Autoformat policy/readability/rewrites docs, this M0034 contract, ledger, existing research report and PR #51 description with original versus corrected experiment evidence; leave final owner review pending after corrected Draft PRs are published.
+In scope: A2 Autoformat product/test/policy and directly affected documentation changes, one corrected external Release DLL, original-baseline regeneration and append-only updates to existing Draft PRs, one diagnostic build per target and focused checks defined above. Out of scope: target hand repairs, unrelated rule families, broad tests or performance studies, guide migration, packaging, release qualification, or merging experiment PRs. Historical original obligations TOOL-01, YADG-01, SELF-01 and BUILD-01 remain complete for initial experiments only; REVIEW-01 remains pending; DOC-01 remains partial. Their original acceptance criteria remain in Git history and ledger, and are not repeated execution work.
 
-**Execution obligations:** these eight IDs supplement the original six IDs in `.execution/M0034-two-repo-autoformat-review-experiments.md`. Original completed experiment outcomes remain completed historical facts, not obligations to repeat their precise initial commands; the new corrected runs are `CORR-07`. No new milestone/PR, evidence-case registry or extra review tooling is required.
+The intended executor is the same Windows development implementer that built and ran the original SDK 11 experiments and published both Draft PRs. Verify SDK, clean checkpoints and target write access; no invented execution locus or installation. A2 expressly allows the bounded SDK capability trial above; record its result rather than assuming success. Focused source tests and one reusable SDK fixture supply correctness evidence; the two real target runs supply comparative adoption evidence, not release gates. Build failures outside the corrected obligations are reported, not automatically repaired. Preserve prior evidence and all 14 ledger IDs.
 
-## Scope and exclusions
-
-**In scope:** one current Autoformat Release build; two disposable target checkouts/branches; per-repository `init`, one full `normalize`, one solution build; raw output commits and two new Draft PRs; concise reproducibility/evidence record; explicit opportunity for the project owner to comment and decide next steps.
-
-**Out of scope:** repeat normalization or statistical timing studies, `--check`/`--changed`, formatter source improvements, automatic fixing of generated target code, SDK/tool installations, generated Word/LibreOffice artifacts, full solution test runs, Autoformat release qualification, external consumer installations, broad analysis matrices, touching either target `main` or merging either experimental PR. No rework of previous milestone outcomes.
-
-## Acceptance and material obligations
-
-- **TOOL-01 — Pinned formatter and execution provenance.** Build the current independent Autoformat CLI from a clean, recorded workbench source revision, outside both experimental worktrees; verify CLI/SDK usability. Both target runs use the same compiled artifact. Record actual target baselines, OS/SDK and executed commands; do not use removed flags.
-- **YADG-01 — New YADG raw experiment PR.** From new disposable YADG `main` baseline, run `init`, checkpoint generated policy, run one complete `normalize` over all eligible files, preserve unmodified output and publish a new, open, Draft, DO NOT MERGE PR against YADG `main`; keep historical PR #22 unchanged.
-- **SELF-01 — New workbench self-hosting PR.** From an independent disposable workbench `main` baseline, run `init` (record no-op when policy already correct), run one full `normalize` using the pinned **external** CLI DLL, preserve unmodified output and publish a new, open, Draft, DO NOT MERGE PR against workbench `main`. Do not format the M0034 planning/implementation branch.
-- **BUILD-01 — Diagnostic compilation for each output.** After each normalizer attempt, run and record one Release `dotnet build` of the repository's root solution, or explain a concrete blocker if no complete source output exists; classify introduced, baseline and unknown failures without manually repairing generated source. No YADG tests or Workbench aggregate release validation.
-- **REVIEW-01 — Reviewable evidence and human decision.** Each PR describes its raw output, source/policy commits, command results, one-run timings, compilation diagnostics and provenance. The two Draft PRs are left open for inline/general comments. **Explicit human review is required for milestone closure**: after both PRs are ready, report `AWAITING HUMAN REVIEW` with links. Do not self-approve, auto-merge, interpret silence as acceptance, or implement arbitrary comments. After the owner decides, record an economical disposition of received comments and agree separately on any corrections to include.
-- **DOC-01 — Durable results and ledger.** Update a concise workbench-owned `docs/research/M0034-two-repo-autoformat-experiments.md` with actual outcomes and both PR URLs, and reconcile this milestone, `docs/MILESTONES.md` and seeded ledger. Do not copy generated patches into research; the Draft PRs are the review artifacts.
-
-## Execution obligation ledger
-
-Planner-seeded `.execution/M0034-two-repo-autoformat-review-experiments.md` contains the same six obligation IDs, initially pending. It is not a test-case matrix.
-
-## Validation
-
-**Milestone verification:** The two actual Autoformat invocations and the two diagnostic builds *are* the requested real-boundary checks. The independent oracles are Git diffs/commit history for unaltered output and actual compiler diagnostics for each result. Verify correct target base/branch, clean checkpoints before mutation, actual CLI reports and corresponding source diffs, untouched `main`, and both Draft PRs open and explicitly DO NOT MERGE. One invocation each per target; optionally record timings with a simple PowerShell stopwatch, not a benchmark. Do not run `normalize` a second time for idempotence; that is a different experiment.
-
-**Executor and locus:** A Windows development implementer is intended. **Checked from repository:** both GitHub repositories, current solution paths, Autoformat CLI options, and target policy state. **Documented from previous YADG experimentation:** Windows, PowerShell, .NET 11 SDK, Git and ability to push a Draft PR to YADG; connected GitHub access also supports PR authoring in the workbench. **Initial low-risk preflight:** confirm current executable SDK, Git/clone permissions and write access to both repositories without persistent installation. If an external permission/tool is absent, do not invent a CI runner, install SDKs, or silently change execution locus; report the blocked action with already available results.
-
-**Important risks:** benchmarking stale pre-M0031 CLI; self-hosting from the modified formatter itself; accidental normalization of planning/source branches or user's working tree; a dirty Git checkpoint after `init`; falsely claiming build success; masking a genuine compile-breaking rewrite as an old YADG error; merging an experiment before comment triage; requiring a green build or applying unsolicited repairs.
-
-**Deferred to release:** installed/published tool, platform matrix, integration tests, complete suite, packaging and production adoption. Human evaluation of opinionated readability is not automatable as a fixed true/false compiler verdict.
-
-## Human review and feedback incorporation
-
-**Review required** from the project owner on *both* new Draft PRs. Inline comments identify particular formatting examples; general PR comments capture cross-file or architectural concerns. When both PRs and reports are published, the executor stops at **AWAITING HUMAN REVIEW**. The owner may accept the experiment as sufficiently informative with no fixes, reject a result, or select observations for follow-up. Selected new requirements require an explicit milestone amendment or separate authorized correction task **before implementation**; they are not automatically accepted obligations. Record only concise decisions/links—no separate review system or issue tracker is required.
-
-## Completion note (after execution and human decision)
-
-Document both exact experiment PRs/commits, command outcomes, diagnostic build results, project owner's review decision and any authorized follow-up, and the six ledger dispositions. Preserve the Draft PRs as unmerged evidence unless the owner explicitly decides otherwise.
+After publishing updated Draft PRs, report AWAITING HUMAN REVIEW with exact commits, evidence and unresolved limitations. The project owner's explicit decision is required to close REVIEW-01, DOC-01 and M0034. No automatic approval or merge.

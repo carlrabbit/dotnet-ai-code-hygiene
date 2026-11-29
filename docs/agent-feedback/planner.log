@@ -1,0 +1,4 @@
+2026-11-29 | M0034 / PR #51 | PLAN | Mandated SDK anonymous-member formatting without demonstrating the observed compact initializer would change | PR #49 Program.cs lines 57–68; A1 at ebaf7c196cb43839a2e6c5235385f46622fc5a8b
+2026-11-29 | M0034 / PR #51 | PLAN | Assigned indentation solely to SDK although final custom pass inserts breaks after SDK whitespace | RewriteEngine.Rewrite and CSharpCanonicalizer.LayoutRewriter at 33f438a; A1 at ebaf7c196cb43839a2e6c5235385f46622fc5a8b
+2026-11-29 | M0034 / PR #51 | PLAN | Did not specify which nested wrapping variant was canonical despite explicit owner question | PR #49 discussion_r4732397678; A1 at ebaf7c196cb43839a2e6c5235385f46622fc5a8b
+2026-11-29 | M0034 / PR #51 | PLAN | Correction authority contradicted operative investigation-only scope and did not assess format-mode effects | A1 milestone scope and REWRITES.md at ebaf7c196cb43839a2e6c5235385f46622fc5a8b

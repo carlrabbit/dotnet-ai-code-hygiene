@@ -4,7 +4,7 @@
 
 **Milestone:** `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`  
 **Planning base:** workbench `main` `33f438a3c4507ea5ad86ac12bb587adacc682273`  
-**State:** implementing first owner-authorized formatter correction — historical experiments complete, post-correction owner review pending
+**State:** A2 planning correction issued; correction implementation pending; initial experiments complete
 
 ## Material obligations
 
@@ -17,24 +17,24 @@
 | REVIEW-01 | Two PRs contain complete reproducibility/build/diff evidence; leave both available for user inline/general comments; obtain actual project-owner review decision before closure and triage selected issues without unauthorized implementation | pending human review | Both PRs contain provenance, commands, timings, notices, build outcomes and limitations. Owner decision not yet received; no comments implemented. |
 | DOC-01 | Concise workbench research report with the two PR links and actual results; milestone completion note, index and this ledger reconciled; no generated source patch in research | partial | Research report written (`docs/research/M0034-two-repo-autoformat-experiments.md`), index and milestone state reconciled to awaiting human review. Completion note deferred until owner decision. Also notes that M0030's attribution of the yadg CS8600 as pre-existing is not supported by the untouched-baseline build. |
 
-### Owner-authorized amendment — 2026-11-29
+### A2 — revised owner-authorized correction — 2026-11-29
 
-The eight additional obligations are governed by the explicit first correction amendment in the milestone. Historical `TOOL-01`, `YADG-01`, `SELF-01` and `BUILD-01` remain **done for the initial experiment only**. `REVIEW-01` remains pending until the owner evaluates **corrected** output; `DOC-01` remains partial until the real completion note.
+The eight additional obligations are governed by A2 in the effective milestone. A2 replaces A1 ownership/validation wording, retaining all IDs and historical evidence. Historical `TOOL-01`, `YADG-01`, `SELF-01` and `BUILD-01` remain **done for the initial experiment only**. `REVIEW-01` remains pending until the owner evaluates **corrected** output; `DOC-01` remains partial until the real completion note.
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
-| CORR-01 | Fix nullable-sensitive var-style modernization (both `DirectoryInfo.Parent` CS8600 cases), protect reassigned locals while retaining safe eligible conversions and arrays | pending | First correction amendment authorized 2026-11-29. |
-| CORR-02 | SDK-owned formatting: enable all three fixed options (`csharp_preserve_single_line_statements=false`, `csharp_preserve_single_line_blocks=false`, `csharp_new_line_before_members_in_anonymous_types=true`) via existing whitespace phase; safely upgrade managed policy without losing unrelated settings/nested checks; no custom fallback | pending | Planner ownership assigned in effective milestone. |
-| CORR-03 | SDK expands statements/blocks; custom final layout stabilizes distinct method/type member boundaries and a single separating blank line, without disturbing cohesive declaration groups | pending | |
-| CORR-04 | SDK owns indentation and anonymous member newlines; custom layout only chooses extra nested call/lambda/conditional breakpoints. Fix two continuation regressions and preserve trivia/soft long-line policy | pending | |
-| CORR-05 | Remove redundant expensive `init` project scans, retain complete effective validation and record one corrected workbench timing | pending | |
-| CORR-06 | Add cheap focused source-to-source and one real SDK fixture check including policy upgrade, one-pass stability and negative trivia cases; no broad suite | pending | |
-| CORR-07 | Regenerate both raw outputs with pinned corrected CLI from original recorded baselines, append to existing Draft PR #49/#26, perform one diagnostic build each and truthfully report failures | pending | |
-| CORR-08 | Reconcile active specs, milestone, ledger, research and PR description; request subsequent owner review of updated experimental PRs | pending | |
+| CORR-01 | Nullable-sensitive source-only var eligibility; retain potentially reference-valued reassigned/ref-exposed locals, preserve safe primitive, stable and array conversions; fix both original CS8600 sites | pending | A2; implementation not yet performed. |
+| CORR-02 | Three fixed settings; prospective safe managed upgrade, effective overrides; actual SDK capability comparison and bounded normalize-only fallback if needed; format remains SDK-only | pending | A2; implementation not yet performed. |
+| CORR-03 | Physical statement/member boundaries, one blank line at specified member and declaration-group transitions, protected trivia | pending | A2; implementation not yet performed. |
+| CORR-04 | Exact canonical nested call/lambda/conditional/boolean/anonymous layout; custom owns its final breaks and indentation; no post-SDK modernization | pending | A2; implementation not yet performed. |
+| CORR-05 | One project-aware prospective/effective policy evaluation per init, atomic concurrent-change protection, truthful changedPaths and one timing | pending | A2; implementation not yet performed. |
+| CORR-06 | Discriminating exact source tests and one reusable SDK fixture with old/new settings, format/normalize contrast and byte fixed point | pending | A2; implementation not yet performed. |
+| CORR-07 | Regenerate both raw outputs with one pinned corrected CLI from original recorded baselines, append to existing Draft PR #49/#26, one diagnostic build each and truthful outcomes | pending | A2; implementation not yet performed. |
+| CORR-08 | Reconcile operative specs, milestone, ledger, research and PR description, actual phases and SDK evidence; request subsequent owner review | pending | A2; implementation not yet performed. |
 
 ## Execution / review handoff
 
-The initial two experiment PRs are published and the owner has authorized the **first bounded Autoformat correction** recorded in the milestone. The implementer now corrects only the eight amendment obligations, appends corrected raw source outputs to the same Draft PRs, and returns **AWAITING HUMAN REVIEW** when both are updated. Any additional comments outside the accepted amendment still require explicit scope agreement.
+The initial two experiment PRs are published and the owner has authorized the **first bounded Autoformat correction as revised by A2** recorded in the milestone. The implementer now corrects only the eight A2 amendment obligations, appends corrected raw source outputs to the same Draft PRs, and returns **AWAITING HUMAN REVIEW** when both are updated. Any additional comments outside the accepted amendment still require explicit scope agreement.
 
 ## Completion accounting
 
