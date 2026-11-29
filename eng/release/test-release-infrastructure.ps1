@@ -64,12 +64,13 @@ function Update-Manifest([string] $CandidateDirectory, [scriptblock] $Mutate) {
 }
 
 function New-PushSeam([string] $FailPackageId = '', [string] $Mode = 'real') {
+    $calls = $script:pushCalls  # reference captured here: $script: is rebound inside GetNewClosure()
     # 'real' performs a real `dotnet nuget push`; 'fail' simulates an unambiguous failure that writes nothing;
     # 'ambiguous-written' writes the package then reports failure; 'silent-success' reports success without writing.
     return {
         param([string] $PackagePath, [string] $Source, [string] $ApiKey)
         $name = Split-Path -Leaf $PackagePath
-        $script:pushCalls.Add($name)
+        $calls.Add($name)
         $packageId = ($name -replace '\.\d.*$', '')
         if ($FailPackageId -and $packageId -ceq $FailPackageId) {
             if ($Mode -eq 'fail') { return [pscustomobject]@{ ExitCode = 1; Output = 'simulated transport failure before upload' } }
