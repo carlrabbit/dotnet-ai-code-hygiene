@@ -131,7 +131,7 @@ try {
         if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw "Qualification of '$($entry.Key)' produced no result." }
         $result = Read-JsonFile -Path $resultPath
         Assert-QualificationBinding -Result $result -Entry $entry -PackagePath $artifact.file -Version $effective -SourceCommit $checkpoint.Commit
-        Write-Output "PASS installed qualification $($entry.PackageId) $effective"
+        Write-Host "PASS installed qualification $($entry.PackageId) $effective"
         $result
     }
     $stages.Add([ordered]@{ name = 'installed-qualification'; status = 'passed' })
