@@ -6,7 +6,7 @@ Authoritative for risk-proportionate validation, milestone versus release bounda
 
 ## Principle
 
-Invest enough **planning analysis** to identify material failure modes and choose checks with high diagnostic value. Then optimize **implementation + validation + review + expected rework**, not the number of tests, gates, or proof artifacts. Planning effort is not itself a budget to minimize; the goal is fewer missed contracts and expensive correction cycles. Test to reduce meaningful uncertainty. A milestone need not qualify a release.
+Invest enough **planning analysis** to identify material failure modes and choose checks with high diagnostic value. Optimize **implementation + validation + review + expected rework** through fewer missed contracts and expensive correction cycles. Test to reduce meaningful uncertainty; apply [methodological economy](META-GUIDE.md#methodological-economy). Milestone verification and release qualification have distinct purposes.
 
 For each change, ask:
 1. Which intended changes, permitted consequences, and protected invariants define correctness?
@@ -17,6 +17,12 @@ For each change, ask:
 6. What is the consequence of an undetected defect, and can the change be discarded safely?
 
 Planner-seeded **obligation accounting** establishes that work items are not silently forgotten; **validation evidence** establishes credible correctness. A completion ledger does not require one test, evidence-case ID, or gate per row. More tests are justified by higher consequence or insufficient confidence, **not** automatically by more acceptance criteria. A permanent regression test is useful for a reproducible bug with plausible recurrence or significant failure consequence; not every one-off correction needs a permanent fixture.
+
+### Planner-owned verification design
+
+For nontrivial or quality-critical checks, planning decides what makes the check discriminating, not only the test level or command. Specify as much as the executor needs to write a check that would fail for a plausible wrong implementation: the wrong behavior to catch, the starting state or inputs, the triggering action, the boundary (real or double), an independent expected result (oracle), and material side effects or their absence. Pick the parts that matter; this is not a per-test template. For example, a pagination-reset test must start away from page one: resetting from page one to page one proves nothing. An oracle must not just repeat the implementation's logic, and a double must not produce the result under test.
+
+Check existing contract, architecture, conformance and integration tests for conventions and reusable coverage. When migrating tests, decide which behavioral guarantees and real boundaries must survive and which may be replaced or retired; do not leave that decision to the implementer. When a comparison or benchmark matters, define the baseline, comparable conditions, the measured property, how to interpret the result, and what to do if it cannot be measured. A representative test seed can help for difficult checks (see *Technical seeds* in the [Milestone Execution Model](MILESTONE-EXECUTION-MODEL.md)). The executor writes the tests within this design. None of this requires more tests, exhaustive cases, per-test evidence, or running tests during planning.
 
 ## Validation boundaries
 
@@ -34,7 +40,7 @@ Do not defer every real integration test to release. Where correctness depends o
 
 ## Risk-proportionate milestones
 
-Choose **high-information, discriminating** scenarios that challenge the plausible failure modes identified during planning, not merely confirm that the feature exists. Where relevant, contrast an eligible case with a similar ineligible one, exercise a protected property, or compare related operating modes against their shared observable contract. These are candidate techniques, **not** a mandatory positive/negative/cross-mode checklist or a test for each obligation. Use the smallest focused set that credibly addresses the important risks; one fixture may exercise multiple boundaries. Intentional breaking changes need checks against the **authorized** invariants, not a blanket semantic-equivalence or always-compiles requirement. Prefer behavior over test-count quotas, exhaustive matrices, or one test per acceptance criterion.
+Choose **high-information, discriminating** scenarios that challenge the plausible failure modes identified during planning. Select techniques that suit the risk: contrast adjacent eligible and ineligible cases, exercise a protected property, or compare related operating modes against their shared observable contract. Use the smallest focused set that credibly addresses the important risks; one fixture may exercise multiple boundaries. Intentional breaking changes need checks against the **authorized** invariants, not a blanket semantic-equivalence or always-compiles requirement. Test selection follows behavior and risk rather than case quotas or obligation counts.
 
 Where an existing relevant suite already covers an unchanged contract, reuse that evidence rather than reimplementing the suite in a new harness. Focused validation should normally run after the relevant changes; unnecessary reruns after unrelated edits add no confidence. Evidence is not permanent: rerun a check when material inputs have changed or a result is no longer applicable.
 
@@ -44,13 +50,21 @@ Exploratory simulations, fault injection, and temporary diagnostic tests are inv
 
 ### Corrections
 
-A review finding should identify the concrete defect and the narrowest check that could detect recurrence. Do not add gates, receipt systems, evidence cases, or new engineering hosts by default. Earlier excessive requirements may be removed or reduced during correction. Escalate only where a demonstrated material risk warrants it.
+A review finding should identify the concrete defect and the narrowest check that could detect recurrence. Use existing checks and infrastructure where sufficient; reduce earlier excessive requirements. Escalate only where a demonstrated material risk warrants it.
+
+## Executable verification is a readiness requirement
+
+For a substantive milestone, the planner **must** confirm that the proposed checks can be written and run by the intended executor, or at a specific authorized locus the executor can use. How small the verification is remains a judgment call; whether credible verification exists is **not**. For each material check, name the tool or command (or the focused check to be written), the target or fixture, the locus, and the permissions or dependencies it needs, labeled *checked*, *documented* or *assumed* as in the [Milestone Execution Model](MILESTONE-EXECUTION-MODEL.md#executor-feasibility-and-pre-ready-assessment). Do not cite a CI runner, desktop session, service, SDK or external API as available without a credible access path.
+
+If the planner cannot see the executor's environment, use reliable project evidence. A routine uncertainty may become a bounded initial preflight; a materially uncertain prerequisite with no authorized resolution means the milestone is not `ready`. Missing access never justifies faking a required integration, moving required verification to release, or expecting provisioning the executor is not permitted to perform.
+
+This is verification **design**: focused checks may be written and run during the milestone. Record only the material feasibility facts and select checks appropriate to the milestone boundary.
 
 ## Integration targets and execution locus
 
 Validation depth, real target, and execution locus are independent. A real database or graphics runtime may run locally; CI is neither universally required nor automatically authoritative.
 
-When external behavior materially determines correctness, identify the necessary target and (only as needed) its version, platform/capability, location, setup, isolation, cleanup, invocation, and failure interpretation in project authority. Do not create a lengthy topology matrix for a simple local check.
+When external behavior materially determines correctness, identify the necessary target and (only as needed) its version, platform/capability, location, setup, isolation, cleanup, invocation, and failure interpretation in project authority. For a simple local check, a brief statement of the target and locus is sufficient.
 
 Supported loci may be local, CI, remote, or mixed. A known unavailability does not authorize substituting a fake for a mandatory target or pretending that a different host is equivalent.
 
@@ -74,7 +88,7 @@ When a product is distributed through a package, generated launcher, installatio
 
 Examples include consuming a built NuGet package from an isolated project, invoking an installed locally packed `dotnet tool` through its shim, or invoking the published executable rather than `dotnet run`. Qualify the actual intended release candidate, not a stale global install or unrelated source output.
 
-Check the important release properties for that product: installation or packaging, command discovery/startup, representative successful behavior, public failure semantics where material, public documentation/samples, compatibility and required operating environments. Scope is risk-based, not an exhaustive matrix by default.
+Check the important release properties for that product: installation or packaging, command discovery/startup, representative successful behavior, public failure semantics where material, public documentation/samples, compatibility and required operating environments. Choose scope according to risk.
 
 Do not require every internal behavior test through the installed consumer. Reuse milestone integration evidence for behaviors unaffected by packaging; reserve the packaging path for questions it can uniquely answer.
 
@@ -84,7 +98,7 @@ A release milestone can require stronger evidence and additional gates, but that
 
 A brief engineering review is normal. Formal human sign-off is an explicit milestone/release requirement when automated judgment is insufficient; it is not a generic quality gate attached to all work.
 
-A milestone should usually record checks actually run, results, limitations, and deferred release checks. For substantive implementation milestones, the separate lightweight ledger reconciles planned obligation IDs with delivered outcomes; that does **not** imply a one-to-one acceptance-to-test proof register, fingerprinted receipts, or immutable evidence artifacts. Those mechanisms may be opted into when auditability or the cost of reruns demonstrably justifies them.
+A milestone should usually record checks actually run, results, limitations, and deferred release checks. For substantive implementation milestones, the separate lightweight ledger reconciles planned obligation IDs with delivered outcomes. Add proof registers, fingerprinted receipts or immutable evidence only when auditability or the cost of reruns demonstrably justifies them.
 
 ## Expensive suites
 

@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Security.Cryptography;
 using DotNetAiCodeHygiene.Core;
+using DotNetAiWorkbench.AgentSkills;
 
 namespace DotNetAiCodeHygiene.Cli;
 
@@ -155,6 +156,7 @@ internal static class Program
             return 0;
         }));
         review.Subcommands.Add(accept); review.Subcommands.Add(decide); review.Subcommands.Add(expand); review.Subcommands.Add(handoff); root.Subcommands.Add(review);
+        root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene")));
         return root;
     }
     internal static int Run(Func<int> action)

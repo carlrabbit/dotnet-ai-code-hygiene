@@ -11,5 +11,6 @@
     <Project Path="tests/DotNetAiCodeHygiene.Cli.Tests/DotNetAiCodeHygiene.Cli.Tests.csproj" />
     <Project Path="tests/DotNetAiCodeHygiene.Core.Tests/DotNetAiCodeHygiene.Core.Tests.csproj" />
     <Project Path="tests/DotNetAiWorkbench.AgentTrace.Tests/DotNetAiWorkbench.AgentTrace.Tests.csproj" />
+    <Project Path="tests/DotNetAiWorkbench.AgentSkills.Tests/DotNetAiWorkbench.AgentSkills.Tests.csproj" />
   </Folder>
 </Solution>

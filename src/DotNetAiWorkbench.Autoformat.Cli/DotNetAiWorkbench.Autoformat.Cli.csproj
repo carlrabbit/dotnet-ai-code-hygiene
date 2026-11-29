@@ -6,4 +6,8 @@
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages</PackageOutputPath><Description>Independent .NET SDK source formatter.</Description>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="System.CommandLine" Version="2.0.0" /><ProjectReference Include="..\DotNetAiWorkbench.Autoformat.Core\DotNetAiWorkbench.Autoformat.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Skill\SKILL.md" LogicalName="dotnet-autoformat.SKILL.md" />
+  </ItemGroup>
+  <Import Project="..\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
 </Project>
