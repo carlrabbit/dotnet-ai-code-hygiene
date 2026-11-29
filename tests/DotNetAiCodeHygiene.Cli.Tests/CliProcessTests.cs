@@ -351,10 +351,15 @@ public sealed class CliProcessTests
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "public class Fixture { public string Long = \"" + new string('x', 205) + "\"; public void Run() { } }\n/// <summary>Die Fixture beschreibt eine ausgewählte Testressource.</summary>\npublic class ReviewedFixture { }\n");
+            // Establish the profile and accepted baseline explicitly: the lifecycle assertions below depend on a supported profile
+            // state, not on whatever the test host happens to contain before the first check.
+            await PrepareAcceptedBaselineAsync(repo);
             ProcessResult first = await RunCliInAsync(repo, "check", "--output", "json");
             await Assert.That(first.ExitCode).IsEqualTo(0);
             using JsonDocument json = JsonDocument.Parse(first.StandardOutput);
-            JsonElement firstFinding = json.RootElement.GetProperty("findings")[0];
+            // Select the deterministic finding by its rule identity rather than by array position.
+            JsonElement firstFinding = json.RootElement.GetProperty("findings").EnumerateArray()
+                .First(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required");
             string finding = firstFinding.GetProperty("id").GetString()!;
             string run = json.RootElement.GetProperty("runId").GetString()!;
             await Assert.That(firstFinding.TryGetProperty("path", out _)).IsTrue();
@@ -379,7 +384,9 @@ public sealed class CliProcessTests
             string latestPath = Path.Combine(repo, ".hygiene", ".state", "latest-run.json");
             string latestBeforeExplain = await File.ReadAllTextAsync(latestPath);
             string batchHandle = batchJson.GetProperty("handle").GetString()!;
-            ProcessResult expandedBare = await RunCliInAsync(repo, "review", "expand", "B-34", "--output", "json");
+            // Bare-handle coverage uses the batch identifier the run actually emitted, not a fixed sequence number.
+            string bareBatch = batchHandle.Substring(batchHandle.LastIndexOf('/') + 1);
+            ProcessResult expandedBare = await RunCliInAsync(repo, "review", "expand", bareBatch, "--output", "json");
             await Assert.That(expandedBare.ExitCode).IsEqualTo(0);
             using (JsonDocument expandedJson = JsonDocument.Parse(expandedBare.StandardOutput))
             {
@@ -449,19 +456,19 @@ public sealed class CliProcessTests
             await Assert.That(text.StandardError).IsEmpty();
             await Assert.That(text.StandardOutput).Contains("Run R-");
             await Assert.That(text.StandardOutput).Contains("finding(s)");
-            await Assert.That(text.StandardOutput).Contains("review-candidate");
+            // Physical line length and control-flow layout are Autoformat mechanical rules now; bare text output reports the
+            // deterministic Hygiene findings with their identities and locations.
             await Assert.That(text.StandardOutput).Contains("F-");
-            await Assert.That(text.StandardOutput).Contains("readability.long-line.review");
+            await Assert.That(text.StandardOutput).Contains("docs.summary.required");
             await Assert.That(text.StandardOutput).Contains("src/Fixture.cs:");
-            await Assert.That(text.StandardOutput).Contains("Physical line exceeds 200 characters.");
             await Assert.That((await RunCliInAsync(repo, "rules", "disable", "docs.summary.required")).ExitCode).IsEqualTo(0);
-            await Assert.That((await RunCliInAsync(repo, "rules", "disable", "readability.long-line.review")).ExitCode).IsEqualTo(0);
-            await Assert.That((await RunCliInAsync(repo, "rules", "disable", "readability.control-flow.visual-block")).ExitCode).IsEqualTo(0);
             ProcessResult empty = await RunCliInAsync(repo, "check", "--output", "json");
             using JsonDocument noFindings = JsonDocument.Parse(empty.StandardOutput);
             await Assert.That(noFindings.RootElement.GetProperty("schemaVersion").GetInt32()).IsEqualTo(2);
             await Assert.That(noFindings.RootElement.GetProperty("runId").GetString()!.StartsWith("R-", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(noFindings.RootElement.GetProperty("findings").GetArrayLength()).IsEqualTo(0);
+            // The disabled deterministic rule no longer reports; the mandatory profile analysis finding is a separate contract.
+            await Assert.That(noFindings.RootElement.GetProperty("findings").EnumerateArray()
+                .Any(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required")).IsFalse();
             await Assert.That(noFindings.RootElement.GetProperty("ignoredCount").GetInt32()).IsEqualTo(0);
             await Assert.That(noFindings.RootElement.GetProperty("reviewBatches").GetArrayLength()).IsEqualTo(26);
             await Assert.That((await RunCliInAsync(repo, "rules", "disable", "docs.summary.quality.review")).ExitCode).IsEqualTo(0);
@@ -654,7 +661,7 @@ public sealed class CliProcessTests
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repo, "src", "Fixture.cs");
-            await File.WriteAllTextAsync(sourcePath, "public class Fixture { public void Run() { var first = 1; var second = 2; } }\n");
+            await File.WriteAllTextAsync(sourcePath, "public class Fixture { public void Run() { } }\n");
             await File.WriteAllTextAsync(Path.Combine(repo, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n");
             await CommitAllAsync(repo, "source exception review checkpoint");
@@ -662,6 +669,8 @@ public sealed class CliProcessTests
             await CommitAllAsync(repo, "source exception profile checkpoint");
             await Assert.That(bootstrap.ExitCode).IsEqualTo(0);
 
+            // Bootstrap canonicalizes literal var declarations, so the noncanonical review input is introduced after the baseline.
+            await File.WriteAllTextAsync(sourcePath, "public class Fixture { public void Run() { var first = 1; var second = 2; } }\n");
             ProcessResult check = await RunCliInAsync(repo, "check", "src/Fixture.cs", "--output", "json");
             await Assert.That(check.ExitCode).IsEqualTo(0);
             using JsonDocument checkedResult = JsonDocument.Parse(check.StandardOutput);
@@ -978,12 +987,14 @@ public sealed class CliProcessTests
             const string hygieneSemantic = "public class VarStyle\n{\n    public void Run()\n    {\n        // hygiene:retain modernization.var-style -- This explicit local type documents the interop boundary.\n        var retained = 1; var ordinary = 2;\n    }\n}\n";
             const string exactDiagnosticIdentity = "#pragma warning disable IDE0007 // An explicit local type is required at this interoperability boundary.\npublic class ExactStyle { public void Run() { var apparent = new Widget(); int retained = 1; } }\n#pragma warning restore IDE0007\npublic class Widget { }\n";
             await File.WriteAllTextAsync(sourcePath, valid);
-            await File.WriteAllTextAsync(varStylePath, hygieneSemantic);
-            await File.WriteAllTextAsync(exactStylePath, exactDiagnosticIdentity);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", ".editorconfig"), "[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n[ExactStyle.cs]\ncsharp_style_var_for_built_in_types = true:warning\ncsharp_style_var_when_type_is_apparent = false:warning\n");
             Directory.CreateDirectory(Path.Combine(repo, ".hygiene"));
             await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"), "{\"schemaVersion\":1,\"disabledRules\":[\"modernization.expression-body\",\"modernization.collection-expression\",\"modernization.primary-constructor\",\"modernization.switch-expression\",\"modernization.conditional\",\"modernization.object-initializer\",\"modernization.readonly-field\",\"modernization.inline-declaration\"]}\n");
             await PrepareAcceptedBaselineAsync(repo);
+            // Bootstrap canonicalizes literal var declarations and would strip the retention comments' subjects, so the semantic
+            // candidate fixtures are introduced only after the accepted baseline.
+            await File.WriteAllTextAsync(varStylePath, hygieneSemantic);
+            await File.WriteAllTextAsync(exactStylePath, exactDiagnosticIdentity);
 
             ProcessResult validCheck = await RunCliInAsync(repo, "check", "--output", "json");
             if (validCheck.ExitCode != 0) { throw new InvalidOperationException($"Hygiene check failed: {validCheck.StandardError}"); }
