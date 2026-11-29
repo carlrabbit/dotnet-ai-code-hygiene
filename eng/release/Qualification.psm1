@@ -49,6 +49,9 @@ function Set-QualificationFeed {
         [Parameter(Mandatory)][string] $PackageId
     )
     Copy-Item -LiteralPath $PackagePath -Destination $Workspace.Feed
+    if ((Get-FileSha256Hex -Path (Join-Path $Workspace.Feed (Split-Path -Leaf $PackagePath))) -cne (Get-FileSha256Hex -Path $PackagePath)) {
+        throw 'The isolated feed does not hold the exact candidate bytes.'
+    }
     $content = @"
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -141,6 +144,13 @@ function Assert-EmbeddedSkillMatchesCommit {
     [pscustomobject]@{ bytes = $actual.Stdout.Length; sha256 = $actualHash }
 }
 
+function Assert-PackageUnchanged {
+    <# The package installed for qualification must still hold the bytes the result was bound to. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $PackagePath, [Parameter(Mandatory)][string] $Sha256)
+    if ((Get-FileSha256Hex -Path $PackagePath) -cne $Sha256) { throw "Candidate package '$(Split-Path -Leaf $PackagePath)' changed during installed qualification; the result is not bound to it." }
+}
+
 function Assert-PackageIdentity {
     <# Reads the candidate package's identity from its own .nupkg and compares it with the expectation. #>
     [CmdletBinding()]
@@ -157,4 +167,4 @@ function Assert-PackageIdentity {
     $metadata
 }
 
-Export-ModuleMember -Function New-QualificationWorkspace, Remove-QualificationWorkspace, Set-QualificationFeed, Install-CandidateTool, Invoke-InstalledShim, Assert-InstalledVersion, Assert-EmbeddedSkillMatchesCommit, Assert-PackageIdentity
+Export-ModuleMember -Function Assert-PackageUnchanged, New-QualificationWorkspace, Remove-QualificationWorkspace, Set-QualificationFeed, Install-CandidateTool, Invoke-InstalledShim, Assert-InstalledVersion, Assert-EmbeddedSkillMatchesCommit, Assert-PackageIdentity

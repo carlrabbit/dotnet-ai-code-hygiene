@@ -290,6 +290,43 @@ function Get-NupkgMetadata {
     finally { $archive.Dispose() }
 }
 
+function Get-OfficialStageNames {
+    <# The fixed, ordered stages every official candidate passes before its manifest is written. #>
+    [CmdletBinding()] param()
+    @('clean-checkpoint', 'solution-build', 'tests', 'pack', 'package-set', 'package-identity', 'installed-qualification', 'source-recheck')
+}
+
+function Assert-QualificationBinding {
+    <#
+    Verifies one installed-package qualification result against the exact package bytes and the source commit of
+    the candidate. A result that names other bytes, another identity or another revision cannot qualify a package.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $Result,
+        [Parameter(Mandatory)] $Entry,
+        [Parameter(Mandatory)][string] $PackagePath,
+        [Parameter(Mandatory)][string] $Version,
+        [Parameter(Mandatory)][string] $SourceCommit
+    )
+    $key = [string] $Entry.Key
+    if ($key -eq '') { $key = [string] $Entry.key }
+    $packageId = [string] $Entry.PackageId
+    if ($packageId -eq '') { $packageId = [string] $Entry.packageId }
+    $command = [string] $Entry.Command
+    if ($command -eq '') { $command = [string] $Entry.command }
+    $fileName = Split-Path -Leaf $PackagePath
+    if ($Result.qualificationSchemaVersion -ne 2) { throw "Qualification result for '$key' does not use the current binding schema." }
+    if ($Result.status -cne 'passed') { throw "Qualification of '$key' did not pass." }
+    if ($Result.key -cne $key -or $Result.packageId -cne $packageId -or $Result.version -cne $Version -or $Result.command -cne $command) {
+        throw "Qualification result for '$key' names a different package identity."
+    }
+    if ($Result.packageFileName -cne $fileName) { throw "Qualification result for '$key' names '$($Result.packageFileName)', not '$fileName'." }
+    if ($Result.packageSha256 -cne (Get-FileSha256Hex -Path $PackagePath)) { throw "Qualification result for '$key' is bound to different package bytes; it does not qualify this candidate." }
+    if ($Result.sourceCommit -cne $SourceCommit) { throw "Qualification result for '$key' was produced for source '$($Result.sourceCommit)', not the candidate source '$SourceCommit'." }
+    if (@($Result.scenarios).Count -eq 0) { throw "Qualification result for '$key' records no scenarios." }
+}
+
 function Get-GitCheckpoint {
     <# Returns the HEAD commit and whether the working tree, including untracked non-ignored files, is clean. #>
     [CmdletBinding()]
@@ -309,4 +346,4 @@ function Get-ToolchainIdentity {
     }
 }
 
-Export-ModuleMember -Function Get-WorkbenchRoot, Invoke-ReleaseProcess, Invoke-ReleaseCommand, Invoke-ReleaseProcessBytes, Get-FileSha256Hex, Get-TextSha256Hex, Write-AtomicJson, Read-JsonFile, Test-StableVersionText, Test-PreviewVersionText, Test-PrereleaseSequenceText, New-PrereleaseSequence, Get-EffectiveVersionFromChannel, Get-MSBuildGlobalArguments, Get-MSBuildProperties, Get-RegistryDefinition, Get-PackableToolProjects, Assert-PackableToolDiscovery, Get-RegisteredToolPlan, Get-NupkgMetadata, Get-GitCheckpoint, Get-ToolchainIdentity
+Export-ModuleMember -Function Get-OfficialStageNames, Assert-QualificationBinding, Get-WorkbenchRoot, Invoke-ReleaseProcess, Invoke-ReleaseCommand, Invoke-ReleaseProcessBytes, Get-FileSha256Hex, Get-TextSha256Hex, Write-AtomicJson, Read-JsonFile, Test-StableVersionText, Test-PreviewVersionText, Test-PrereleaseSequenceText, New-PrereleaseSequence, Get-EffectiveVersionFromChannel, Get-MSBuildGlobalArguments, Get-MSBuildProperties, Get-RegistryDefinition, Get-PackableToolProjects, Assert-PackableToolDiscovery, Get-RegisteredToolPlan, Get-NupkgMetadata, Get-GitCheckpoint, Get-ToolchainIdentity

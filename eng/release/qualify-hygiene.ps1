@@ -1,7 +1,7 @@
 # Installed-consumer qualification for DotNetAiCodeHygiene.Tool (M0035).
 # Adapted from the M0025/M0026 installed-consumer gate. It installs the exact candidate from an isolated feed and
 # drives the installed `dotnet-hygiene` shim through bootstrap, baseline acceptance, update, check, review, format,
-# normalize, v2-to-v3 profile migration, cross-project relationship review, and read-only exhaustive audit.
+# normalize, historical-profile rejection without mutation, cross-project relationship review, and read-only exhaustive audit.
 # Autoformat behavior is qualified by qualify-autoformat.ps1; the Hygiene shim is invoked by its full path.
 [CmdletBinding()]
 param(
@@ -29,6 +29,7 @@ $oldSkipUpdate = $env:DOTNET_HYGIENE_SKIP_UPDATE
 $env:DOTNET_HYGIENE_SKIP_UPDATE = '1'
 try {
     $metadata = Assert-PackageIdentity -PackagePath $PackagePath -PackageId $PackageId -Version $Version -Command $Command
+    $packageSha256 = Get-FileSha256Hex -Path $PackagePath
     Set-QualificationFeed -Workspace $workspace -PackagePath $PackagePath -PackageId $PackageId
     $shim = Install-CandidateTool -Workspace $workspace -PackageId $PackageId -Version $Version -Command $Command
     $shimSha256 = (Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -195,32 +196,32 @@ public class Closing
     }
     finally { Pop-Location }
     $scenarios.Add("bootstrap-approval-update-check-review-format-normalize-native-suppression-and-source-exceptions")
+    # Current-profile-only boundary: an installed update of a historical profile marker fails with the unsupported-profile
+    # code, before any mutation. No migration is attempted and the repository state is byte-identical afterwards.
     Push-Location $migration
     try {
         git init -q -b main
-        git config user.email hygiene-m0025@example.invalid
-        git config user.name 'M0025 Migration Consumer'
+        git config user.email hygiene-m0035@example.invalid
+        git config user.name 'M0035 Installed Boundary'
         Set-Content -NoNewline -Path .gitignore -Value "**/bin/`n**/obj/`n**/.hygiene/.state/`n"
         New-Item -ItemType Directory -Force src, .hygiene | Out-Null
         Set-Content -NoNewline -Path src\Consumer.csproj -Value '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>'
         Set-Content -NoNewline -Path src\Sample.cs -Value 'public class Sample { }'
         Set-Content -NoNewline -Path .hygiene\profile.json -Value "{`n  `"schemaVersion`": 1,`n  `"profile`": `"dotnet-11`",`n  `"version`": 2`n}"
-        # Only current semantic toggles migrate. Former mechanical toggles are no longer recognized by this product (Autoformat owns that policy).
         Set-Content -NoNewline -Path .hygiene\config.json -Value '{"schemaVersion":1,"disabledRules":["docs.summary.quality.review"]}'
-        Set-Content -NoNewline -Path .editorconfig -Value "root = true`n# consumer-owned text`n[*.md]`ntrim_trailing_whitespace = true`n`n<!-- hygiene profile:begin -->`n[*.cs]`ncsharp_prefer_braces = true`ndotnet_diagnostic.IDE0011.severity = error`n<!-- hygiene profile:end -->`n"
         dotnet restore .\src\Consumer.csproj --configfile $nugetConfig | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Profile migration consumer restore failed.' }
-        git add .; git commit -m 'v2 migration input' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not commit clean v2 migration fixture.' }
-        $migrationResult = Invoke-Hygiene update --output json | ConvertFrom-Json
-        if ($LASTEXITCODE -ne 0) { throw 'Installed v2-to-v3 profile update failed.' }
-        if ((Get-Content -Raw .hygiene\profile.json | ConvertFrom-Json).version -ne 3) { throw 'Installed profile migration did not write v3.' }
-        if (-not (@($migrationResult.migrationNotes) | Where-Object { $_ -match 'external baseline approval' })) { throw 'Installed profile migration did not report the required external baseline approval.' }
-        $migratedConfig = Get-Content -Raw .hygiene\config.json
-        if ($migratedConfig -notmatch 'docs.summary.quality.review') { throw 'Profile migration did not preserve the configured semantic toggle.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Historical-boundary consumer restore failed.' }
+        git add .; git commit -m 'historical profile input' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not commit the historical profile fixture.' }
+        $statusBefore = (git status --porcelain --untracked-files=all) -join "`n"
+        $markerBefore = Get-Content -Raw .hygiene\profile.json
+        Invoke-Hygiene update --output json 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 3) { throw "Installed update of a historical profile exited $LASTEXITCODE instead of the unsupported-profile code 3." }
+        if ((Get-Content -Raw .hygiene\profile.json) -cne $markerBefore) { throw 'Installed update rewrote a historical profile marker.' }
+        if (((git status --porcelain --untracked-files=all) -join "`n") -cne $statusBefore) { throw 'Installed update of a historical profile changed repository files.' }
     }
     finally { Pop-Location }
-    $scenarios.Add("v2-to-v3-profile-migration")
+    $scenarios.Add("historical-profile-rejected-without-mutation")
     Push-Location $relationshipConsumer
     try {
         git init -q -b main
@@ -284,11 +285,15 @@ public class Closing
         version = $Version
         command = $Command
         packageFileName = $metadata.FileName
+        packageSha256 = $packageSha256
+        sourceCommit = $SourceCommit
+        qualificationSchemaVersion = 2
         installedShimSha256 = $shimSha256
         embeddedSkillSha256 = $skill.sha256
         status = 'passed'
         scenarios = @($scenarios)
     }
+    Assert-PackageUnchanged -PackagePath $PackagePath -Sha256 $packageSha256
     Write-AtomicJson -Path $ResultPath -Value $result
 }
 finally {

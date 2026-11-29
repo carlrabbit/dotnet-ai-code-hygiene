@@ -51,6 +51,7 @@ function Save-Checkpoint([string] $Path, [string] $Message) {
 
 try {
     $metadata = Assert-PackageIdentity -PackagePath $PackagePath -PackageId $PackageId -Version $Version -Command $Command
+    $packageSha256 = Get-FileSha256Hex -Path $PackagePath
     Set-QualificationFeed -Workspace $workspace -PackagePath $PackagePath -PackageId $PackageId
     $shim = Install-CandidateTool -Workspace $workspace -PackageId $PackageId -Version $Version -Command $Command
     $shimSha256 = (Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -172,11 +173,15 @@ try {
         version = $Version
         command = $Command
         packageFileName = $metadata.FileName
+        packageSha256 = $packageSha256
+        sourceCommit = $SourceCommit
+        qualificationSchemaVersion = 2
         installedShimSha256 = $shimSha256
         embeddedSkillSha256 = $skill.sha256
         status = 'passed'
         scenarios = @($scenarios)
     }
+    Assert-PackageUnchanged -PackagePath $PackagePath -Sha256 $packageSha256
     Write-AtomicJson -Path $ResultPath -Value $result
 }
 finally { Remove-QualificationWorkspace -Workspace $workspace }

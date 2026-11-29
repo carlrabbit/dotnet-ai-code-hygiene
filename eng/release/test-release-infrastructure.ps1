@@ -1,21 +1,15 @@
 # Focused executable checks for the M0035 release infrastructure.
 #
-# Covers: channel and version rules, registry discovery with a synthetic fixture tool, manifest guards that must
-# reject before any push, real `dotnet nuget push` into disposable local folder feeds, deterministic push failure,
-# conflict and ambiguity seams, resume from durable outcome records, feed separation, and credential-free records.
-# Publication checks use an official candidate from eng/release.ps1 (-PrereleaseCandidate, -StableCandidate) or, when
-# official preparation is unavailable, a DIAGNOSTIC candidate assembled in the disposable workspace from real packed
-# packages and their real installed-qualification results (-DiagnosticPackageDirectory and
-# -DiagnosticQualificationDirectory). A diagnostic candidate exercises the publisher; it is never an official release
-# candidate. The checks never publish to a public feed.
+# Publication checks consume OFFICIAL candidates prepared by eng/release.ps1 (-PrereleaseCandidate and -StableCandidate
+# name their candidate directories). Negative cases use isolated disposable copies. No diagnostic or synthetic manifest
+# is assembled here: a synthetic fixture is refused by the publisher, as the official-kind check below demonstrates.
+# Covers channel rules, registry extension with a synthetic fixture tool, manifest refusals before any push, real
+# `dotnet nuget push` into disposable local folder feeds, deterministic failure, conflict and ambiguity seams, interrupted
+# remote attempts, reconciliation evidence, feed identity, and credential-free records. It never publishes to a public feed.
 [CmdletBinding()]
 param(
-    [string] $PrereleaseCandidate,
-    [string] $StableCandidate,
-    [string] $DiagnosticPackageDirectory,
-    [string] $DiagnosticQualificationDirectory,
-    [string] $DiagnosticStablePackageDirectory,
-    [string] $DiagnosticStableQualificationDirectory
+    [Parameter(Mandatory)][string] $PrereleaseCandidate,
+    [string] $StableCandidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,55 +79,18 @@ function New-PushSeam([string] $FailPackageId = '', [string] $Mode = 'real') {
     }.GetNewClosure()
 }
 
-function New-DiagnosticCandidate([string] $PackageDirectory, [string] $QualificationDirectory, [string] $Name) {
-    # Builds a candidate directory with the same layout and manifest fields that eng/release.ps1 writes, from real
-    # packages and their real qualification results. Used only inside this disposable workspace.
-    $files = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter '*.nupkg' -File)
-    if ($files.Count -eq 0) { throw "No packages found in '$PackageDirectory'." }
-    $metadata = @($files | ForEach-Object { Get-NupkgMetadata -Path $_.FullName })
-    $versions = @($metadata | ForEach-Object Version | Sort-Object -Unique)
-    if ($versions.Count -ne 1) { throw "Diagnostic packages mix versions: $($versions -join ', ')." }
-    $effective = $versions[0]
-    $stable = $effective -notmatch '-'
-    $sequence = if ($stable) { '0' } else { $effective.Substring($effective.LastIndexOf('.') + 1) }
-    $results = @(Get-ChildItem -LiteralPath $QualificationDirectory -Filter '*.json' -File | ForEach-Object { Read-JsonFile -Path $_.FullName })
-    $candidate = Join-Path $workspace $Name
-    $packages = Join-Path $candidate 'packages'
-    $qualification = Join-Path $candidate 'qualification'
-    New-Item -ItemType Directory -Force -Path $packages, $qualification | Out-Null
-    $checkpoint = Get-GitCheckpoint -Root $root
-    $entries = foreach ($item in ($metadata | Sort-Object PackageId)) {
-        $match = @($results | Where-Object { $_.packageId -ceq $item.PackageId })
-        if ($match.Count -ne 1) { throw "Expected one qualification result for '$($item.PackageId)', found $($match.Count)." }
-        Copy-Item -LiteralPath (Join-Path $PackageDirectory $item.FileName) -Destination (Join-Path $packages $item.FileName)
-        Write-AtomicJson -Path (Join-Path $qualification "$($match[0].key).json") -Value $match[0]
-        [ordered]@{
-            key = $match[0].key
-            packageId = $item.PackageId
-            version = $effective
-            command = @($item.Commands)[0]
-            fileName = $item.FileName
-            sha256 = Get-FileSha256Hex -Path (Join-Path $packages $item.FileName)
-            sizeBytes = (Get-Item -LiteralPath (Join-Path $packages $item.FileName)).Length
+function New-RemoteSeam([string] $FailPackageId = '') {
+    # Remote feeds are exercised without network: accepted pushes are recorded, and one package may report an unknown outcome.
+    $calls = $script:pushCalls
+    return {
+        param([string] $PackagePath, [string] $Source, [string] $ApiKey)
+        $name = Split-Path -Leaf $PackagePath
+        $calls.Add($name)
+        if ($FailPackageId -and $name.StartsWith($FailPackageId + '.', [StringComparison]::Ordinal)) {
+            return [pscustomobject]@{ ExitCode = 1; Output = 'simulated transport failure; the remote outcome is unknown' }
         }
-    }
-    $manifest = [ordered]@{
-        schemaVersion = 1
-        milestone = 'M0035'
-        mode = if ($stable) { 'stable' } else { 'prerelease' }
-        workbenchVersion = ($effective -replace '-.*$', '')
-        effectiveVersion = $effective
-        sourceCommit = $checkpoint.Commit
-        sourceClean = $true
-        packageDirectory = 'packages'
-        registry = [ordered]@{ schemaVersion = 1; tools = @($entries | ForEach-Object { $_.key }) }
-        toolchain = Get-ToolchainIdentity -Root $root
-        packages = @($entries)
-        qualification = [ordered]@{ status = 'passed'; tools = @($results) }
-        publication = [ordered]@{ status = 'not-published' }
-    }
-    Write-AtomicJson -Path (Join-Path $candidate 'manifest.json') -Value $manifest
-    $candidate
+        [pscustomobject]@{ ExitCode = 0; Output = 'accepted by the harness seam (no network)' }
+    }.GetNewClosure()
 }
 
 function Get-RecordFile([string] $CandidateDirectory, [string] $Source) {
@@ -146,16 +103,12 @@ function Get-PackageOutcome($Result, [string] $PackageId) {
 }
 
 try {
-    if ($PrereleaseCandidate) { $prereleaseDir = $PrereleaseCandidate }
-    elseif ($DiagnosticPackageDirectory -and $DiagnosticQualificationDirectory) {
-        $prereleaseDir = New-DiagnosticCandidate -PackageDirectory $DiagnosticPackageDirectory -QualificationDirectory $DiagnosticQualificationDirectory -Name 'diagnostic-prerelease'
-        Write-Output "NOTE publication checks use a DIAGNOSTIC prerelease candidate assembled from real packages and real qualification results; it is not an official candidate."
-    }
-    else { throw 'Supply -PrereleaseCandidate, or -DiagnosticPackageDirectory with -DiagnosticQualificationDirectory.' }
+    $prereleaseDir = (Resolve-Path -LiteralPath $PrereleaseCandidate).Path
+    if ((Read-JsonFile -Path (Join-Path $prereleaseDir 'manifest.json')).kind -cne 'official-candidate') { throw "'$prereleaseDir' is not an official candidate." }
     $stableDir = $null
-    if ($StableCandidate) { $stableDir = $StableCandidate }
-    elseif ($DiagnosticStablePackageDirectory -and $DiagnosticStableQualificationDirectory) {
-        $stableDir = New-DiagnosticCandidate -PackageDirectory $DiagnosticStablePackageDirectory -QualificationDirectory $DiagnosticStableQualificationDirectory -Name 'diagnostic-stable'
+    if ($StableCandidate) {
+        $stableDir = (Resolve-Path -LiteralPath $StableCandidate).Path
+        if ((Read-JsonFile -Path (Join-Path $stableDir 'manifest.json')).kind -cne 'official-candidate') { throw "'$stableDir' is not an official candidate." }
     }
 
     Write-Output "== Channel and version rules"
@@ -236,10 +189,41 @@ try {
 
     $stale = Copy-Candidate $prereleaseDir 'stale-candidate'
     Update-Manifest $stale { param($m) $m.sourceCommit = '0000000000000000000000000000000000000000' }
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stale 'manifest.json') -Source $feedGuard } 'recorded candidate source commit' 'a candidate from another source commit is refused'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stale 'manifest.json') -Source $feedGuard } 'produced for source|does not descend from the recorded candidate source commit' 'a candidate from another source commit is refused'
     Assert-Check ($script:pushCalls.Count -eq 0) 'no guard refusal reached a push'
 
+    $diagnostic = Copy-Candidate $prereleaseDir 'diagnostic-kind-candidate'
+    Update-Manifest $diagnostic { param($m) $m.kind = 'diagnostic-fixture' }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $diagnostic 'manifest.json') -Source $feedGuard } 'not an official candidate' 'a diagnostic or synthetic manifest is never eligible for publication'
+
+    $legacy = Copy-Candidate $prereleaseDir 'legacy-schema-candidate'
+    Update-Manifest $legacy { param($m) $m.schemaVersion = 1 }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $legacy 'manifest.json') -Source $feedGuard } 'schema' 'an unsupported legacy manifest schema is refused'
+
+    $unsummarized = Copy-Candidate $prereleaseDir 'no-stage-summary-candidate'
+    Update-Manifest $unsummarized { param($m) $m.stages = @($m.stages | Where-Object { $_.name -cne 'installed-qualification' }) }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $unsummarized 'manifest.json') -Source $feedGuard } 'preparation summary' 'a candidate without a complete passed preparation summary is refused'
+
+    $unbound = Copy-Candidate $prereleaseDir 'qualification-other-bytes-candidate'
+    Update-Manifest $unbound { param($m) $m.qualification.tools[0].packageSha256 = ('0' * 64) }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $unbound 'manifest.json') -Source $feedGuard } 'different package bytes' 'a qualification result bound to other package bytes is refused'
+
+    $foreignRevision = Copy-Candidate $prereleaseDir 'qualification-other-commit-candidate'
+    Update-Manifest $foreignRevision { param($m) $m.qualification.tools[0].sourceCommit = ('1' * 40) }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $foreignRevision 'manifest.json') -Source $feedGuard } 'produced for source' 'a qualification result for another source commit is refused'
+
+    $wrongIdentity = Copy-Candidate $prereleaseDir 'qualification-other-identity-candidate'
+    Update-Manifest $wrongIdentity { param($m) $m.qualification.tools[0].packageId = 'Other.Tool' }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $wrongIdentity 'manifest.json') -Source $feedGuard } 'different package identity|single qualification' 'a qualification result naming another package identity is refused'
+    Assert-Check ($script:pushCalls.Count -eq 0) 'the official-candidate refusals reach no push'
+
     Assert-Throws { Get-FeedIdentity -Source 'http://feed.invalid/v3/index.json' } 'https' 'a non-HTTPS remote feed is refused'
+    Assert-Throws { Get-FeedIdentity -Source 'https://feed.invalid/v3/index.json?api_key=abc' } 'query string' 'a remote feed carrying a credential in its query is refused'
+    $caseA = (Get-FeedIdentity -Source 'https://feed.invalid/Path/Index.json').identitySha256
+    $caseB = (Get-FeedIdentity -Source 'https://feed.invalid/path/index.json').identitySha256
+    $sameEndpoint = (Get-FeedIdentity -Source 'https://FEED.invalid/Path/Index.json/').identitySha256
+    Assert-Check ($caseA -cne $caseB) 'remote feed identity keeps path case: distinct endpoints are never merged'
+    Assert-Check ($caseA -ceq $sameEndpoint) 'remote feed identity ignores host case and a trailing slash only'
     Assert-Throws { Get-FeedIdentity -Source 'https://user:secret@feed.invalid/v3/index.json' } 'must not embed credentials' 'a feed URL with embedded credentials is refused'
 
     Write-Output "== Real local publication, failure and resume"
@@ -306,6 +290,37 @@ try {
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiWorkbench.Autoformat.Tool' 'silent-success')
     $silent = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedSilent
     Assert-Check ((Get-PackageOutcome $silent 'DotNetAiWorkbench.Autoformat.Tool') -eq 'ambiguous' -and $silent.status -eq 'incomplete') 'a reported success without the exact bytes is never treated as complete'
+
+    Write-Output "== Remote ambiguity, reconciliation evidence and interrupted attempts (seams only, no network)"
+    $remoteSource = 'https://feed.invalid/v3/index.json'
+    $remoteFeed = Get-FeedIdentity -Source $remoteSource
+    $manifestSha = Get-FileSha256Hex -Path (Join-Path $prereleaseDir 'manifest.json')
+    $toolPackage = @((Read-JsonFile -Path (Join-Path $prereleaseDir 'manifest.json')).packages | Where-Object { $_.packageId -ceq 'DotNetAiCodeHygiene.Tool' })[0]
+    $script:pushCalls.Clear()
+    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam 'DotNetAiCodeHygiene.Tool')
+    $remoteAmbiguous = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource
+    Assert-Check ($remoteAmbiguous.status -eq 'incomplete' -and (Get-PackageOutcome $remoteAmbiguous 'DotNetAiCodeHygiene.Tool') -eq 'ambiguous') 'an unacknowledged remote failure is ambiguous, not failed or confirmed'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' } 'requires -ReconciliationEvidence' 'remote reconciliation without evidence is refused'
+    $evidenceFile = Join-Path $workspace 'reconciliation-wrong.json'
+    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiCodeHygiene.Tool'; sha256 = ('f' * 64); feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness listing' })
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' -ReconciliationEvidence $evidenceFile } 'does not match' 'reconciliation evidence for other bytes is refused'
+    $evidenceFile = Join-Path $workspace 'reconciliation.json'
+    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiCodeHygiene.Tool'; sha256 = $toolPackage.sha256; feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness-simulated feed listing for the exact package' })
+    $script:pushCalls.Clear()
+    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam)
+    $remoteReconciled = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' -ReconciliationEvidence $evidenceFile
+    Assert-Check ((Get-PackageOutcome $remoteReconciled 'DotNetAiCodeHygiene.Tool') -eq 'operator-reconciled' -and $remoteReconciled.status -eq 'complete') 'evidence-backed reconciliation confirms the exact package and completes the remote candidate'
+    Assert-Check ($script:pushCalls.Count -eq 2 -and -not ($script:pushCalls -contains $toolPackage.fileName)) 'reconciliation never re-pushes the reconciled package; the other two are pushed'
+
+    $interruptedSource = 'https://feed.invalid/interrupted/v3/index.json'
+    Set-WorkbenchPublicationPushOperation -ScriptBlock { param([string] $PackagePath, [string] $Source, [string] $ApiKey) throw 'simulated process interruption during push' }
+    try { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $interruptedSource | Out-Null } catch { }
+    $script:pushCalls.Clear()
+    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam)
+    $afterInterruption = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $interruptedSource
+    $firstPackage = @($afterInterruption.packages)[0]
+    Assert-Check ($afterInterruption.status -eq 'incomplete' -and $firstPackage.status -eq 'ambiguous') 'a push interrupted before its outcome was recorded is ambiguous on resume'
+    Assert-Check (-not ($script:pushCalls -contains $firstPackage.fileName)) 'the interrupted remote package is not blindly re-pushed'
 
     Write-Output "== Credentials and records"
     $secret = 'M0035-TEST-KEY-' + [guid]::NewGuid().ToString('N')

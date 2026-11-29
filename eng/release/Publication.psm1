@@ -9,6 +9,8 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ReleaseCommon.psm1')
 
 $script:PushOperation = $null
+# Source inputs whose unchanged state lets publication run from a documentation-only descendant of the candidate commit.
+$script:ReleaseInputPaths = @('Directory.Build.props', 'DotNetAiWorkbench.slnx', 'global.json', 'src', 'tests', 'eng')
 
 function Set-WorkbenchPublicationPushOperation {
     <#
@@ -52,7 +54,51 @@ function Get-FeedIdentity {
     if ($Source -notmatch '^https://') { throw 'Publication source must be an existing local directory or an https:// NuGet feed.' }
     $uri = [Uri] $Source
     if (-not [string]::IsNullOrEmpty($uri.UserInfo)) { throw 'Publication source must not embed credentials; supply the key through the environment.' }
-    [pscustomobject]@{ kind = 'remote'; identitySha256 = Get-TextSha256Hex -Text ('remote|' + $Source.TrimEnd('/').ToLowerInvariant()) }
+    if ($uri.Query -match '(?i)(^|[?&])(api[-_]?key|apikey|key|token|access[-_]?token|password|pwd|secret|sig|signature|auth|authorization|credential)s?=') {
+        throw 'Publication source must not carry credentials in its query string; supply the key through the environment.'
+    }
+    # Only the scheme and host are case-insensitive; path and query are case-sensitive endpoint semantics and must stay distinct.
+    $port = if ($uri.Port -ne 443) { ":$($uri.Port)" } else { '' }
+    $canonical = 'https://' + $uri.Host.ToLowerInvariant() + $port + $uri.AbsolutePath.TrimEnd('/') + $uri.Query
+    [pscustomobject]@{ kind = 'remote'; identitySha256 = Get-TextSha256Hex -Text ('remote|' + $canonical) }
+}
+
+function Assert-PublicationSourceAuthority {
+    <#
+    Publication consumes only a candidate whose source authority is verifiable. HEAD must be the recorded candidate
+    commit, or a clean descendant whose release inputs (build authority, sources, tests and release engineering)
+    are byte-identical to the candidate commit. Documentation-only commits after a candidate are permitted.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $SourceCommit)
+    $checkpoint = Get-GitCheckpoint -Root $Root
+    if (-not $checkpoint.Clean) { throw 'Publication requires a clean source checkout; commit or discard local changes first.' }
+    if ($checkpoint.Commit -ceq $SourceCommit) { return }
+    $ancestor = Invoke-ReleaseProcess -FilePath 'git' -Arguments @('merge-base', '--is-ancestor', $SourceCommit, $checkpoint.Commit) -WorkingDirectory $Root
+    if ($ancestor.ExitCode -ne 0) { throw "HEAD $($checkpoint.Commit) does not descend from the recorded candidate source commit $SourceCommit." }
+    $inputs = Invoke-ReleaseProcess -FilePath 'git' -Arguments (@('diff', '--quiet', $SourceCommit, $checkpoint.Commit, '--') + @($script:ReleaseInputPaths)) -WorkingDirectory $Root
+    if ($inputs.ExitCode -ne 0) { throw "Release inputs changed after candidate $SourceCommit; publish from that candidate revision or prepare a new candidate." }
+}
+
+function Assert-RemoteReconciliationEvidence {
+    <#
+    A remote outcome is never confirmed by a bare operator assertion. The operator must supply a file that names the
+    exact package, its SHA-256, the feed identity and the manifest, and records who examined which feed evidence.
+    #>
+    [CmdletBinding()]
+    param([string] $Path, [Parameter(Mandatory)][string] $PackageId, [Parameter(Mandatory)][string] $Sha256,
+        [Parameter(Mandatory)][string] $FeedIdentitySha256, [Parameter(Mandatory)][string] $ManifestSha256)
+    if ([string]::IsNullOrEmpty($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Operator reconciliation of '$PackageId' on a remote feed requires -ReconciliationEvidence with the examined feed state."
+    }
+    $evidence = Read-JsonFile -Path $Path
+    if ($evidence.schemaVersion -ne 1 -or $evidence.packageId -cne $PackageId -or $evidence.sha256 -cne $Sha256 -or
+        $evidence.feedIdentitySha256 -cne $FeedIdentitySha256 -or $evidence.manifestSha256 -cne $ManifestSha256) {
+        throw "Reconciliation evidence does not match package '$PackageId', its exact SHA-256, the feed identity and the manifest."
+    }
+    if ([string]::IsNullOrWhiteSpace([string] $evidence.reconciledBy) -or [string]::IsNullOrWhiteSpace([string] $evidence.evidence)) {
+        throw 'Reconciliation evidence must name the reconciling operator and describe the feed evidence examined.'
+    }
 }
 
 function Read-CandidateManifest {
@@ -80,7 +126,13 @@ function Assert-CandidateManifest {
         [Parameter(Mandatory)][bool] $Stable
     )
     $m = $ManifestRecord.Manifest
-    if ($m.schemaVersion -ne 1) { throw "Unsupported candidate manifest schema '$($m.schemaVersion)'." }
+    if ($m.schemaVersion -ne 2) { throw "Unsupported candidate manifest schema '$($m.schemaVersion)'; only official candidate schema 2 can be published." }
+    if ($m.kind -cne 'official-candidate') { throw "Manifest kind '$($m.kind)' is not an official candidate; diagnostic or synthetic manifests are never eligible for publication." }
+    $expectedStages = @(Get-OfficialStageNames | ForEach-Object { "$_|passed" })
+    $recordedStages = @($m.stages | ForEach-Object { "$($_.name)|$($_.status)" })
+    if ($recordedStages.Count -ne $expectedStages.Count -or (Compare-Object $expectedStages $recordedStages -CaseSensitive)) {
+        throw 'The candidate lacks a complete, passed preparation summary; it was not successfully prepared as an official candidate.'
+    }
     if ($m.mode -notin @('prerelease', 'stable')) { throw "Candidate mode '$($m.mode)' is not recognized." }
     if ($m.mode -eq 'stable' -and -not $Stable) { throw 'This stable candidate requires the explicit -Stable publication switch.' }
     if ($m.mode -eq 'prerelease' -and $Stable) { throw 'A prerelease candidate cannot be published with -Stable.' }
@@ -123,9 +175,7 @@ function Assert-CandidateManifest {
     }
     foreach ($tool in $registered) {
         $result = @($m.qualification.tools | Where-Object { $_.key -ceq $tool.Key })
-        if ($result.Count -ne 1 -or $result[0].status -ne 'passed' -or $result[0].packageId -cne $tool.PackageId -or $result[0].version -cne $effective) {
-            throw "The candidate has no single passed qualification for registered tool '$($tool.Key)'."
-        }
+        if ($result.Count -ne 1) { throw "The candidate has no single qualification result for registered tool '$($tool.Key)'." }
     }
 
     $packageDirectory = Join-Path $ManifestRecord.Directory 'packages'
@@ -145,12 +195,14 @@ function Assert-CandidateManifest {
         if ($metadata.PackageId -cne $package.packageId -or $metadata.Version -cne $effective -or @($metadata.Commands) -cne @($package.command)) {
             throw "Candidate package '$($package.fileName)' metadata does not match its manifest identity."
         }
+        # The installed-package result must be bound to these exact bytes and to the candidate source commit.
+        $qualified = @($m.qualification.tools | Where-Object { $_.key -ceq $package.key })
+        if ($qualified.Count -ne 1) { throw "The candidate has no single qualification result for '$($package.key)'." }
+        Assert-QualificationBinding -Result $qualified[0] -Entry $package -PackagePath $file -Version $effective -SourceCommit $m.sourceCommit
         [pscustomobject]@{ PackageId = $package.packageId; FileName = $package.fileName; Sha256 = $package.sha256; Path = $file; Version = $effective }
     }
 
-    $checkpoint = Get-GitCheckpoint -Root $Root
-    if (-not $checkpoint.Clean) { throw 'Publication requires a clean source checkout; commit or discard local changes first.' }
-    if ($checkpoint.Commit -cne $m.sourceCommit) { throw "Publication requires the recorded candidate source commit $($m.sourceCommit); HEAD is $($checkpoint.Commit)." }
+    Assert-PublicationSourceAuthority -Root $Root -SourceCommit $m.sourceCommit
     @($verified)
 }
 
@@ -213,7 +265,8 @@ function Invoke-WorkbenchPublication {
         [Parameter(Mandatory)][string] $Source,
         [switch] $Stable,
         [string] $ApiKey,
-        [string[]] $OperatorReconciledPackage = @()
+        [string[]] $OperatorReconciledPackage = @(),
+        [string] $ReconciliationEvidence
     )
     $manifestRecord = Read-CandidateManifest -Path $ManifestPath
     $verified = Assert-CandidateManifest -Root $Root -ManifestRecord $manifestRecord -Stable ([bool] $Stable)
@@ -241,6 +294,9 @@ function Invoke-WorkbenchPublication {
             $target = Join-Path $Source $package.FileName
             if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or (Get-FileSha256Hex -Path $target) -cne $package.Sha256) { throw "Operator reconciliation of '$packageId' requires the identical bytes to be present in the local feed." }
         }
+        else {
+            Assert-RemoteReconciliationEvidence -Path $ReconciliationEvidence -PackageId $packageId -Sha256 $package.Sha256 -FeedIdentitySha256 $feed.identitySha256 -ManifestSha256 $manifestRecord.Sha256
+        }
         Set-PackageOutcome -Record $record -PackageId $packageId -Status 'operator-reconciled' -Detail 'Operator reconciled the feed state for this exact package hash.'
         Save-PublicationRecord -Path $recordPath -Record $record
     }
@@ -252,6 +308,12 @@ function Invoke-WorkbenchPublication {
         $recordedHash = @($record.packages | Where-Object { $_.packageId -ceq $package.PackageId })[0].sha256
         if ($status -in $confirmedStatuses -and $recordedHash -ceq $package.Sha256) { continue }
         if ($status -in @('ambiguous', 'conflict')) { $stopped = $true; break }
+        if ($status -eq 'attempting' -and $feed.kind -eq 'remote') {
+            # The earlier push was interrupted before its outcome was recorded; the remote state is unknown until reconciled.
+            Set-PackageOutcome -Record $record -PackageId $package.PackageId -Status 'ambiguous' -Detail 'An earlier push attempt was interrupted before its outcome was recorded; reconcile the feed with evidence before retrying.'
+            Save-PublicationRecord -Path $recordPath -Record $record
+            $stopped = $true; break
+        }
 
         $target = if ($feed.kind -eq 'local-directory') { Join-Path $Source $package.FileName } else { $null }
         if ($null -ne $target -and (Test-Path -LiteralPath $target -PathType Leaf)) {
@@ -265,6 +327,8 @@ function Invoke-WorkbenchPublication {
             $stopped = $true; break
         }
 
+        Set-PackageOutcome -Record $record -PackageId $package.PackageId -Status 'attempting' -Detail 'Push started; the outcome is recorded when it returns.'
+        Save-PublicationRecord -Path $recordPath -Record $record
         $push = Invoke-PushPackage -PackagePath $package.Path -Source $Source -ApiKey $ApiKey
         $detail = ([string] $push.Output).Trim()
         if ($push.ExitCode -eq 0) {

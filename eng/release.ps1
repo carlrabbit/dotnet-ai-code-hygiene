@@ -52,6 +52,8 @@ if ($PSBoundParameters.ContainsKey('PrereleaseSequence') -and -not (Test-Prerele
 
 $checkpoint = Get-GitCheckpoint -Root $root
 if (-not $checkpoint.Clean) { throw "Official candidate preparation requires a clean checkpoint (tracked and untracked changes). Commit or remove:`n$($checkpoint.Status)" }
+$stages = [System.Collections.Generic.List[object]]::new()
+$stages.Add([ordered]@{ name = 'clean-checkpoint'; status = 'passed' })
 
 $isStable = [bool] $Stable
 $sequence = if ($isStable) { '0' } elseif ($PSBoundParameters.ContainsKey('PrereleaseSequence')) { $PrereleaseSequence } else { New-PrereleaseSequence }
@@ -83,6 +85,7 @@ try {
     # 1. Fresh build of the complete solution (every registered tool, shared source and tests), no stale incremental outputs.
     Invoke-ReleaseCommand -Description 'Solution build' -FilePath 'dotnet' -Arguments (@('build', (Join-Path $root 'DotNetAiWorkbench.slnx'), '-c', 'Release', '--no-incremental', '-nologo') + $globals) -WorkingDirectory $root | Out-Null
     Write-Output 'PASS solution build (fresh, Release)'
+    $stages.Add([ordered]@{ name = 'solution-build'; status = 'passed' })
 
     # 2. Focused tests for every registered tool and the shared AgentSkills source, against the same build.
     $testProjects = @($plan | ForEach-Object { $_.TestProjects }) + @($registry.SharedTestProjects) | Sort-Object -Unique
@@ -90,12 +93,14 @@ try {
         Invoke-ReleaseCommand -Description "Test $project" -FilePath 'dotnet' -Arguments (@('test', (Join-Path $root $project), '-c', 'Release', '--no-build') + $globals) -WorkingDirectory $root | Out-Null
         Write-Output "PASS tests $project"
     }
+    $stages.Add([ordered]@{ name = 'tests'; status = 'passed' })
 
     # 3. Pack every registered tool into the new staging directory only.
     foreach ($entry in $plan) {
         Invoke-ReleaseCommand -Description "Pack $($entry.Key)" -FilePath 'dotnet' -Arguments (@('pack', (Join-Path $root $entry.Project), '-c', 'Release', '--no-build', '-o', $packages) + $globals) -WorkingDirectory $root | Out-Null
         Write-Output "PASS pack $($entry.PackageId)"
     }
+    $stages.Add([ordered]@{ name = 'pack'; status = 'passed' })
 
     # 4. The staging directory must contain exactly the registered package files and nothing else.
     $expectedFiles = @($plan | ForEach-Object { "$($_.PackageId).$effective.nupkg" }) | Sort-Object
@@ -103,6 +108,7 @@ try {
     if (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $actualFiles -CaseSensitive) {
         throw "Packed artifacts do not match the registered set. Expected: $($expectedFiles -join ', '). Found: $($actualFiles -join ', ')."
     }
+    $stages.Add([ordered]@{ name = 'package-set'; status = 'passed' })
 
     # 5. Identity inside each package must match the evaluated registry and be prerelease/stable consistent.
     $artifacts = foreach ($entry in $plan) {
@@ -115,6 +121,7 @@ try {
         if (-not $isStable -and $metadata.Version -notmatch '-preview\.') { throw "Prerelease candidate package '$($metadata.FileName)' lacks a prerelease identifier." }
         [pscustomobject]@{ entry = $entry; file = $file; metadata = $metadata }
     }
+    $stages.Add([ordered]@{ name = 'package-identity'; status = 'passed' })
 
     # 6. Installed-package qualification of each exact artifact, in isolation.
     $toolResults = foreach ($artifact in $artifacts) {
@@ -122,17 +129,22 @@ try {
         $resultPath = Join-Path $qualification "$($entry.Key).json"
         & (Join-Path $root $entry.Qualification) -Root $root -PackagePath $artifact.file -PackageId $entry.PackageId -Version $effective -Command $entry.Command -SourceCommit $checkpoint.Commit -ResultPath $resultPath
         if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) { throw "Qualification of '$($entry.Key)' produced no result." }
+        $result = Read-JsonFile -Path $resultPath
+        Assert-QualificationBinding -Result $result -Entry $entry -PackagePath $artifact.file -Version $effective -SourceCommit $checkpoint.Commit
         Write-Output "PASS installed qualification $($entry.PackageId) $effective"
-        Read-JsonFile -Path $resultPath
+        $result
     }
+    $stages.Add([ordered]@{ name = 'installed-qualification'; status = 'passed' })
 
     # 7. The source must not have changed while the candidate was built, tested and qualified.
     $after = Get-GitCheckpoint -Root $root
     if (-not $after.Clean -or $after.Commit -cne $checkpoint.Commit) { throw 'The source checkpoint changed during candidate preparation; no candidate was retained.' }
+    $stages.Add([ordered]@{ name = 'source-recheck'; status = 'passed' })
 
     # 8. Immutable manifest: written only after every stage above succeeded.
     $manifest = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
+        kind = 'official-candidate'
         milestone = 'M0035'
         mode = if ($isStable) { 'stable' } else { 'prerelease' }
         workbenchVersion = $evaluated.WorkbenchVersion
@@ -153,6 +165,7 @@ try {
                 sizeBytes = (Get-Item -LiteralPath $_.file).Length
             }
         })
+        stages = @($stages)
         qualification = [ordered]@{ status = 'passed'; tools = @($toolResults) }
         publication = [ordered]@{ status = 'not-published'; note = 'Local candidate evidence only; publication requires eng/publish.ps1 with an explicit source.' }
     }
