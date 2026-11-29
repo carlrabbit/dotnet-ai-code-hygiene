@@ -266,21 +266,6 @@ API subject
 
 For positional records, the synthesized property is the subject while the matching record `<param>` is its source summary carrier. Direct `<inheritdoc/>` may satisfy the missing-summary contract without providing local semantic-review prose.
 
-## Agent skill distribution
-
-Each executable owns one canonical `Skill/SKILL.md` in its source tree and embeds it as a resource (`dotnet-autoformat.SKILL.md`, `dotnet-hygiene.SKILL.md`, `agenttrace.SKILL.md`). The shared mechanism lives in `src/DotNetAiWorkbench.AgentSkills/` as an MSBuild shared-source project (`.projitems`) imported by each CLI. It is compiled into every executable, so no separate NuGet package or package identity is introduced.
-
-```text
-<tool>.SKILL.md (embedded, canonical bytes)
--> skill show: write those bytes to stdout only
--> skill sync --target <root>: validate frontmatter, classify <root>/<name>
-   via SKILL.md + .workbench-skill.json SHA-256 ownership
-   -> create / adopt / update / unchanged, or conflict (exit 3) unless --force
-   -> stage SKILL.md and the manifest beside their destinations, then replace
-```
-
-Ownership is local conflict detection, not authorization. `--force` is scoped to one skill directory and rewrites only `SKILL.md` and the manifest. Sync refuses redirected managed paths, never deletes unrelated content, and never reads product configuration. The `skill` command group is dispatched before any product action, so Autoformat's positional source default, Hygiene's autonomous lifecycle and AgentTrace's event store are not reached.
-
 ## Model boundary
 
 Repository/session/rule modularization introduces no model call.

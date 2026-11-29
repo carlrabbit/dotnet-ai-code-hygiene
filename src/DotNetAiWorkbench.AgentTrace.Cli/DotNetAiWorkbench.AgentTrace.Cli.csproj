@@ -20,8 +20,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="DotNetAiWorkbench.AgentTrace.Tests" />
   </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="Skill\SKILL.md" LogicalName="agenttrace.SKILL.md" />
-  </ItemGroup>
-  <Import Project="..\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
 </Project>

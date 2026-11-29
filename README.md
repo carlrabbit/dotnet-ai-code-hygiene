@@ -133,28 +133,6 @@ For a tool installed with `--tool-path`, run `dotnet tool update --tool-path <to
 
 The pre-1.0 planning policy is in [Project Guidance](docs/PROJECT-GUIDANCE.md), with the rationale in [Semantic Rule Portfolio Strategy](docs/research/SEMANTIC-RULE-PORTFOLIO-STRATEGY.md). Rule development favors broad agent-implemented candidate portfolios followed by consolidation; it does not preserve experimental rule contracts for compatibility. Deterministic candidate and handoff contracts are tested, but invented fixed-label LLM judgments are not treated as repeatable semantic regression tests.
 
-## Self-Contained Agent Skills
-
-Each executable carries one canonical, portable [Agent Skills](https://agentskills.io/specification) `SKILL.md` describing when and how to use it. The skill is embedded in the executable, so no separate skill package, registry or source checkout is needed. The same bytes are served by two commands:
-
-```powershell
-dotnet autoformat skill show
-dotnet autoformat skill sync --target .agents/skills
-dotnet hygiene skill show
-dotnet hygiene skill sync --target .claude/skills
-agenttrace skill show
-agenttrace skill sync --target .agents/skills
-```
-
-- `skill show` writes the exact `SKILL.md` UTF-8 bytes, frontmatter included, to stdout. It reads and writes no files, needs no Git repository or network access, and creates no Autoformat policy, Hygiene state or AgentTrace store.
-- `skill sync --target <skills-root>` creates or updates `<skills-root>/<skill-name>/SKILL.md`. `--target` names the parent skills directory, not a skill folder. Relative paths resolve from the current directory, and absolute paths are accepted. The tool never guesses an agent or home directory.
-- Skill names are `dotnet-autoformat`, `dotnet-hygiene` and `dotnet-agenttrace`. Each sync also writes `.workbench-skill.json`, a small ownership record holding the owning tool and the SHA-256 of the installed `SKILL.md`.
-- Repeating a sync on a current installation changes nothing (`unchanged`). An older installation whose `SKILL.md` was never edited is updated (`updated`). An unowned, byte-identical skill is adopted (`adopted`) by writing only the ownership record.
-- A locally edited skill, or an unowned or differently owned skill with the same name, makes sync fail with exit code 3 and changes nothing. Inspect the target, then rerun with `--force` to replace only that skill's `SKILL.md` and ownership record. Sibling skills and unrelated files in the same folder are preserved.
-- Symbolic links and junctions at the skill directory or its managed files are refused. An invalid target or a file in the way exits with code 2.
-
-Distribution is intentionally limited to these embedded skills. There is no skill registry, agent auto-detection, global installation, background synchronization, plugin or hook. Installing a skill is an explicit local write to the target you name.
-
 ## Deferred Work
 
 `--review-all` remains a bounded inspection request, not exhaustive authorization. No hosted CI/workflow, provider integration, or public package publication is part of this release.

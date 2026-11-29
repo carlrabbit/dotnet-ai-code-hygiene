@@ -1,7 +1,6 @@
 using System.CommandLine;
 using System.Reflection;
 using System.Text.Json;
-using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.AgentTrace;
 
 var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.");
@@ -98,7 +97,6 @@ foreach (string mode in new[] { "report", "export" })
     root.Subcommands.Add(read);
 }
 
-root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace")));
 return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0"); return 0; }
