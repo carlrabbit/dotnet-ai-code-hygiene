@@ -282,7 +282,10 @@ public class CanonicalizerTests
         await Assert.That(result).Contains("IReadOnlyList<int> collectionInterface = [13, 14]");
         await Assert.That(result).Contains("object Local() { return new[] { 1, 2 }; }");
         await Assert.That(result).Contains("IEnumerable<int> LocalItems() { return [3, 4]; }");
-        await Assert.That(result).Contains("Func<object> callback = () => { return new[] { 5, 6 }; }");
+        // Block-lambda bodies expand to their own lines (the exact brace placement is asserted by the layout contract tests).
+        await Assert.That(result).Contains("Func<object> callback = () =>");
+        await Assert.That(result).Contains("return new[] { 5, 6 };");
+        await Assert.That(result).DoesNotContain("() => { return");
         await Assert.That(result).Contains("return [7, 8];");
     }
 
@@ -389,7 +392,10 @@ public class CanonicalizerTests
         const string source = """
             namespace Example;
             public sealed record Workspace(string Root, IReadOnlyList<string> Sources, IReadOnlyList<string> Templates, Document Document, Values Values, IReadOnlyList<string> Diagnostics);
-            public sealed class Service { public void Process(string first, string second, string third) { } }
+            public sealed class Service
+            {
+                public void Process(string first, string second, string third) { }
+            }
             """;
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
         string normalized = result.Replace("\r\n", "\n", StringComparison.Ordinal);

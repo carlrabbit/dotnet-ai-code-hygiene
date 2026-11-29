@@ -38,8 +38,9 @@ internal static class CSharpCanonicalizer
     {
         string newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();
-        SyntaxNode rewritten = new LayoutRewriter(newline).Visit(root)!;
-        rewritten = new BlankLineRewriter().Visit(rewritten)!;
+        // Excess whitespace-only blank lines are compacted first so the layout planner sees the final line-break counts.
+        SyntaxNode rewritten = new BlankLineRewriter().Visit(root)!;
+        rewritten = CSharpLayoutEngine.Apply(rewritten, newline);
         string result = rewritten.ToFullString();
         int remainingLongLines = Microsoft.CodeAnalysis.Text.SourceText.From(result).Lines
             .Count(line => line.Span.Length > 120 && !result[line.Start..line.End].TrimStart().StartsWith("//", StringComparison.Ordinal));
@@ -119,7 +120,13 @@ internal static class CSharpCanonicalizer
         }
     }
 
-    private static bool Retained(SyntaxNode node, string id)
+    /// <summary>True when a node contains comments, documentation comments, disabled text or directives that must not be reflowed.</summary>
+    internal static bool ProtectedTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
+        .Any(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia)
+            || t.IsKind(SyntaxKind.DisabledTextTrivia)
+            || t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
+
+    internal static bool Retained(SyntaxNode node, string id)
     {
         IEnumerable<SyntaxNode> owners = node.AncestorsAndSelf().Where(IsRetainOwner);
         if (id == "readability.comments")
@@ -157,6 +164,7 @@ internal static class CSharpCanonicalizer
     {
         public override SyntaxNode? VisitLocalDeclarationStatement(LocalDeclarationStatementSyntax node)
         {
+            LocalDeclarationStatementSyntax original = node;
             node = (LocalDeclarationStatementSyntax)base.VisitLocalDeclarationStatement(node)!;
             if (!Retained(node, "modernization.var-style") && node.Declaration.Type.IsVar && node.Declaration.Variables.Count == 1)
             {
@@ -173,12 +181,100 @@ internal static class CSharpCanonicalizer
                     LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.TrueLiteralExpression) || literal.IsKind(SyntaxKind.FalseLiteralExpression) => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.BoolKeyword)),
                     _ => null
                 };
+                // A potentially reference-valued initializer keeps var when the local may later be
+                // reassigned or exposed by writable reference: an explicit type would narrow the
+                // inferred nullable flow (CS8600 at the reassigned site). Element and member writes
+                // do not reassign the local and do not block conversion.
+                if (type is not null && IsPotentiallyReferenceValued(value) && MayBeReassignedOrExposed(original, node.Declaration.Variables[0].Identifier.ValueText))
+                {
+                    type = null;
+                }
+
                 if (type is not null)
                 {
                     node = node.WithDeclaration(node.Declaration.WithType(type.WithTriviaFrom(node.Declaration.Type)));
                 }
             }
             return node;
+        }
+
+        private static bool IsPotentiallyReferenceValued(ExpressionSyntax? value) => value is ObjectCreationExpressionSyntax or ArrayCreationExpressionSyntax
+            or ImplicitArrayCreationExpressionSyntax or CollectionExpressionSyntax
+            || value is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression);
+
+        /// <summary>Conservatively determines whether a single local could be written or ref-exposed in its scope.
+        /// Redeclared names in that scope are treated as uncertain and therefore retain var.</summary>
+        private static bool MayBeReassignedOrExposed(LocalDeclarationStatementSyntax declaration, string name)
+        {
+            SyntaxNode? parent = declaration.Parent;
+            SyntaxNode scope = parent is SwitchSectionSyntax section && section.Parent is not null ? section.Parent : parent ?? declaration;
+            int declarations = 0;
+            foreach (SyntaxNode node in scope.DescendantNodesAndSelf())
+            {
+                if (DeclaredName(node) == name && ++declarations > 1)
+                {
+                    return true;
+                }
+            }
+
+            foreach (IdentifierNameSyntax identifier in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
+            {
+                if (identifier.Identifier.ValueText == name && IsLocalReference(identifier) && IsWriteOrRefExposure(identifier))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string? DeclaredName(SyntaxNode node) => node switch
+        {
+            VariableDeclaratorSyntax variable => variable.Identifier.ValueText,
+            ParameterSyntax parameter => parameter.Identifier.ValueText,
+            SingleVariableDesignationSyntax designation => designation.Identifier.ValueText,
+            ForEachStatementSyntax loop => loop.Identifier.ValueText,
+            CatchDeclarationSyntax catchDeclaration => catchDeclaration.Identifier.ValueText,
+            LocalFunctionStatementSyntax localFunction => localFunction.Identifier.ValueText,
+            _ => null
+        };
+
+        private static bool IsLocalReference(IdentifierNameSyntax identifier) => identifier.Parent switch
+        {
+            MemberAccessExpressionSyntax member => member.Expression == identifier,
+            QualifiedNameSyntax qualified => qualified.Left == identifier,
+            NameColonSyntax or NameEqualsSyntax => false,
+            // Object-initializer member names (`new T { Name = value }`) are members, not locals.
+            AssignmentExpressionSyntax assignment when assignment.Left == identifier && assignment.Parent is InitializerExpressionSyntax => false,
+            _ => true
+        };
+
+        private static bool IsWriteOrRefExposure(IdentifierNameSyntax identifier)
+        {
+            SyntaxNode target = identifier;
+            while (target.Parent is ParenthesizedExpressionSyntax or TupleExpressionSyntax
+                || target.Parent is ArgumentSyntax && target.Parent.Parent is TupleExpressionSyntax)
+            {
+                target = target.Parent;
+            }
+
+            if (target.Parent is AssignmentExpressionSyntax assignment && assignment.Left == target)
+            {
+                return true;
+            }
+
+            if (target.Parent is PrefixUnaryExpressionSyntax prefix && prefix.OperatorToken.Kind() is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken)
+            {
+                return true;
+            }
+
+            if (target.Parent is PostfixUnaryExpressionSyntax postfix && postfix.OperatorToken.Kind() is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken)
+            {
+                return true;
+            }
+
+            return identifier.Parent is ArgumentSyntax argument && !argument.RefOrOutKeyword.IsKind(SyntaxKind.None)
+                || identifier.Parent is RefExpressionSyntax;
         }
 
         public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax node)
@@ -460,6 +556,37 @@ internal static class CSharpCanonicalizer
         {
             node = (BlockSyntax)base.VisitBlock(node)!;
             var statements = node.Statements;
+            // Inline a single-use declaration into its following out argument. This is a
+            // canonicalization, so the final layout pass remains layout-only.
+            for (int i = 0; i + 1 < statements.Count; i++)
+            {
+                if (statements[i] is not LocalDeclarationStatementSyntax { Declaration.Variables.Count: 1 } local)
+                {
+                    continue;
+                }
+
+                VariableDeclaratorSyntax variable = local.Declaration.Variables[0];
+                if (variable.Initializer is not null || Retained(local, "modernization.inline-declaration"))
+                {
+                    continue;
+                }
+
+                if (statements[i + 1].DescendantNodesAndSelf().OfType<ArgumentSyntax>().FirstOrDefault(a => a.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword) && a.Expression is IdentifierNameSyntax id && id.Identifier.ValueText == variable.Identifier.ValueText) is not ArgumentSyntax argument)
+                {
+                    continue;
+                }
+
+                if (HasProtectedTrivia(local) || HasProtectedTrivia(statements[i + 1]))
+                {
+                    continue;
+                }
+
+                TypeSyntax type = local.Declaration.Type.WithoutTrivia().WithTrailingTrivia(SyntaxFactory.Space);
+                var declaration = SyntaxFactory.DeclarationExpression(type, SyntaxFactory.SingleVariableDesignation(variable.Identifier.WithoutTrivia()));
+                statements = statements.Replace(statements[i + 1], statements[i + 1].ReplaceNode(argument, argument.WithExpression(declaration.WithTriviaFrom(argument.Expression))));
+                statements = statements.RemoveAt(i); i--;
+            }
+
             for (int i = 0; i + 1 < statements.Count; i++)
             {
                 if (statements[i] is LocalDeclarationStatementSyntax declaration && declaration.Declaration.Variables.Count == 1
@@ -493,7 +620,7 @@ internal static class CSharpCanonicalizer
             AssignmentExpressionSyntax[] writes = root.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => LeftName(a.Left) == name).ToArray();
             if (name.Length > 0 && writes.Length > 0 && writes.All(a => a.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is not null))
             {
-                return node.WithModifiers(node.Modifiers.Add(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword).WithTrailingTrivia(SyntaxFactory.Space)));
+                return AddReadOnly(node);
             }
 
             return node;
@@ -558,7 +685,7 @@ internal static class CSharpCanonicalizer
                 FieldDeclarationSyntax updated = field.ReplaceNode(variable, variable.WithInitializer(SyntaxFactory.EqualsValueClause(SyntaxFactory.IdentifierName(value))));
                 if (!updated.Modifiers.Any(SyntaxKind.ReadOnlyKeyword))
                 {
-                    updated = updated.WithModifiers(updated.Modifiers.Add(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword).WithTrailingTrivia(SyntaxFactory.Space)));
+                    updated = AddReadOnly(updated);
                 }
 
                 members[fieldIndex] = updated;
@@ -568,6 +695,20 @@ internal static class CSharpCanonicalizer
             return type.WithIdentifier(type.Identifier.WithTrailingTrivia(default(SyntaxTriviaList)))
                 .WithParameterList(parameterList)
                 .WithMembers(SyntaxFactory.List(members));
+        }
+
+        /// <summary>Adds readonly. When it becomes the first token, the field's leading indentation moves with it so
+        /// the declaration keeps its physical line position.</summary>
+        private static FieldDeclarationSyntax AddReadOnly(FieldDeclarationSyntax field)
+        {
+            SyntaxToken readOnly = SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword).WithTrailingTrivia(SyntaxFactory.Space);
+            if (field.Modifiers.Count == 0)
+            {
+                SyntaxTriviaList leading = field.GetLeadingTrivia();
+                return field.WithoutLeadingTrivia().WithModifiers(field.Modifiers.Add(readOnly.WithLeadingTrivia(leading)));
+            }
+
+            return field.WithModifiers(field.Modifiers.Add(readOnly));
         }
 
         private static bool HasComments(SyntaxNode node) => HasProtectedTrivia(node);
@@ -623,263 +764,6 @@ internal static class CSharpCanonicalizer
             double => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DoubleKeyword)), float => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.FloatKeyword)),
             decimal => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DecimalKeyword)), _ => null
         };
-    }
-
-    private sealed class LayoutRewriter(string newline) : CSharpSyntaxRewriter
-    {
-        public override SyntaxNode? VisitClassDeclaration(ClassDeclarationSyntax node)
-        {
-            node = (ClassDeclarationSyntax)base.VisitClassDeclaration(node)!;
-            return node.WithMembers(CompactMemberBoundaries(node.Members));
-        }
-
-        public override SyntaxNode? VisitStructDeclaration(StructDeclarationSyntax node)
-        {
-            node = (StructDeclarationSyntax)base.VisitStructDeclaration(node)!;
-            return node.WithMembers(CompactMemberBoundaries(node.Members));
-        }
-
-        public override SyntaxNode? VisitInterfaceDeclaration(InterfaceDeclarationSyntax node)
-        {
-            node = (InterfaceDeclarationSyntax)base.VisitInterfaceDeclaration(node)!;
-            return node.WithMembers(CompactMemberBoundaries(node.Members));
-        }
-
-        public override SyntaxNode? VisitRecordDeclaration(RecordDeclarationSyntax node)
-        {
-            node = (RecordDeclarationSyntax)base.VisitRecordDeclaration(node)!;
-            return node.WithMembers(CompactMemberBoundaries(node.Members));
-        }
-
-        private static SyntaxList<MemberDeclarationSyntax> CompactMemberBoundaries(SyntaxList<MemberDeclarationSyntax> members)
-        {
-            for (int index = 1; index < members.Count; index++)
-            {
-                MemberDeclarationSyntax previous = members[index - 1];
-                MemberDeclarationSyntax current = members[index];
-                if (Retained(current, "readability.comments")) { continue; }
-                SyntaxTriviaList previousTrailing = previous.GetTrailingTrivia();
-                SyntaxTriviaList currentLeading = current.GetLeadingTrivia();
-                if (previousTrailing.Any(item => !item.IsKind(SyntaxKind.EndOfLineTrivia) && !item.IsKind(SyntaxKind.WhitespaceTrivia)))
-                {
-                    continue;
-                }
-
-                int allowedEndings = Math.Max(0, 2 - previousTrailing.Count(item => item.IsKind(SyntaxKind.EndOfLineTrivia)));
-                int currentEndings = 0;
-                bool atLeadingWhitespace = true;
-                var limitedLeading = new List<SyntaxTrivia>();
-                foreach (SyntaxTrivia item in currentLeading)
-                {
-                    if (atLeadingWhitespace && (item.IsKind(SyntaxKind.EndOfLineTrivia) || item.IsKind(SyntaxKind.WhitespaceTrivia)))
-                    {
-                        if (item.IsKind(SyntaxKind.EndOfLineTrivia) && currentEndings++ >= allowedEndings) { continue; }
-                        limitedLeading.Add(item);
-                        continue;
-                    }
-
-                    atLeadingWhitespace = false;
-                    limitedLeading.Add(item);
-                }
-                if (currentEndings > allowedEndings)
-                {
-                    members = members.Replace(current, current.WithLeadingTrivia(SyntaxFactory.TriviaList(limitedLeading)));
-                }
-            }
-            return members;
-        }
-
-        public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
-        {
-            node = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
-            return Retained(node, "readability.comments")
-                ? node
-                : node.WithLeadingTrivia(BlankLineRewriter.CompactWhitespaceOnly(node.GetLeadingTrivia()));
-        }
-
-        public override SyntaxNode? VisitParameterList(ParameterListSyntax node)
-        {
-            node = (ParameterListSyntax)base.VisitParameterList(node)!;
-            if ((node.Parameters.Count < 3 && node.Parameters.ToString().Length < 100)
-                || HasProtectedTrivia(node) || Retained(node, "readability.parameters"))
-            {
-                return node;
-            }
-
-            int enclosingDepth = IndentDepth(node) - node.Ancestors().Count(ancestor => ancestor is FileScopedNamespaceDeclarationSyntax);
-            if (node.Parent is TypeDeclarationSyntax)
-            {
-                enclosingDepth--;
-            }
-            string indentation = new(' ', Math.Max(0, enclosingDepth) * 4);
-            string parameterIndentation = indentation + "    ";
-            node = node.WithOpenParenToken(node.OpenParenToken.WithTrailingTrivia(NewLineIndent(parameterIndentation)));
-            SeparatedSyntaxList<ParameterSyntax> parameters = node.Parameters;
-            for (int i = 0; i < parameters.Count; i++)
-            {
-                ParameterSyntax parameter = parameters[i];
-                parameters = parameters.Replace(parameter, parameter.WithoutLeadingTrivia().WithoutTrailingTrivia());
-            }
-
-            for (int i = 0; i < parameters.SeparatorCount; i++)
-            {
-                SyntaxToken separator = parameters.GetSeparator(i);
-                parameters = parameters.ReplaceSeparator(separator, separator.WithTrailingTrivia(NewLineIndent(parameterIndentation)));
-            }
-
-            return node.WithParameters(parameters).WithCloseParenToken(node.CloseParenToken.WithLeadingTrivia(NewLineIndent(indentation)));
-        }
-
-        public override SyntaxNode? VisitArgumentList(ArgumentListSyntax node)
-        {
-            node = (ArgumentListSyntax)base.VisitArgumentList(node)!;
-            if (node.ToString().Length < 120 || HasProtectedTrivia(node) || Retained(node, "readability.long-line"))
-            {
-                return node;
-            }
-
-            var args = node.Arguments;
-            for (int i = 0; i < args.SeparatorCount; i++)
-            {
-                SyntaxToken separator = args.GetSeparator(i);
-                args = args.ReplaceSeparator(separator, separator.WithTrailingTrivia(IndentTrivia(node, separator.TrailingTrivia)));
-            }
-
-            return node.WithArguments(args);
-        }
-
-        public override SyntaxNode? VisitCollectionExpression(CollectionExpressionSyntax node)
-        {
-            node = (CollectionExpressionSyntax)base.VisitCollectionExpression(node)!;
-            if (node.ToString().Length < 120 || HasProtectedTrivia(node) || Retained(node, "readability.long-line"))
-            {
-                return node;
-            }
-
-            var elements = node.Elements;
-            for (int i = 0; i < elements.SeparatorCount; i++)
-            {
-                SyntaxToken separator = elements.GetSeparator(i);
-                elements = elements.ReplaceSeparator(separator, separator.WithTrailingTrivia(IndentTrivia(node, separator.TrailingTrivia)));
-            }
-
-            return node.WithElements(elements);
-        }
-
-        public override SyntaxNode? VisitInitializerExpression(InitializerExpressionSyntax node)
-        {
-            node = (InitializerExpressionSyntax)base.VisitInitializerExpression(node)!;
-            if (node.ToString().Length < 120 || HasProtectedTrivia(node) || Retained(node, "readability.long-line"))
-            {
-                return node;
-            }
-
-            var expressions = node.Expressions;
-            for (int i = 0; i < expressions.SeparatorCount; i++)
-            {
-                SyntaxToken separator = expressions.GetSeparator(i);
-                expressions = expressions.ReplaceSeparator(separator, separator.WithTrailingTrivia(IndentTrivia(node, separator.TrailingTrivia)));
-            }
-
-            return node.WithExpressions(expressions);
-        }
-
-        public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
-        {
-            node = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
-            if ((!node.IsKind(SyntaxKind.LogicalAndExpression) && !node.IsKind(SyntaxKind.LogicalOrExpression)) || node.Span.Length < 120 || HasProtectedTrivia(node) || Retained(node, "readability.long-line"))
-            {
-                return node;
-            }
-
-            return node.WithOperatorToken(node.OperatorToken.WithTrailingTrivia(IndentTrivia(node, node.OperatorToken.TrailingTrivia)));
-        }
-
-        public override SyntaxNode? VisitBlock(BlockSyntax node)
-        {
-            node = (BlockSyntax)base.VisitBlock(node)!;
-            var statements = node.Statements;
-            // Inline a single-use declaration into its following out argument.
-            for (int i = 0; i + 1 < statements.Count; i++)
-            {
-                if (statements[i] is not LocalDeclarationStatementSyntax { Declaration.Variables.Count: 1 } local)
-                {
-                    continue;
-                }
-
-                VariableDeclaratorSyntax variable = local.Declaration.Variables[0];
-                if (variable.Initializer is not null || Retained(local, "modernization.inline-declaration"))
-                {
-                    continue;
-                }
-
-                if (statements[i + 1].DescendantNodesAndSelf().OfType<ArgumentSyntax>().FirstOrDefault(a => a.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword) && a.Expression is IdentifierNameSyntax id && id.Identifier.ValueText == variable.Identifier.ValueText) is not ArgumentSyntax argument)
-                {
-                    continue;
-                }
-
-                if (HasProtectedTrivia(local) || HasProtectedTrivia(statements[i + 1]))
-                {
-                    continue;
-                }
-
-                TypeSyntax type = local.Declaration.Type.WithoutTrivia().WithTrailingTrivia(SyntaxFactory.Space);
-                var declaration = SyntaxFactory.DeclarationExpression(type, SyntaxFactory.SingleVariableDesignation(variable.Identifier.WithoutTrivia()));
-                statements = statements.Replace(statements[i + 1], statements[i + 1].ReplaceNode(argument, argument.WithExpression(declaration.WithTriviaFrom(argument.Expression))));
-                statements = statements.RemoveAt(i); i--;
-            }
-            for (int i = 1; i < statements.Count; i++)
-            {
-                bool previousFlow = IsFlow(statements[i - 1]); bool currentFlow = IsFlow(statements[i]);
-                if (previousFlow == currentFlow || (statements[i] is LocalFunctionStatementSyntax) || HasBlankBoundary(statements[i - 1], statements[i]))
-                {
-                    continue;
-                }
-
-                if ((currentFlow || previousFlow)
-                    && !Retained(statements[i], "readability.visual-block")
-                    && !Retained(statements[i - 1], "readability.visual-block")
-                    && !HasDirectiveTrivia(statements[i]) && !HasDirectiveTrivia(statements[i - 1]))
-                {
-                    StatementSyntax statement = statements[i];
-                    statement = statement.WithLeadingTrivia(SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(newline)).AddRange(statement.GetLeadingTrivia()));
-                    statements = statements.Replace(statements[i], statement);
-                }
-            }
-            return node.WithStatements(statements);
-        }
-
-        private static bool IsFlow(StatementSyntax statement) => statement is IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or TryStatementSyntax or UsingStatementSyntax or LockStatementSyntax;
-        private static bool HasBlankBoundary(StatementSyntax previous, StatementSyntax current)
-        {
-            string boundaryTrivia = previous.GetTrailingTrivia().ToFullString() + current.GetLeadingTrivia().ToFullString();
-            return Regex.IsMatch(boundaryTrivia, @"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)", RegexOptions.CultureInvariant);
-        }
-
-        private static bool HasProtectedTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
-            .Any(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia)
-                || t.IsKind(SyntaxKind.DisabledTextTrivia)
-                || t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
-
-        private static bool HasDirectiveTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
-            .Any(t => t.IsKind(SyntaxKind.DisabledTextTrivia)
-                || t.HasStructure && t.GetStructure() is DirectiveTriviaSyntax);
-
-        private SyntaxTriviaList NewLineIndent(string indentation) => SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(newline), SyntaxFactory.Whitespace(indentation));
-
-        private SyntaxTriviaList IndentTrivia(SyntaxNode node, SyntaxTriviaList existing)
-        {
-            if (existing.Any(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia)))
-            {
-                return existing;
-            }
-
-            string indent = new(' ', (IndentDepth(node) + 1) * 4);
-            return SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(newline), SyntaxFactory.Whitespace(indent));
-        }
-
-        private static int IndentDepth(SyntaxNode node) => node.Ancestors().Count(ancestor => ancestor is TypeDeclarationSyntax or NamespaceDeclarationSyntax
-            or FileScopedNamespaceDeclarationSyntax or BlockSyntax or SwitchSectionSyntax);
     }
 
     private sealed class BlankLineRewriter : CSharpSyntaxRewriter

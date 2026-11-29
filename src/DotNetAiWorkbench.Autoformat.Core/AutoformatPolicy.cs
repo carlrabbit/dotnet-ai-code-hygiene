@@ -10,8 +10,9 @@ public static class AutoformatPolicy
     public const string EndMarker = "# autoformat profile:end";
     public static IReadOnlyList<string> ApprovedDiagnostics { get; } = new[] { "IDE0005", "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0004", "IDE0037" };
 
-    public static IReadOnlyList<(string Key, string Value)> MechanicalOptions { get; } = new (string Key, string Value)[]
-    {
+    /// <summary>The fixed options written by the first policy revision. Its exact block is upgraded in place.</summary>
+    private static readonly (string Key, string Value)[] RevisionOneOptions =
+    [
         ("indent_style", "space"), ("indent_size", "4"), ("dotnet_sort_system_directives_first", "true"),
         ("dotnet_separate_import_directive_groups", "false"), ("csharp_prefer_braces", "true"),
         ("csharp_preferred_modifier_order", "public,private,protected,internal,file,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,required,volatile,async"),
@@ -22,21 +23,52 @@ public static class AutoformatPolicy
         ("dotnet_diagnostic.IDE0011.severity", "error"), ("dotnet_diagnostic.IDE0034.severity", "warning"),
         ("dotnet_diagnostic.IDE0036.severity", "warning"), ("dotnet_diagnostic.IDE0040.severity", "error"),
         ("dotnet_diagnostic.IDE0037.severity", "warning"), ("dotnet_diagnostic.IDE0090.severity", "warning")
-    };
+    ];
 
-    public static string BuildEditorConfigBlock(string start, string end) => string.Join("\n",
-        new[] { start, "[*.cs]" }.Concat(MechanicalOptions.Select(option => option.Key + " = " + option.Value)).Append(end));
+    /// <summary>The complete current fixed policy. Layout settings make SDK expansion of compact statements, blocks and anonymous members deterministic.</summary>
+    public static IReadOnlyList<(string Key, string Value)> MechanicalOptions { get; } = RevisionOneOptions.Concat(
+    [
+        ("csharp_preserve_single_line_statements", "false"), ("csharp_preserve_single_line_blocks", "false"),
+        ("csharp_new_line_before_members_in_anonymous_types", "true")
+    ]).ToArray();
+
+    /// <summary>The outcome of establishing the managed policy block.</summary>
+    public enum PolicyInitialization
+    {
+        /// <summary>The current exact block already exists; nothing was written.</summary>
+        Ready,
+        /// <summary>No managed block existed; the current block was appended.</summary>
+        Created,
+        /// <summary>The exact previous managed block was extended with the missing fixed keys.</summary>
+        Upgraded
+    }
+
+    /// <summary>Number of project-aware target discovery/effective-policy evaluations performed in this process (test-visible seam).</summary>
+    internal static int ProjectAwareEvaluationCount;
+
+    public static string BuildEditorConfigBlock(string start, string end) => BuildEditorConfigBlock(start, end, MechanicalOptions);
+
+    private static string BuildEditorConfigBlock(string start, string end, IEnumerable<(string Key, string Value)> options) => string.Join("\n",
+        new[] { start, "[*.cs]" }.Concat(options.Select(option => option.Key + " = " + option.Value)).Append(end));
 
     /// <summary>Ensures the single mechanical policy block exists without rewriting unrelated user content.</summary>
     public static bool EnsureInitialized(string root) => EnsureInitialized(root, null);
 
-    public static bool EnsureInitialized(string root, Action? beforeReplace = null)
+    public static bool EnsureInitialized(string root, Action? beforeReplace) => Initialize(root, beforeReplace) != PolicyInitialization.Ready;
+
+    /// <summary>Creates, upgrades or validates the managed block with one project-aware effective-policy evaluation of the prospective content.</summary>
+    public static PolicyInitialization Initialize(string root, Action? beforeReplace = null)
     {
         root = Path.GetFullPath(root);
         string path = Path.Combine(root, ".editorconfig");
         bool existed = File.Exists(path);
         byte[] original = existed ? File.ReadAllBytes(path) : [];
         string text = new System.Text.UTF8Encoding(false, true).GetString(original);
+        string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string currentBlock = BuildEditorConfigBlock(StartMarker, EndMarker);
+        string previousBlock = BuildEditorConfigBlock(StartMarker, EndMarker, RevisionOneOptions);
+        PolicyInitialization outcome;
+        string next;
         if (text.Contains(StartMarker, StringComparison.Ordinal) || text.Contains(EndMarker, StringComparison.Ordinal))
         {
             int start = text.IndexOf(StartMarker, StringComparison.Ordinal), end = text.IndexOf(EndMarker, StringComparison.Ordinal);
@@ -45,24 +77,42 @@ public static class AutoformatPolicy
                 throw new ProductException("Malformed or duplicate Autoformat policy markers; repair .editorconfig before initialization.");
             }
 
-            ValidateEffectiveMechanicalSettings(root);
-            return false;
+            int blockEnd = end + EndMarker.Length;
+            string block = text[start..blockEnd].Replace("\r\n", "\n", StringComparison.Ordinal);
+            if (block == currentBlock)
+            {
+                ValidateEffectiveMechanicalSettings(root, null);
+                return PolicyInitialization.Ready;
+            }
+
+            if (block != previousBlock)
+            {
+                throw new ProductException("Unsupported managed Autoformat policy block: it is neither the exact current nor the exact previous fixed block, so its owned keys are ambiguous. Repair .editorconfig manually or remove the block before initialization.");
+            }
+
+            next = text[..start] + currentBlock.Replace("\n", newline, StringComparison.Ordinal) + text[blockEnd..];
+            outcome = PolicyInitialization.Upgraded;
+        }
+        else
+        {
+            string separator = text.Length == 0 || text.EndsWith("\n", StringComparison.Ordinal) ? "" : newline;
+            string block = currentBlock.Replace("\n", newline, StringComparison.Ordinal);
+            next = text + separator + (separator.Length == 0 && text.Length > 0 ? newline : "") + block + newline;
+            outcome = PolicyInitialization.Created;
         }
 
-        ValidateEffectiveMechanicalSettings(root);
-        string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        string separator = text.Length == 0 || text.EndsWith("\n", StringComparison.Ordinal) ? "" : newline;
-        string block = BuildEditorConfigBlock(StartMarker, EndMarker).Replace("\n", newline, StringComparison.Ordinal);
-        byte[] next = new System.Text.UTF8Encoding(false).GetBytes(text + separator + (separator.Length == 0 && text.Length > 0 ? newline : "") + block + newline);
+        // The prospective content is validated against applicable effective settings before any byte is published.
+        ValidateEffectiveMechanicalSettings(root, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [path] = next });
         if (File.Exists(path) != existed || (existed && !original.AsSpan().SequenceEqual(File.ReadAllBytes(path))))
         {
             throw new ProductException(".editorconfig changed concurrently during Autoformat initialization; no changes were written.");
         }
 
+        byte[] encoded = new System.Text.UTF8Encoding(false).GetBytes(next);
         string temporary = path + ".autoformat-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { stream.Write(next); stream.Flush(true); }
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { stream.Write(encoded); stream.Flush(true); }
             beforeReplace?.Invoke();
             if (File.Exists(path) != existed || (existed && !original.AsSpan().SequenceEqual(File.ReadAllBytes(path))))
             {
@@ -85,19 +135,25 @@ public static class AutoformatPolicy
                 File.Delete(temporary);
             }
         }
-        return true;
+
+        return outcome;
     }
 
-    public static void ValidateEffectiveMechanicalSettings(string root)
+    public static void ValidateEffectiveMechanicalSettings(string root) => ValidateEffectiveMechanicalSettings(root, null);
+
+    private static void ValidateEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective)
     {
-        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root).Where(finding => finding.Actual is not null))
+        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective).Where(finding => finding.Actual is not null))
         {
             throw new ProductException($"Effective mechanical setting conflict for '{finding.Key}' on '{finding.Path}': '{finding.Actual}'. Resolve this applicable override before Autoformat.");
         }
     }
 
-    public static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root)
+    public static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root) => AnalyzeEffectiveMechanicalSettings(root, null);
+
+    private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective)
     {
+        ProjectAwareEvaluationCount++;
         var findings = new List<(string Path, string Key, string? Actual)>();
         string fullRoot = Path.GetFullPath(root);
         using var session = new RepositorySession(fullRoot);
@@ -105,7 +161,7 @@ public static class AutoformatPolicy
         Dictionary<string, (Project Project, Document Document)> eligible = session.AssignTargets(targets, []);
         foreach (var (source, assignment) in eligible)
         {
-            IReadOnlyDictionary<string, string> values = EffectiveOptions(source);
+            IReadOnlyDictionary<string, string> values = EffectiveOptions(source, prospective);
             foreach (var option in MechanicalOptions)
             {
                 values.TryGetValue(option.Key, out string? actual);
@@ -118,17 +174,17 @@ public static class AutoformatPolicy
         return findings;
     }
 
-    private static IReadOnlyDictionary<string, string> EffectiveOptions(string source)
+    private static IReadOnlyDictionary<string, string> EffectiveOptions(string source, IReadOnlyDictionary<string, string>? prospective)
     {
         string directory = Path.GetDirectoryName(source)!;
         var chain = new List<string>();
         for (string? current = directory; current is not null; current = Directory.GetParent(current)?.FullName)
         {
             string config = Path.Combine(current, ".editorconfig");
-            if (File.Exists(config))
+            if (ConfigExists(config, prospective))
             {
                 chain.Add(config);
-                if (File.ReadLines(config).Any(line => line.Trim().Equals("root=true", StringComparison.OrdinalIgnoreCase) || line.Trim().Equals("root = true", StringComparison.OrdinalIgnoreCase)))
+                if (ConfigLines(config, prospective).Any(line => line.Trim().Equals("root=true", StringComparison.OrdinalIgnoreCase) || line.Trim().Equals("root = true", StringComparison.OrdinalIgnoreCase)))
                 {
                     break;
                 }
@@ -139,7 +195,7 @@ public static class AutoformatPolicy
         {
             string section = "*";
             string relative = Path.GetRelativePath(Path.GetDirectoryName(config)!, source).Replace('\\', '/');
-            foreach (string raw in File.ReadLines(config))
+            foreach (string raw in ConfigLines(config, prospective))
             {
                 string line = raw.Trim();
                 if (line.StartsWith('[') && line.EndsWith(']')) { section = line[1..^1].Trim(); continue; }
@@ -162,6 +218,19 @@ public static class AutoformatPolicy
             }
         }
         return values;
+    }
+
+    private static bool ConfigExists(string config, IReadOnlyDictionary<string, string>? prospective) =>
+        prospective is not null && prospective.ContainsKey(Path.GetFullPath(config)) || File.Exists(config);
+
+    private static IEnumerable<string> ConfigLines(string config, IReadOnlyDictionary<string, string>? prospective)
+    {
+        if (prospective is not null && prospective.TryGetValue(Path.GetFullPath(config), out string? text))
+        {
+            return text.Split('\n').Select(line => line.TrimEnd('\r'));
+        }
+
+        return File.ReadLines(config);
     }
 
     private static bool MatchesEditorConfig(string pattern, string relativePath)
