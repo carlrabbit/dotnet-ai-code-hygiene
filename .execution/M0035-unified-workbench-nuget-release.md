@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0035
 
 **Milestone:** docs/milestones/M0035-unified-workbench-nuget-release.md
-**Updated:** 2026-11-29 (implementation; evidence at source commit `a41c292`)
+**Updated:** 2026-11-29 (planning amendment A2; prior implementation evidence at source commit `a41c292`)
 
 ## Planned obligations
 
@@ -23,11 +23,16 @@ Evidence is recorded at source commit `a41c292` (the last product-affecting comm
 | DOC-01 | Update operative engineering, architecture and user documentation to explain version authority, prerelease/stable commands, qualification, publication and recovery. | done | `docs/ENGINEERING.md` (M0035 section and corrected validation topology), `docs/ARCHITECTURE.md` (release architecture), `README.md` (release section, prerelease behavior, placeholders), `docs/PUBLIC-DOCS.md`; historical milestone records left unchanged. |
 | TEST-02 | Reconcile the three inherited Hygiene CLI failures and directly equivalent qualification fixtures with current product authority, preserve meaningful regression coverage and record focused outcomes. | done | Three tests reconciled in `a41c292` (causes: undeclared profile state and a retired Hygiene rule identity; bootstrap canonicalization of literal `var` declarations). Full Hygiene CLI suite: 42/42 pass. The 16 Core failures are a separate pre-existing defect outside A1 scope (see completion note). |
 
+| PROFILE-01 | Remove historical Hygiene configuration/profile migrations and obsolete live promises/scenarios; preserve safe current-only initialization, validation, reconciliation, semantic settings, baseline approval and no implicit data destruction. | pending | Added by A2 (2026-11-29). |
+| TEST-03 | Reconcile all 16 reported inherited Core failures and directly related obsolete tests/qualification fixtures against current authority; record causes/dispositions and focused outcomes without exclusions. | pending | Added by A2 (2026-11-29). |
+
 ## Amendments
 
 | Amendment | Change |
 |---|---|
 | A1 (2026-11-29) | Added TEST-02; narrowly authorized inherited test/fixture corrections and demonstrated current-contract product repairs. Original obligations remain unchanged. |
+
+| A2 (2026-11-29) | Added PROFILE-01 and TEST-03; retired historical profile/config migration compatibility; clarified publication qualification repairs under existing obligations. A1 and all original obligation IDs retained. |
 
 ## Completion accounting
 
