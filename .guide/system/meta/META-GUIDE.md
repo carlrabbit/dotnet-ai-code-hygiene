@@ -19,9 +19,15 @@ Product repositories may retain selective non-authoritative planning research.
 Milestones separate rigorous planning from economical agent-scale implementation: planning investigates material change impacts and resolves intended outcomes, permitted consequences, protected invariants, and affected interactions before the handoff. Reversible implementation experimentation remains allowed; a small planner-seeded obligation ledger prevents dropped requirements.
 Planning may consume durable research and promote conclusions into project authority.
 Implementation agents read product repository authority and ready milestones, not planning context.
-Milestone assurance is risk-proportionate; distribution qualification belongs to release readiness by default.
+Planning verifies credible implementation and focused-verification feasibility for the intended executor and available environment before a substantive milestone becomes ready; milestone assurance remains risk-proportionate, and distribution qualification belongs to release readiness by default.
 Planning and documentation-sync agents use this guide system through the product repository's pinned `.guide/system/` snapshot. The upstream guide repository uses its root directly for its own maintenance.
 ```
+
+## Methodological economy
+
+Optimize the total cost and quality of the delivered outcome: planning, implementation, verification, review and expected rework. Invest enough investigation to resolve material decisions; keep execution and verification proportionate to consequence and uncertainty. Use the existing milestone and project authority to transfer decisions, the planner-seeded obligation ledger to account for deliverables, and focused checks to establish correctness. Reserve release qualification for the release boundary except where the milestone itself requires it.
+
+These are sufficient default mechanisms. Add evidence-case registries, test-to-obligation matrices, receipt systems, aggregate verifiers, new engineering hosts or formal review gates only under the applicable model's explicit justification and authority. Each mechanism has implementation, maintenance and execution costs; choose it for demonstrated benefit, not for ceremony. See the [Milestone Execution Model](MILESTONE-EXECUTION-MODEL.md) and [Validation Model](VALIDATION-MODEL.md) for the operative conditions.
 
 ## Guide repository entrypoints
 
@@ -207,7 +213,7 @@ Planning may create or update durable project-truth documents when those decisio
 
 For substantive AI-executed milestones, planning preserves every independently deliverable material obligation under a stable ID and seeds a compact `.execution/<milestone-id>.md` ledger before `ready`; a trivial indivisible task may explicitly omit it. This prevents dropped work, **not** a one-to-one criterion/test/evidence/gate registry. Release qualification of distributable artifacts belongs to the release boundary unless the milestone explicitly requires otherwise for material risk.
 
-Planning should investigate material product and behavioral consequences thoroughly rather than shifting unresolved semantics to implementation. **Do not optimize for reduced planner effort or short planning documents.** Deep investigation and precise handoff authority may be valuable even when implementation and validation are deliberately inexpensive. Planning should not prescribe concrete implementation mechanics that a capable executor can derive from the live repository unless those mechanics are themselves part of the required contract.
+Planning should investigate material product and behavioral consequences **and relevant executor/environment capabilities** thoroughly rather than shifting unresolved semantics or unavailable toolchains to implementation. **Optimize the total development outcome; a short plan is not a goal in itself.** Deep investigation and precise handoff authority may be valuable even when implementation and validation are deliberately inexpensive. Planning actively identifies unmade quality-critical technical and verification decisions, resolves them or bounds their evaluation, and translates applicable project guidance into concrete obligations. Review target-state completeness and conformance before readiness. Leave interchangeable mechanics to implementation; prescribe a concrete approach or reviewed technical seed only where needed for the quality of the result. See the [Milestone Execution Model](MILESTONE-EXECUTION-MODEL.md) and [Validation Model](VALIDATION-MODEL.md).
 
 Implementation agents execute a ready milestone. They inspect the live source and tests, derive concrete edits, implement, validate, and produce evidence. They should not load the vendored methodology or external guide repository unless explicitly assigned planning, guide migration, documentation synchronization, or release documentation work.
 
