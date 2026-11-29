@@ -3,11 +3,19 @@
 # Covers: channel and version rules, registry discovery with a synthetic fixture tool, manifest guards that must
 # reject before any push, real `dotnet nuget push` into disposable local folder feeds, deterministic push failure,
 # conflict and ambiguity seams, resume from durable outcome records, feed separation, and credential-free records.
-# Requires a fully qualified prerelease candidate (eng/release.ps1). It never publishes to a public feed.
+# Publication checks use an official candidate from eng/release.ps1 (-PrereleaseCandidate, -StableCandidate) or, when
+# official preparation is unavailable, a DIAGNOSTIC candidate assembled in the disposable workspace from real packed
+# packages and their real installed-qualification results (-DiagnosticPackageDirectory and
+# -DiagnosticQualificationDirectory). A diagnostic candidate exercises the publisher; it is never an official release
+# candidate. The checks never publish to a public feed.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string] $PrereleaseCandidate,
-    [string] $StableCandidate
+    [string] $PrereleaseCandidate,
+    [string] $StableCandidate,
+    [string] $DiagnosticPackageDirectory,
+    [string] $DiagnosticQualificationDirectory,
+    [string] $DiagnosticStablePackageDirectory,
+    [string] $DiagnosticStableQualificationDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,6 +84,57 @@ function New-PushSeam([string] $FailPackageId = '', [string] $Mode = 'real') {
     }
 }
 
+function New-DiagnosticCandidate([string] $PackageDirectory, [string] $QualificationDirectory, [string] $Name) {
+    # Builds a candidate directory with the same layout and manifest fields that eng/release.ps1 writes, from real
+    # packages and their real qualification results. Used only inside this disposable workspace.
+    $files = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter '*.nupkg' -File)
+    if ($files.Count -eq 0) { throw "No packages found in '$PackageDirectory'." }
+    $metadata = @($files | ForEach-Object { Get-NupkgMetadata -Path $_.FullName })
+    $versions = @($metadata | ForEach-Object Version | Sort-Object -Unique)
+    if ($versions.Count -ne 1) { throw "Diagnostic packages mix versions: $($versions -join ', ')." }
+    $effective = $versions[0]
+    $stable = $effective -notmatch '-'
+    $sequence = if ($stable) { '0' } else { $effective.Substring($effective.LastIndexOf('.') + 1) }
+    $results = @(Get-ChildItem -LiteralPath $QualificationDirectory -Filter '*.json' -File | ForEach-Object { Read-JsonFile -Path $_.FullName })
+    $candidate = Join-Path $workspace $Name
+    $packages = Join-Path $candidate 'packages'
+    $qualification = Join-Path $candidate 'qualification'
+    New-Item -ItemType Directory -Force -Path $packages, $qualification | Out-Null
+    $checkpoint = Get-GitCheckpoint -Root $root
+    $entries = foreach ($item in ($metadata | Sort-Object PackageId)) {
+        $match = @($results | Where-Object { $_.packageId -ceq $item.PackageId })
+        if ($match.Count -ne 1) { throw "Expected one qualification result for '$($item.PackageId)', found $($match.Count)." }
+        Copy-Item -LiteralPath (Join-Path $PackageDirectory $item.FileName) -Destination (Join-Path $packages $item.FileName)
+        Write-AtomicJson -Path (Join-Path $qualification "$($match[0].key).json") -Value $match[0]
+        [ordered]@{
+            key = $match[0].key
+            packageId = $item.PackageId
+            version = $effective
+            command = @($item.Commands)[0]
+            fileName = $item.FileName
+            sha256 = Get-FileSha256Hex -Path (Join-Path $packages $item.FileName)
+            sizeBytes = (Get-Item -LiteralPath (Join-Path $packages $item.FileName)).Length
+        }
+    }
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        milestone = 'M0035'
+        mode = if ($stable) { 'stable' } else { 'prerelease' }
+        workbenchVersion = ($effective -replace '-.*$', '')
+        effectiveVersion = $effective
+        sourceCommit = $checkpoint.Commit
+        sourceClean = $true
+        packageDirectory = 'packages'
+        registry = [ordered]@{ schemaVersion = 1; tools = @($entries | ForEach-Object { $_.key }) }
+        toolchain = Get-ToolchainIdentity -Root $root
+        packages = @($entries)
+        qualification = [ordered]@{ status = 'passed'; tools = @($results) }
+        publication = [ordered]@{ status = 'not-published' }
+    }
+    Write-AtomicJson -Path (Join-Path $candidate 'manifest.json') -Value $manifest
+    $candidate
+}
+
 function Get-RecordFile([string] $CandidateDirectory, [string] $Source) {
     $feed = Get-FeedIdentity -Source $Source
     Get-PublicationRecordPath -CandidateDirectory $CandidateDirectory -Feed $feed
@@ -86,6 +145,18 @@ function Get-PackageOutcome($Result, [string] $PackageId) {
 }
 
 try {
+    if ($PrereleaseCandidate) { $prereleaseDir = $PrereleaseCandidate }
+    elseif ($DiagnosticPackageDirectory -and $DiagnosticQualificationDirectory) {
+        $prereleaseDir = New-DiagnosticCandidate -PackageDirectory $DiagnosticPackageDirectory -QualificationDirectory $DiagnosticQualificationDirectory -Name 'diagnostic-prerelease'
+        Write-Output "NOTE publication checks use a DIAGNOSTIC prerelease candidate assembled from real packages and real qualification results; it is not an official candidate."
+    }
+    else { throw 'Supply -PrereleaseCandidate, or -DiagnosticPackageDirectory with -DiagnosticQualificationDirectory.' }
+    $stableDir = $null
+    if ($StableCandidate) { $stableDir = $StableCandidate }
+    elseif ($DiagnosticStablePackageDirectory -and $DiagnosticStableQualificationDirectory) {
+        $stableDir = New-DiagnosticCandidate -PackageDirectory $DiagnosticStablePackageDirectory -QualificationDirectory $DiagnosticStableQualificationDirectory -Name 'diagnostic-stable'
+    }
+
     Write-Output "== Channel and version rules"
     Assert-Check (Test-PrereleaseSequenceText '0') 'sequence 0 is a valid prerelease identifier'
     Assert-Check (Test-PrereleaseSequenceText '20261129151900') 'a UTC timestamp sequence is valid'
@@ -131,35 +202,35 @@ try {
     Write-Output "== Candidate manifest guards (no push may occur)"
     $script:pushCalls.Clear()
     $feedGuard = New-Fixture 'feed-guard'
-    $guardCandidate = Copy-Candidate $PrereleaseCandidate 'guard-candidate'
+    $guardCandidate = Copy-Candidate $prereleaseDir 'guard-candidate'
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $guardCandidate 'manifest.json') -Source $feedGuard -Stable } 'requires|prerelease candidate cannot' 'a prerelease candidate is refused with -Stable'
     Assert-Check ($script:pushCalls.Count -eq 0 -and @(Get-ChildItem -LiteralPath $feedGuard -Force).Count -eq 0) 'refused -Stable publication pushes nothing and leaves the feed empty'
     Update-Manifest $guardCandidate { param($m) $m.mode = 'stable' }
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $guardCandidate 'manifest.json') -Source $feedGuard } 'explicit -Stable|inconsistent' 'a stable-mode manifest without -Stable is refused'
     Assert-Check ($script:pushCalls.Count -eq 0) 'mode mismatch refusal occurs before any push'
 
-    $tamper = Copy-Candidate $PrereleaseCandidate 'tampered-candidate'
+    $tamper = Copy-Candidate $prereleaseDir 'tampered-candidate'
     $tamperedPackage = Get-ChildItem -LiteralPath (Join-Path $tamper 'packages') -Filter 'DotNetAiCodeHygiene.Tool.*.nupkg'
     [IO.File]::AppendAllText($tamperedPackage.FullName, 'x')
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $tamper 'manifest.json') -Source $feedGuard } 'size differs|bytes differ' 'a modified artifact is refused'
 
-    $missing = Copy-Candidate $PrereleaseCandidate 'missing-candidate'
+    $missing = Copy-Candidate $prereleaseDir 'missing-candidate'
     Remove-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $missing 'packages') -Filter 'DotNetAiWorkbench.AgentTrace.Tool.*.nupkg').FullName
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $missing 'manifest.json') -Source $feedGuard } 'is missing' 'a missing artifact is refused'
 
-    $extra = Copy-Candidate $PrereleaseCandidate 'extra-candidate'
+    $extra = Copy-Candidate $prereleaseDir 'extra-candidate'
     Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $extra 'packages') -Filter '*.nupkg' | Select-Object -First 1).FullName -Destination (Join-Path $extra 'packages' 'Stale.Package.0.1.0.nupkg')
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $extra 'manifest.json') -Source $feedGuard } 'unexpected artifacts' 'a stray package in the candidate is refused'
 
-    $traversal = Copy-Candidate $PrereleaseCandidate 'traversal-candidate'
+    $traversal = Copy-Candidate $prereleaseDir 'traversal-candidate'
     Update-Manifest $traversal { param($m) $m.packages[0].fileName = '..\escape.nupkg' }
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $traversal 'manifest.json') -Source $feedGuard } 'not a plain expected artifact name' 'a path-traversal file name is refused'
 
-    $mixed = Copy-Candidate $PrereleaseCandidate 'mixed-candidate'
+    $mixed = Copy-Candidate $prereleaseDir 'mixed-candidate'
     Update-Manifest $mixed { param($m) $m.packages[1].version = '0.12.0' }
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $mixed 'manifest.json') -Source $feedGuard } 'records version' 'a mixed-version package set is refused'
 
-    $stale = Copy-Candidate $PrereleaseCandidate 'stale-candidate'
+    $stale = Copy-Candidate $prereleaseDir 'stale-candidate'
     Update-Manifest $stale { param($m) $m.sourceCommit = '0000000000000000000000000000000000000000' }
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stale 'manifest.json') -Source $feedGuard } 'recorded candidate source commit' 'a candidate from another source commit is refused'
     Assert-Check ($script:pushCalls.Count -eq 0) 'no guard refusal reached a push'
@@ -171,19 +242,19 @@ try {
     $script:pushCalls.Clear()
     $feedA = New-Fixture 'feed-a'
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
-    $first = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedA
-    $expectedNames = @(Get-ChildItem -LiteralPath (Join-Path $PrereleaseCandidate 'packages') -Filter '*.nupkg' | ForEach-Object Name) | Sort-Object
+    $first = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedA
+    $expectedNames = @(Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter '*.nupkg' | ForEach-Object Name) | Sort-Object
     $feedNames = @(Get-ChildItem -LiteralPath $feedA -Filter '*.nupkg' | ForEach-Object Name) | Sort-Object
     Assert-Check ($first.status -eq 'complete' -and $script:pushCalls.Count -eq 3) 'a complete prerelease candidate publishes all three packages with real pushes'
     Assert-Check ((Compare-Object $expectedNames $feedNames -CaseSensitive | Measure-Object).Count -eq 0 -and $feedNames.Count -eq 3) 'the feed contains exactly the registered package set and nothing else'
     $script:pushCalls.Clear()
-    $again = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedA
+    $again = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedA
     Assert-Check ($again.status -eq 'complete' -and $script:pushCalls.Count -eq 0) 'rerunning a complete publication pushes nothing'
 
     $feedB = New-Fixture 'feed-b'
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiWorkbench.AgentTrace.Tool' 'fail')
-    $partial = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedB
+    $partial = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedB
     $sortedIds = @($partial.packages | ForEach-Object packageId)
     Assert-Check ($partial.status -eq 'incomplete') 'a controlled second-package failure is reported as incomplete'
     Assert-Check ((Get-PackageOutcome $partial 'DotNetAiWorkbench.AgentTrace.Tool') -eq 'failed') 'the failing package is recorded as failed'
@@ -194,7 +265,7 @@ try {
 
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
-    $resumed = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedB
+    $resumed = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedB
     Assert-Check ($resumed.status -eq 'complete') 'resume against the same candidate and feed completes publication'
     Assert-Check ($script:pushCalls.Count -eq (3 - @($record.packages | Where-Object status -eq 'pushed').Count)) 'resume pushes only the packages not previously confirmed'
     Assert-Check ((Compare-Object $expectedNames @(Get-ChildItem -LiteralPath $feedB -Filter '*.nupkg' | ForEach-Object Name) -CaseSensitive | Measure-Object).Count -eq 0) 'the resumed feed holds the exact complete set'
@@ -202,56 +273,56 @@ try {
     $feedC = New-Fixture 'feed-c'
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
-    $separate = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedC
+    $separate = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedC
     Assert-Check ($separate.status -eq 'complete' -and $script:pushCalls.Count -eq 3) 'a success in one feed is never reused as evidence for another feed'
 
     Write-Output "== Conflicting and ambiguous package identities"
     $feedConflict = New-Fixture 'feed-conflict'
-    $conflictPackage = Get-ChildItem -LiteralPath (Join-Path $PrereleaseCandidate 'packages') -Filter 'DotNetAiCodeHygiene.Tool.*.nupkg' | Select-Object -First 1
+    $conflictPackage = Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter 'DotNetAiCodeHygiene.Tool.*.nupkg' | Select-Object -First 1
     $conflictTarget = Join-Path $feedConflict $conflictPackage.Name
-    Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $PrereleaseCandidate 'packages') -Filter 'DotNetAiWorkbench.AgentTrace.Tool.*.nupkg').FullName -Destination $conflictTarget
+    Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter 'DotNetAiWorkbench.AgentTrace.Tool.*.nupkg').FullName -Destination $conflictTarget
     $conflictBefore = Get-FileSha256Hex -Path $conflictTarget
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
-    $conflicted = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedConflict
+    $conflicted = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict
     Assert-Check ($conflicted.status -eq 'incomplete' -and (Get-PackageOutcome $conflicted 'DotNetAiCodeHygiene.Tool') -eq 'conflict') 'an unrelated same-identity package is a conflict, not success'
     Assert-Check ((Get-FileSha256Hex -Path $conflictTarget) -ceq $conflictBefore) 'the conflicting existing package is never overwritten'
     Assert-Check (-not ($script:pushCalls -contains $conflictPackage.Name)) 'the conflicting package is not pushed over the existing file'
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' } 'no ambiguous or conflicting outcome' 'reconciliation is refused for a package without a conflicting outcome'
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' } 'identical bytes' 'operator reconciliation cannot assert identity that the local feed does not hold'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' } 'no ambiguous or conflicting outcome' 'reconciliation is refused for a package without a conflicting outcome'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' } 'identical bytes' 'operator reconciliation cannot assert identity that the local feed does not hold'
 
     $feedAmbiguous = New-Fixture 'feed-ambiguous'
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiCodeHygiene.Tool' 'ambiguous-written')
-    $lost = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedAmbiguous
+    $lost = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedAmbiguous
     Assert-Check ((Get-PackageOutcome $lost 'DotNetAiCodeHygiene.Tool') -eq 'already-present') 'a push that wrote identical bytes before reporting failure is confirmed by hash equivalence'
     Assert-Check ($lost.status -eq 'complete') 'publication completes once the identical bytes are confirmed'
 
     $feedSilent = New-Fixture 'feed-silent'
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiWorkbench.Autoformat.Tool' 'silent-success')
-    $silent = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedSilent
+    $silent = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedSilent
     Assert-Check ((Get-PackageOutcome $silent 'DotNetAiWorkbench.Autoformat.Tool') -eq 'ambiguous' -and $silent.status -eq 'incomplete') 'a reported success without the exact bytes is never treated as complete'
 
     Write-Output "== Credentials and records"
     $secret = 'M0035-TEST-KEY-' + [guid]::NewGuid().ToString('N')
     $feedKey = New-Fixture 'feed-key'
     Set-WorkbenchPublicationPushOperation -ScriptBlock { param([string] $PackagePath, [string] $Source, [string] $ApiKey) [pscustomobject]@{ ExitCode = 0; Output = "pushed with $ApiKey" } }
-    Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $PrereleaseCandidate 'packages') -Filter '*.nupkg' | Select-Object -First 1).FullName -Destination $feedKey
-    $keyed = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $PrereleaseCandidate 'manifest.json') -Source $feedKey -ApiKey $secret
+    Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter '*.nupkg' | Select-Object -First 1).FullName -Destination $feedKey
+    $keyed = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedKey -ApiKey $secret
     $recordText = Get-Content -LiteralPath $keyed.recordPath -Raw
-    $manifestText = Get-Content -LiteralPath (Join-Path $PrereleaseCandidate 'manifest.json') -Raw
+    $manifestText = Get-Content -LiteralPath (Join-Path $prereleaseDir 'manifest.json') -Raw
     Assert-Check (-not $recordText.Contains($secret) -and -not $manifestText.Contains($secret)) 'credentials never enter the publication record or the manifest'
     $keyedJson = ($keyed | ConvertTo-Json -Depth 8)
     Assert-Check (-not $keyedJson.Contains($secret)) 'credentials never enter the operator-facing result'
     Set-WorkbenchPublicationPushOperation -ScriptBlock $null
 
-    if ($StableCandidate) {
+    if ($stableDir) {
         Write-Output "== Explicit stable opt-in"
         $feedStable = New-Fixture 'feed-stable'
-        Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $StableCandidate 'manifest.json') -Source $feedStable } 'explicit -Stable' 'a stable candidate is refused without the explicit switch'
+        Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stableDir 'manifest.json') -Source $feedStable } 'explicit -Stable' 'a stable candidate is refused without the explicit switch'
         Assert-Check (@(Get-ChildItem -LiteralPath $feedStable -Force).Count -eq 0) 'the refused stable publication leaves the feed untouched'
         Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
-        $stableResult = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $StableCandidate 'manifest.json') -Source $feedStable -Stable
+        $stableResult = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stableDir 'manifest.json') -Source $feedStable -Stable
         Assert-Check ($stableResult.status -eq 'complete' -and $stableResult.mode -eq 'stable') 'an explicit -Stable publication of the stable candidate completes to a disposable feed'
         Set-WorkbenchPublicationPushOperation -ScriptBlock $null
     }
