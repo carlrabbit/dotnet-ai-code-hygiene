@@ -53,7 +53,11 @@ function Invoke-ReleaseCommand {
         [string] $WorkingDirectory
     )
     $result = Invoke-ReleaseProcess -FilePath $FilePath -Arguments $Arguments -WorkingDirectory $WorkingDirectory
-    if ($result.ExitCode -ne 0) { throw "$Description failed with exit code $($result.ExitCode)." }
+    if ($result.ExitCode -ne 0) {
+        # Report the most recent output so a failed stage is diagnosable without rerunning it.
+        $tail = (@($result.Output -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 40) -join "`n"
+        throw "$Description failed with exit code $($result.ExitCode).`n$tail"
+    }
     $result.Output.Trim()
 }
 

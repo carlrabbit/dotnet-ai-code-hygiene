@@ -89,4 +89,10 @@ M0034 is a separate open Autoformat experimentation planning PR (#48). M0035 is 
 
 ## Completion note
 
-To be filled after implementation.
+**Status: BLOCKED (partial implementation; not accepted).**
+
+Implemented in `5584384`: `Directory.Build.props` version authority (`0.13.0`, prerelease by default, explicit `WorkbenchStable`), declarative registry `eng/release/registry.psd1`, shared release helpers, `eng/release.ps1` candidate preparation, `eng/publish.ps1` explicit publication with per-feed outcome records, a SemVer-aware Hygiene update policy that never replaces a preview installation, and per-tool qualification scripts.
+
+Blocker: candidate preparation runs every registered test project. `DotNetAiCodeHygiene.Cli.Tests` has three failing tests (`IsolatedRepositorySupportsJsonExplainAndIgnoreLifecycle`, `ModernizationReviewDecideRecordsOneOccurrenceAndItemAcceptanceIsRejected`, `NativeSuppressionsAreValidatedSeparatelyAndDoNotDisableOtherSdkFixes`). The same three fail identically on the untouched M0033 base, so they predate M0035. Preparation therefore cannot produce a qualified candidate until they are resolved or explicitly excluded by a decision.
+
+Not yet verified: real prerelease and `-Stable` preparation, installed-package checks for all three tools, local-feed publication, controlled failure and resume checks, and the ledger rows (all still `pending`).
