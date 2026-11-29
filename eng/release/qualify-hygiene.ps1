@@ -46,6 +46,8 @@ try {
     function Invoke-Hygiene { & $script:HygieneShim @args }
 
     # Preview installations never replace themselves automatically; discovery is not consulted and no channel switch occurs.
+    # The scenario applies to prerelease candidates only; a stable candidate is never exercised against live discovery here.
+    if ($Version -match '-') {
     $previewRoot = Join-Path $tierRoot 'preview-status'
     New-Item -ItemType Directory -Force -Path $previewRoot | Out-Null
     Push-Location $previewRoot
@@ -65,6 +67,7 @@ try {
     }
     finally { Pop-Location }
     $scenarios.Add('preview-installation-not-auto-replaced')
+    }
 
     Push-Location $consumer
     try {
