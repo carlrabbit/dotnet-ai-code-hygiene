@@ -24,9 +24,9 @@ The eight additional obligations are governed by the explicit first correction a
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
 | CORR-01 | Fix nullable-sensitive var-style modernization (both `DirectoryInfo.Parent` CS8600 cases), protect reassigned locals while retaining safe eligible conversions and arrays | pending | First correction amendment authorized 2026-11-29. |
-| CORR-02 | Verify SDK single-line statement/block settings and own them in fixed EditorConfig policy; safely upgrade existing managed blocks through `init` without losing unrelated settings or nested conflict checks | pending | |
-| CORR-03 | Ensure statements and method/type declarations have stable physical/member boundaries and predictable blank lines, avoiding gratuitous separation of cohesive declaration groups | pending | |
-| CORR-04 | Correct verified continuation indentation defects and establish consistent nested lambda/invocation/anonymous-object formatting, preserving trivia and soft long-line policy | pending | |
+| CORR-02 | SDK-owned formatting: enable all three fixed options (`csharp_preserve_single_line_statements=false`, `csharp_preserve_single_line_blocks=false`, `csharp_new_line_before_members_in_anonymous_types=true`) via existing whitespace phase; safely upgrade managed policy without losing unrelated settings/nested checks; no custom fallback | pending | Planner ownership assigned in effective milestone. |
+| CORR-03 | SDK expands statements/blocks; custom final layout stabilizes distinct method/type member boundaries and a single separating blank line, without disturbing cohesive declaration groups | pending | |
+| CORR-04 | SDK owns indentation and anonymous member newlines; custom layout only chooses extra nested call/lambda/conditional breakpoints. Fix two continuation regressions and preserve trivia/soft long-line policy | pending | |
 | CORR-05 | Remove redundant expensive `init` project scans, retain complete effective validation and record one corrected workbench timing | pending | |
 | CORR-06 | Add cheap focused source-to-source and one real SDK fixture check including policy upgrade, one-pass stability and negative trivia cases; no broad suite | pending | |
 | CORR-07 | Regenerate both raw outputs with pinned corrected CLI from original recorded baselines, append to existing Draft PR #49/#26, perform one diagnostic build each and truthfully report failures | pending | |
