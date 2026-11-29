@@ -68,7 +68,10 @@ internal static class AgentSkillFiles
     {
         if (IsRedirected(path))
         {
-            throw new AgentSkillException($"Refusing to use '{path}' because it is a symbolic link or reparse point.", AgentSkillExitCodes.Conflict);
+            throw new AgentSkillException(
+                $"Refusing to use '{path}' because it is a symbolic link or reparse point.",
+                AgentSkillExitCodes.Conflict
+            );
         }
     }
 
@@ -78,9 +81,13 @@ internal static class AgentSkillFiles
     public static byte[]? ReadFileIfPresent(string path)
     {
         EnsureNotRedirected(path);
+
         if (Directory.Exists(path))
         {
-            throw new AgentSkillException($"'{path}' is a directory where a file is expected.", AgentSkillExitCodes.Conflict);
+            throw new AgentSkillException(
+                $"'{path}' is a directory where a file is expected.",
+                AgentSkillExitCodes.Conflict
+            );
         }
 
         return File.Exists(path) ? ReadAllBytes(path) : null;
@@ -93,7 +100,9 @@ internal static class AgentSkillFiles
     {
         try
         {
-            return !Directory.EnumerateFileSystemEntries(directory).Any(entry => !IsStagingLeftover(Path.GetFileName(entry)));
+            return !Directory.EnumerateFileSystemEntries(directory).Any(
+                entry => !IsStagingLeftover(Path.GetFileName(entry))
+            );
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -113,11 +122,16 @@ internal static class AgentSkillFiles
     {
         string destination = Path.Combine(directory, fileName);
         string staging = Path.Combine(directory, StagingName(fileName));
+
         EnsureNotRedirected(destination);
         EnsureNotRedirected(staging);
+
         if (Directory.Exists(destination) || Directory.Exists(staging))
         {
-            throw new AgentSkillException($"Cannot write '{destination}' because a directory occupies a managed file name.", AgentSkillExitCodes.Conflict);
+            throw new AgentSkillException(
+                $"Cannot write '{destination}' because a directory occupies a managed file name.",
+                AgentSkillExitCodes.Conflict
+            );
         }
 
         try
@@ -133,7 +147,10 @@ internal static class AgentSkillFiles
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             TryDelete(staging);
-            throw new AgentSkillException($"Could not write '{destination}': {exception.Message}", AgentSkillExitCodes.Conflict);
+            throw new AgentSkillException(
+                $"Could not write '{destination}': {exception.Message}",
+                AgentSkillExitCodes.Conflict
+            );
         }
     }
 
@@ -147,7 +164,10 @@ internal static class AgentSkillFiles
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            throw new AgentSkillException($"Could not create '{directory}': {exception.Message}", AgentSkillExitCodes.Conflict);
+            throw new AgentSkillException(
+                $"Could not create '{directory}': {exception.Message}",
+                AgentSkillExitCodes.Conflict
+            );
         }
     }
 
@@ -162,11 +182,11 @@ internal static class AgentSkillFiles
         }
         catch (IOException)
         {
-            // The original failure is more useful to the caller than a cleanup failure.
+        // The original failure is more useful to the caller than a cleanup failure.
         }
         catch (UnauthorizedAccessException)
         {
-            // The original failure is more useful to the caller than a cleanup failure.
+        // The original failure is more useful to the caller than a cleanup failure.
         }
     }
 }

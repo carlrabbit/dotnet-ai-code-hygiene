@@ -8,19 +8,58 @@ namespace DotNetAiWorkbench.AgentTrace;
 internal sealed record TraceEvent
 {
     public int SchemaVersion { get; init; } = 1;
-    public required string Session { get; init; }
-    public string? Actor { get; init; }
-    public required string Type { get; init; }
-    public required DateTimeOffset TimestampUtc { get; init; }
-    public string? CommandText { get; init; }
-    public string? CommandFingerprint { get; init; }
-    public bool Sensitive { get; init; }
-    public string? Label { get; init; }
-    public string? Kind { get; init; }
-    public string? Name { get; init; }
-    public int? ExitCode { get; init; }
-    public string? Status { get; init; }
-    public string? Note { get; init; }
+    public required string Session
+    {
+        get; init;
+    }
+    public string? Actor
+    {
+        get; init;
+    }
+    public required string Type
+    {
+        get; init;
+    }
+    public required DateTimeOffset TimestampUtc
+    {
+        get; init;
+    }
+    public string? CommandText
+    {
+        get; init;
+    }
+    public string? CommandFingerprint
+    {
+        get; init;
+    }
+    public bool Sensitive
+    {
+        get; init;
+    }
+    public string? Label
+    {
+        get; init;
+    }
+    public string? Kind
+    {
+        get; init;
+    }
+    public string? Name
+    {
+        get; init;
+    }
+    public int? ExitCode
+    {
+        get; init;
+    }
+    public string? Status
+    {
+        get; init;
+    }
+    public string? Note
+    {
+        get; init;
+    }
 }
 
 internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
@@ -77,6 +116,7 @@ internal static class EventProjectionBuilder
         StoredEvent[] events = source.Where(item => item.Event.Session == session).OrderBy(item => item.Sequence).ToArray();
         List<MatchedSpan> commands = [];
         List<int> unmatchedCommandStarts = [], unmatchedCommandEnds = [];
+
         Match(
             events,
             e => e.Type == "command-start",
@@ -85,10 +125,12 @@ internal static class EventProjectionBuilder
             end => (end.CommandFingerprint ?? "", end.Actor ?? "", end.Label ?? ""),
             commands,
             unmatchedCommandStarts,
-            unmatchedCommandEnds);
+            unmatchedCommandEnds
+        );
 
         List<MatchedSpan> operations = [];
         List<int> unmatchedOperationStarts = [], unmatchedOperationEnds = [];
+
         Match(
             events,
             e => e.Type == "operation-start",
@@ -97,10 +139,12 @@ internal static class EventProjectionBuilder
             end => (end.Kind ?? "", end.Name ?? "", end.Actor ?? "", end.Label ?? ""),
             operations,
             unmatchedOperationStarts,
-            unmatchedOperationEnds);
+            unmatchedOperationEnds
+        );
 
         List<MatchedSpan> pauses = [];
         List<int> unmatchedPauses = [], unmatchedResumes = [];
+
         Match(
             events,
             e => e.Type == "pause",
@@ -109,18 +153,21 @@ internal static class EventProjectionBuilder
             end => end.Actor ?? "",
             pauses,
             unmatchedPauses,
-            unmatchedResumes);
+            unmatchedResumes
+        );
 
-        return new EventProjection(events,
-                commands,
-                unmatchedCommandStarts,
-                unmatchedCommandEnds,
-                operations,
-                unmatchedOperationStarts,
-                unmatchedOperationEnds,
-                pauses,
-                unmatchedPauses,
-                unmatchedResumes);
+        return new EventProjection(
+            events,
+            commands,
+            unmatchedCommandStarts,
+            unmatchedCommandEnds,
+            operations,
+            unmatchedOperationStarts,
+            unmatchedOperationEnds,
+            pauses,
+            unmatchedPauses,
+            unmatchedResumes
+        );
     }
 
     private static void Match<TKey>(
@@ -137,15 +184,20 @@ internal static class EventProjectionBuilder
         Dictionary<TKey, Queue<int>> queues = new();
         HashSet<int> ambiguousStarts = new();
         HashSet<int> pairedStarts = new();
-        var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(item => item.Sequence, item => item.index);
+        var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(
+            item => item.Sequence,
+            item => item.index
+        );
 
         foreach (StoredEvent item in events)
         {
             TraceEvent current = item.Event;
             int currentIndex = indexBySequence[item.Sequence];
+
             if (isStart(current))
             {
                 TKey key = startKey(current);
+
                 if (!queues.TryGetValue(key, out Queue<int>? queue))
                 {
                     queue = new Queue<int>();
@@ -172,6 +224,7 @@ internal static class EventProjectionBuilder
             }
 
             TKey endIdentity = endKey(current);
+
             if (!queues.TryGetValue(endIdentity, out Queue<int>? pending) || pending.Count == 0)
             {
                 unmatchedEnds.Add(currentIndex);
@@ -183,7 +236,10 @@ internal static class EventProjectionBuilder
             double duration = (current.TimestampUtc - startEvent.TimestampUtc).TotalMilliseconds;
             bool invalidClock = duration < 0;
             bool ambiguous = ambiguousStarts.Contains(startIndex);
-            matches.Add(new MatchedSpan(startIndex, currentIndex, ambiguous, invalidClock ? null : duration, invalidClock));
+
+            matches.Add(
+                new MatchedSpan(startIndex, currentIndex, ambiguous, invalidClock ? null : duration, invalidClock)
+            );
             pairedStarts.Add(startIndex);
         }
 

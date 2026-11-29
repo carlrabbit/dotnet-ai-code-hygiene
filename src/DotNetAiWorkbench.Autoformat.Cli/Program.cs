@@ -4,19 +4,33 @@ using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.Autoformat.Core;
 
-RootCommand root = new("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
+RootCommand root = new(
+    "Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes."
+);
 Option<string> output = new("--output") { DefaultValueFactory = _ => "text" };
 Option<bool> version = new("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
 Argument<string[]> paths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
-    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting only.") : new Command("normalize", "Canonicalize C# source, apply SDK style fixes, then format whitespace.");
-    Option<bool> noRestore = new("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+    var command = mode == "format"
+        ? new Command("format", "Apply SDK whitespace formatting only.")
+        : new Command("normalize", "Canonicalize C# source, apply SDK style fixes, then format whitespace.");
+    Option<bool> noRestore = new(
+        "--no-restore"
+    )
+    {
+        Description = "Skip the SDK formatter's normal implicit dependency restore."
+    };
+
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);
     command.Options.Add(output);
-    command.SetAction(parse => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text")));
+    command.SetAction(
+        parse => Run(
+            () => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text")
+        )
+    );
     root.Subcommands.Add(command);
 }
 Command init = new("init", "Establish or validate the fixed SDK mechanical formatting policy.");
@@ -24,16 +38,56 @@ init.Options.Add(output);
 init.SetAction(parse => Run(() => Initialize(parse.GetValue(output) ?? "text")));
 root.Subcommands.Add(init);
 Argument<string[]> defaultPaths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
-Option<bool> defaultNoRestore = new("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+Option<bool> defaultNoRestore = new(
+    "--no-restore"
+)
+{
+    Description = "Skip the SDK formatter's normal implicit dependency restore."
+};
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);
-root.SetAction(parse => Run(() => parse.GetValue(version) ? ShowVersion() : Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text")));
-root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat")));
+root.SetAction(
+    parse => Run(
+        () => parse.GetValue(version)
+            ? ShowVersion()
+            : Render(
+                "normalize",
+                parse.GetValue(defaultPaths) ?? [],
+                parse.GetValue(defaultNoRestore),
+                parse.GetValue(output) ?? "text"
+            )
+    )
+);
+root.Subcommands.Add(
+    AgentSkillCommand.Create(
+        AgentSkillDefinition.FromEmbeddedResource(
+            Assembly.GetExecutingAssembly(),
+            "dotnet-autoformat.SKILL.md",
+            "dotnet-autoformat",
+            "dotnet-autoformat"
+        )
+    )
+);
 return await root.Parse(args).InvokeAsync();
 
-static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0"); return 0; }
-static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
+static int ShowVersion()
+{
+    Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0");
+    return 0;
+}
+static int Run(Func<int> action)
+{
+    try
+    {
+        return action();
+    }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e.Message);
+        return 2;
+    }
+}
 static int Render(
     string mode,
     string[] paths,
@@ -42,10 +96,27 @@ static int Render(
 )
 {
     ValidateOutput(output);
+
     string repo = FindRoot();
+
     EnsurePolicy(repo);
+
     RewriteResult result = new RewriteEngine(repo).Rewrite(mode, paths, noRestore);
-    var report = new { status = "complete", mode, targetCount = result.TargetCount, changedCount = result.ChangedCount, selectedPaths = result.SelectedPaths, changedPaths = result.ChangedPaths, phases = mode == "format" ? new[] { "sdk-whitespace" } : new[] { "csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout" }, selectedRules = result.SelectedRuleIds, notices = result.Notices };
+    var report = new
+    {
+        status = "complete",
+        mode,
+        targetCount = result.TargetCount,
+        changedCount = result.ChangedCount,
+        selectedPaths = result.SelectedPaths,
+        changedPaths = result.ChangedPaths,
+        phases = mode == "format"
+            ? new[] { "sdk-whitespace" }
+            : new[] { "csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout" },
+        selectedRules = result.SelectedRuleIds,
+        notices = result.Notices
+    };
+
     if (output == "json")
     {
         Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
@@ -53,7 +124,13 @@ static int Render(
     else
     {
         Console.WriteLine($"{mode}: {result.ChangedCount} changed of {result.TargetCount} selected.");
-        Console.WriteLine("phases: " + string.Join(", ", mode == "format" ? ["sdk-whitespace"] : ["csharp-canonicalization", "sdk-style", "sdk-whitespace"]));
+        Console.WriteLine(
+            "phases: " + string.Join(
+                ", ",
+                mode == "format" ? ["sdk-whitespace"] : ["csharp-canonicalization", "sdk-style", "sdk-whitespace"]
+            )
+        );
+
         foreach (string notice in result.Notices)
         {
             Console.WriteLine("notice: " + notice);
@@ -65,17 +142,29 @@ static int Render(
 static int Initialize(string output)
 {
     ValidateOutput(output);
+
     string repo = FindRoot(), path = Path.Combine(repo, ".editorconfig");
     string before = File.Exists(path) ? File.ReadAllText(path) : "";
     bool hasAutoStart = before.Contains(AutoformatPolicy.StartMarker, StringComparison.Ordinal);
     bool changed = AutoformatPolicy.EnsureInitialized(repo);
+
     EnsurePolicy(repo);
+
     if (hasAutoStart)
     {
         EnsurePolicy(repo);
+
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { status = "ready", changedPaths = changed ? new[] { ".editorconfig" } : Array.Empty<string>() }));
+            Console.WriteLine(
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        status = "ready",
+                        changedPaths = changed ? new[] { ".editorconfig" } : Array.Empty<string>()
+                    }
+                )
+            );
         }
         else
         {
@@ -87,7 +176,15 @@ static int Initialize(string output)
 
     if (output == "json")
     {
-        Console.WriteLine(JsonSerializer.Serialize(new { status = "initialized", changedPaths = new[] { ".editorconfig" } }));
+        Console.WriteLine(
+            JsonSerializer.Serialize(
+                new
+                {
+                    status = "initialized",
+                    changedPaths = new[] { ".editorconfig" }
+                }
+            )
+        );
     }
     else
     {
@@ -103,23 +200,34 @@ static void EnsurePolicy(string repo)
     string start = AutoformatPolicy.StartMarker;
     string end = AutoformatPolicy.EndMarker;
     int a = text.IndexOf(start, StringComparison.Ordinal), b = text.IndexOf(end, StringComparison.Ordinal);
+
     if (a < 0 || b < a)
     {
-        throw new ProductException("No supported SDK formatting policy is initialized. Run 'dotnet autoformat init' first.");
+        throw new ProductException(
+            "No supported SDK formatting policy is initialized. Run 'dotnet autoformat init' first."
+        );
     }
 
     string block = text[a..(b + end.Length)];
+
     foreach ((string key, string value) in AutoformatPolicy.MechanicalOptions)
     {
-        bool present = block.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Any(line =>
-        {
-            int equals = line.IndexOf('=');
-            return equals > 0 && line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase) &&
-                line[(equals + 1)..].Trim().Equals(value, StringComparison.OrdinalIgnoreCase);
-        });
+        bool present = block.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Any(
+            line =>
+            {
+                int equals = line.IndexOf('=');
+
+                return equals > 0 &&
+                    line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase) &&
+                    line[(equals + 1)..].Trim().Equals(value, StringComparison.OrdinalIgnoreCase);
+            }
+        );
+
         if (!present)
         {
-            throw new ProductException($"The managed Autoformat policy is missing or has drifted at '{key}'. Repair .editorconfig or rerun 'dotnet autoformat init' before formatting.");
+            throw new ProductException(
+                $"The managed Autoformat policy is missing or has drifted at '{key}'. Repair .editorconfig or rerun 'dotnet autoformat init' before formatting."
+            );
         }
     }
     AutoformatPolicy.ValidateEffectiveMechanicalSettings(repo);
@@ -133,8 +241,10 @@ static void ValidateOutput(string output)
 }
 static string FindRoot()
 {
-    DirectoryInfo directory = new(Environment.CurrentDirectory);
-    while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) &&
+    var directory = new DirectoryInfo(Environment.CurrentDirectory);
+
+    while (directory is not null &&
+        !Directory.Exists(Path.Combine(directory.FullName, ".git")) &&
         !File.Exists(Path.Combine(directory.FullName, ".git")))
     {
         directory = directory.Parent;

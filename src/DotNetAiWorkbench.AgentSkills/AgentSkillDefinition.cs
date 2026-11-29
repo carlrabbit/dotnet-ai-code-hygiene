@@ -23,10 +23,16 @@ public sealed class AgentSkillDefinition
     }
 
     /// <summary>Gets the stable identifier of the owning tool, recorded in the ownership manifest.</summary>
-    public string OwnerId { get; }
+    public string OwnerId
+    {
+        get;
+    }
 
     /// <summary>Gets the skill directory name, which equals the frontmatter <c>name</c>.</summary>
-    public string Name { get; }
+    public string Name
+    {
+        get;
+    }
 
     /// <summary>Gets the exact canonical <c>SKILL.md</c> UTF-8 bytes, including frontmatter.</summary>
     public ReadOnlyMemory<byte> Content => _content;
@@ -47,6 +53,7 @@ public sealed class AgentSkillDefinition
         using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Embedded Agent Skill resource '{resourceName}' is missing.");
         using MemoryStream buffer = new();
+
         stream.CopyTo(buffer);
         return Create(ownerId, name, buffer.ToArray());
     }
@@ -63,14 +70,21 @@ public sealed class AgentSkillDefinition
     )
     {
         ArgumentNullException.ThrowIfNull(content);
+
         if (!IsValidIdentifier(ownerId))
         {
-            throw new ArgumentException($"Owner identifier '{ownerId}' must be lowercase ASCII letters, digits and single hyphens.", nameof(ownerId));
+            throw new ArgumentException(
+                $"Owner identifier '{ownerId}' must be lowercase ASCII letters, digits and single hyphens.",
+                nameof(ownerId)
+            );
         }
 
         if (!IsValidIdentifier(name))
         {
-            throw new ArgumentException($"Skill name '{name}' must be 1-64 lowercase ASCII letters, digits and single hyphens.", nameof(name));
+            throw new ArgumentException(
+                $"Skill name '{name}' must be 1-64 lowercase ASCII letters, digits and single hyphens.",
+                nameof(name)
+            );
         }
 
         ValidateFrontmatter(name, content);
@@ -88,6 +102,7 @@ public sealed class AgentSkillDefinition
         }
 
         bool previousHyphen = false;
+
         foreach (char character in value)
         {
             if (character == '-')
@@ -102,6 +117,7 @@ public sealed class AgentSkillDefinition
             }
 
             previousHyphen = false;
+
             if (character is not ((>= 'a' and <= 'z') or (>= '0' and <= '9')))
             {
                 return false;
@@ -114,9 +130,12 @@ public sealed class AgentSkillDefinition
     private static void ValidateFrontmatter(string name, byte[] content)
     {
         string text;
+
         try
         {
-            text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(content);
+            text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(
+                content
+            );
         }
         catch (DecoderFallbackException)
         {
@@ -124,6 +143,7 @@ public sealed class AgentSkillDefinition
         }
 
         string[] lines = text.Split('\n');
+
         if (lines.Length < 3 || lines[0].TrimEnd('\r') != "---")
         {
             throw new ArgumentException("Agent Skill content must begin with YAML frontmatter.");
@@ -131,9 +151,11 @@ public sealed class AgentSkillDefinition
 
         string? declaredName = null, description = null;
         bool closed = false;
+
         for (int index = 1; index < lines.Length && !closed; index++)
         {
             string line = lines[index].TrimEnd('\r');
+
             if (line == "---")
             {
                 closed = true;
@@ -141,12 +163,14 @@ public sealed class AgentSkillDefinition
             }
 
             int colon = line.IndexOf(':', StringComparison.Ordinal);
+
             if (colon <= 0)
             {
                 continue;
             }
 
             string key = line[..colon], value = line[(colon + 1)..].Trim();
+
             if (key == "name")
             {
                 declaredName = value;
@@ -169,7 +193,9 @@ public sealed class AgentSkillDefinition
 
         if (string.IsNullOrWhiteSpace(description) || description.Length > 1024)
         {
-            throw new ArgumentException("Agent Skill frontmatter requires a non-empty description of at most 1024 characters.");
+            throw new ArgumentException(
+                "Agent Skill frontmatter requires a non-empty description of at most 1024 characters."
+            );
         }
     }
 }

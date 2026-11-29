@@ -48,9 +48,13 @@ public static class AgentSkillSync
         string manifestPath = Path.Combine(directory, AgentSkillFiles.ManifestFileName);
 
         AgentSkillFiles.EnsureNotRedirected(directory);
+
         if (File.Exists(directory))
         {
-            throw new AgentSkillException($"'{directory}' is a file; the skill directory '{skill.Name}' is required there.", AgentSkillExitCodes.InvalidTarget);
+            throw new AgentSkillException(
+                $"'{directory}' is a file; the skill directory '{skill.Name}' is required there.",
+                AgentSkillExitCodes.InvalidTarget
+            );
         }
 
         bool directoryExists = Directory.Exists(directory);
@@ -61,13 +65,15 @@ public static class AgentSkillSync
         AgentSkillManifest.State manifest = AgentSkillManifest.Read(skill, manifestPath);
 
         Plan plan = Decide(directory, directoryExists, installedSha, canonicalSha, manifest);
+
         if (plan.Conflict is not null)
         {
             if (!force)
             {
                 throw new AgentSkillException(
                     $"{plan.Conflict} Nothing was changed in '{directory}'. Inspect it, or rerun with --force to replace only {AgentSkillFiles.SkillFileName} and {AgentSkillFiles.ManifestFileName} in that skill directory.",
-                    AgentSkillExitCodes.Conflict);
+                    AgentSkillExitCodes.Conflict
+                );
             }
 
             plan = Plan.Replace();
@@ -79,6 +85,7 @@ public static class AgentSkillSync
         }
 
         AgentSkillFiles.CreateDirectory(directory);
+
         if (plan.WriteSkill)
         {
             AgentSkillFiles.WriteAtomically(directory, AgentSkillFiles.SkillFileName, canonical);
@@ -86,7 +93,11 @@ public static class AgentSkillSync
 
         if (plan.WriteManifest)
         {
-            AgentSkillFiles.WriteAtomically(directory, AgentSkillFiles.ManifestFileName, AgentSkillManifest.Create(skill, canonicalSha));
+            AgentSkillFiles.WriteAtomically(
+                directory,
+                AgentSkillFiles.ManifestFileName,
+                AgentSkillManifest.Create(skill, canonicalSha)
+            );
         }
 
         return new AgentSkillSyncResult(plan.Status, skillPath);
@@ -96,22 +107,32 @@ public static class AgentSkillSync
     {
         if (string.IsNullOrWhiteSpace(target))
         {
-            throw new AgentSkillException("--target must name a skills root directory.", AgentSkillExitCodes.InvalidTarget);
+            throw new AgentSkillException(
+                "--target must name a skills root directory.",
+                AgentSkillExitCodes.InvalidTarget
+            );
         }
 
         string root;
+
         try
         {
             root = Path.GetFullPath(target);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            throw new AgentSkillException($"--target '{target}' is not a valid directory path: {exception.Message}", AgentSkillExitCodes.InvalidTarget);
+            throw new AgentSkillException(
+                $"--target '{target}' is not a valid directory path: {exception.Message}",
+                AgentSkillExitCodes.InvalidTarget
+            );
         }
 
         if (File.Exists(root))
         {
-            throw new AgentSkillException($"--target '{root}' is a file; supply a skills root directory.", AgentSkillExitCodes.InvalidTarget);
+            throw new AgentSkillException(
+                $"--target '{root}' is a file; supply a skills root directory.",
+                AgentSkillExitCodes.InvalidTarget
+            );
         }
 
         return root;
@@ -154,7 +175,9 @@ public static class AgentSkillSync
                 return new Plan(AgentSkillSyncStatus.Adopted, WriteSkill: false, WriteManifest: true, Conflict: null);
             }
 
-            return Plan.Conflicting("SKILL.md matches the canonical content, but its ownership metadata is unrecognized.");
+            return Plan.Conflicting(
+                "SKILL.md matches the canonical content, but its ownership metadata is unrecognized."
+            );
         }
 
         if (manifest.Status == AgentSkillManifest.Kind.Owned)
@@ -176,8 +199,18 @@ public static class AgentSkillSync
         string? Conflict
     )
     {
-        public static Plan Conflicting(string reason) => new(AgentSkillSyncStatus.Replaced, WriteSkill: false, WriteManifest: false, Conflict: reason);
+        public static Plan Conflicting(string reason) => new(
+            AgentSkillSyncStatus.Replaced,
+            WriteSkill: false,
+            WriteManifest: false,
+            Conflict: reason
+        );
 
-        public static Plan Replace() => new(AgentSkillSyncStatus.Replaced, WriteSkill: true, WriteManifest: true, Conflict: null);
+        public static Plan Replace() => new(
+            AgentSkillSyncStatus.Replaced,
+            WriteSkill: true,
+            WriteManifest: true,
+            Conflict: null
+        );
     }
 }

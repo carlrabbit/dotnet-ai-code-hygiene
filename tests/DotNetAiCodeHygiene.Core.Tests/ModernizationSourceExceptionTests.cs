@@ -17,22 +17,40 @@ public sealed class ModernizationSourceExceptionTests
         ReviewOccurrence[] occurrences =
         [
             Occurrence("first", "IDE0008", path, 2, statements[0].Span),
-            Occurrence("same-subject", "IDE0008", path, 2, new TextSpan(statements[0].SpanStart + 1, statements[0].Span.Length - 2)),
+            Occurrence(
+                "same-subject",
+                "IDE0008",
+                path,
+                2,
+                new TextSpan(statements[0].SpanStart + 1, statements[0].Span.Length - 2)
+            ),
             Occurrence("second", "IDE0008", path, 2, statements[1].Span),
             Occurrence("third", "IDE0008", path, 2, statements[2].Span)
         ];
         IReadOnlyDictionary<string, string> sources = new Dictionary<string, string> { [path] = source };
 
-        ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter("modernization.var-style", occurrences, sources,
-            exhaustiveAudit: false, out int suppressed);
-        ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter("modernization.var-style", occurrences, sources,
-            exhaustiveAudit: true, out int auditSuppressed);
+        ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter(
+            "modernization.var-style",
+            occurrences,
+            sources,
+            exhaustiveAudit: false,
+            out int suppressed
+        );
+        ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter(
+            "modernization.var-style",
+            occurrences,
+            sources,
+            exhaustiveAudit: true,
+            out int auditSuppressed
+        );
 
         await Assert.That(suppressed).IsEqualTo(2);
         await Assert.That(normal.Select(item => item.Id).ToArray()).IsEquivalentTo(["second", "third"]);
         await Assert.That(auditSuppressed).IsEqualTo(2);
         await Assert.That(audit.Where(item => item.SourceExceptionReason is not null).Select(item => item.Id).ToArray())
-            .IsEquivalentTo(["first", "same-subject"]);
+            .IsEquivalentTo(
+                ["first", "same-subject"]
+            );
         await Assert.That(audit.Single(item => item.Id == "second").SourceExceptionReason).IsNull();
     }
 
@@ -44,11 +62,14 @@ public sealed class ModernizationSourceExceptionTests
         LocalDeclarationStatementSyntax candidate = CSharpSyntaxTree.ParseText(source).GetRoot()
             .DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Last();
         ReviewOccurrence[] remaining = [Occurrence("second", "IDE0008", "Sample.cs", 2, candidate.Span)];
-        ReviewOccurrence[] filtered = ModernizationSourceExceptions.Filter("modernization.var-style",
-                remaining,
+        ReviewOccurrence[] filtered = ModernizationSourceExceptions.Filter(
+            "modernization.var-style",
+            remaining,
             new Dictionary<string, string> { ["Sample.cs"] = source },
             exhaustiveAudit: false,
-                out int suppressed);
+            out int suppressed
+        );
+
         await Assert.That(exceptions.Single().Valid).IsTrue();
         await Assert.That(suppressed).IsEqualTo(0);
         await Assert.That(filtered.Select(item => item.Id).ToArray()).IsEquivalentTo(["second"]);
@@ -74,10 +95,20 @@ public sealed class ModernizationSourceExceptionTests
             ReviewOccurrence[] candidates = [Occurrence("earlier", "IDE0008", path, 1, earlier.Span)];
             IReadOnlyDictionary<string, string> sourceMap = new Dictionary<string, string> { [path] = sources[index] };
 
-            ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter("modernization.var-style", candidates, sourceMap,
-                exhaustiveAudit: false, out int normalSuppressed);
-            ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter("modernization.var-style", candidates, sourceMap,
-                exhaustiveAudit: true, out int auditSuppressed);
+            ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter(
+                "modernization.var-style",
+                candidates,
+                sourceMap,
+                exhaustiveAudit: false,
+                out int normalSuppressed
+            );
+            ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter(
+                "modernization.var-style",
+                candidates,
+                sourceMap,
+                exhaustiveAudit: true,
+                out int auditSuppressed
+            );
 
             await Assert.That(parsed.Count).IsEqualTo(1);
             await Assert.That(parsed[0].Valid).IsFalse();
@@ -122,16 +153,28 @@ public sealed class ModernizationSourceExceptionTests
         ];
         IReadOnlyDictionary<string, string> sources = new Dictionary<string, string> { [path] = source };
 
-        ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter("modernization.var-style", occurrences, sources,
-            exhaustiveAudit: false, out int suppressed);
-        ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter("modernization.var-style", occurrences, sources,
-            exhaustiveAudit: true, out int auditSuppressed);
+        ReviewOccurrence[] normal = ModernizationSourceExceptions.Filter(
+            "modernization.var-style",
+            occurrences,
+            sources,
+            exhaustiveAudit: false,
+            out int suppressed
+        );
+        ReviewOccurrence[] audit = ModernizationSourceExceptions.Filter(
+            "modernization.var-style",
+            occurrences,
+            sources,
+            exhaustiveAudit: true,
+            out int auditSuppressed
+        );
 
         await Assert.That(suppressed).IsEqualTo(1);
         await Assert.That(normal.Select(item => item.Id).ToArray()).IsEquivalentTo(["ide0008"]);
         await Assert.That(auditSuppressed).IsEqualTo(1);
         await Assert.That(audit.Single(item => item.Id == "ide0007").SourceExceptionReason)
-            .IsEqualTo("Explicit typing is required at this interoperability boundary.");
+            .IsEqualTo(
+                "Explicit typing is required at this interoperability boundary."
+            );
         await Assert.That(audit.Single(item => item.Id == "ide0008").SourceExceptionReason).IsNull();
     }
 
@@ -144,9 +187,11 @@ public sealed class ModernizationSourceExceptionTests
             $"#pragma warning disable IDE0090 // {reason}\nclass A {{ object Value = new object(); }}\n#pragma warning restore IDE0090\n",
             $"// {reason}\n#pragma warning disable IDE0090\nclass A {{ object Value = new object(); }}\n#pragma warning restore IDE0090\n"
         ];
+
         foreach (string source in valid)
         {
             ModernizationRetention retention = ModernizationSourceExceptions.Parse("Sample.cs", source).Single();
+
             await Assert.That(retention.NativeDiagnosticId).IsEqualTo("IDE0090");
             await Assert.That(retention.RuleId).IsEqualTo("sdk.IDE0090");
             await Assert.That(retention.Reason).IsEqualTo(reason);
@@ -160,14 +205,19 @@ public sealed class ModernizationSourceExceptionTests
             "#pragma warning disable IDE0090 // keep\nclass A { object Value = new object(); }\n#pragma warning restore IDE0090\n",
             $"#pragma warning disable IDE0090, IDE0034 // {reason}\nclass A {{ object Value = new object(); }}\n#pragma warning restore IDE0090, IDE0034\n",
             $"#pragma warning disable IDE0090 // {reason}\nclass A {{ object Value = new object(); }}\n",
-            $"#pragma warning disable IDE0090 // {reason}\n{string.Join("\n", Enumerable.Repeat("// bounded context", 13))}\n#pragma warning restore IDE0090\n"
+            $"#pragma warning disable IDE0090 // {reason}\n{string.Join(
+                "\n",
+                Enumerable.Repeat("// bounded context", 13)
+            )}\n#pragma warning restore IDE0090\n"
         ];
+
         foreach (string source in invalid)
         {
             await Assert.That(ModernizationSourceExceptions.Parse("Sample.cs", source).Any(item => !item.Valid)).IsTrue();
         }
 
         string literalAndInactive = "class A { string Normal = \"#pragma warning disable IDE0090\"; string Verbatim = @\"#pragma warning restore IDE0090\"; string Raw = \"\"\"#pragma warning disable IDE0090\"\"\"; }\n#if NEVER_DEFINED\n#pragma warning disable IDE0090 // This explicit type is required by the serializer boundary.\n#endif\n";
+
         await Assert.That(ModernizationSourceExceptions.Parse("Sample.cs", literalAndInactive)).IsEmpty();
     }
 
@@ -180,6 +230,7 @@ public sealed class ModernizationSourceExceptionTests
             "// hygiene:retain modernization.var-style -- keep it\npublic class Sample { }",
             "// hygiene:retain modernization.var-style -- This is a concrete interop boundary constraint."
         ];
+
         foreach (string source in sources)
         {
             await Assert.That(ModernizationSourceExceptions.Parse("Sample.cs", source).Any(item => !item.Valid)).IsTrue();
@@ -193,7 +244,8 @@ public sealed class ModernizationSourceExceptionTests
         int line,
         TextSpan span
     ) =>
-        new(id,
+        new(
+            id,
             diagnostic,
             path,
             line,
@@ -203,7 +255,8 @@ public sealed class ModernizationSourceExceptionTests
             "context",
             "preview",
             "var value = 1",
-            "question")
+            "question"
+        )
         {
             CandidateSpan = span
         };

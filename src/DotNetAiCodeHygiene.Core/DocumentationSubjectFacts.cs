@@ -36,31 +36,37 @@ internal sealed record DocumentationSubjectFact(
         {
             if (model.GetDeclaredSymbol(member) is not ISymbol symbol
                 ||
-                    symbol.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal)
+                symbol.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal)
                 ||
-    symbol.IsImplicitlyDeclared ||
-    !DocumentationSubjects.SummaryEligible(symbol))
+                symbol.IsImplicitlyDeclared ||
+                !DocumentationSubjects.SummaryEligible(symbol))
             {
                 continue;
             }
 
             declarations.Add(member);
+
             string anchor = symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString();
             string summary = DocumentationSubjects.GetSummaryText(member);
-            subjects.Add(new DocumentationSummarySubject(symbol,
+
+            subjects.Add(
+                new DocumentationSummarySubject(
+                    symbol,
                     member,
                     anchor,
                     summary,
-                DocumentationSubjects.GetSummaryContent(member),
+                    DocumentationSubjects.GetSummaryContent(member),
                     member.GetLocation().SourceSpan.Start,
                     false,
-                DocumentationSubjects.HasSummary(member),
+                    DocumentationSubjects.HasSummary(member),
                     DocumentationSubjects.HasInheritdoc(member),
-                    null));
+                    null
+                )
+            );
 
             if (member is not RecordDeclarationSyntax { ParameterList: not null } record
                 ||
-                    symbol is not INamedTypeSymbol { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal } recordSymbol)
+                symbol is not INamedTypeSymbol { DeclaredAccessibility: Accessibility.Public or Accessibility.Internal } recordSymbol)
             {
                 continue;
             }
@@ -79,18 +85,24 @@ internal sealed record DocumentationSubjectFact(
 
                 string propertyAnchor = recordAnchor + "." + name;
                 string parameterSummary = DocumentationSubjects.GetParamText(record, name);
-                subjects.Add(new DocumentationSummarySubject(property,
+
+                subjects.Add(
+                    new DocumentationSummarySubject(
+                        property,
                         record,
                         propertyAnchor,
                         parameterSummary,
-                    DocumentationSubjects.GetParamContent(record, name),
+                        DocumentationSubjects.GetParamContent(record, name),
                         parameter.SpanStart,
                         true,
-                    !string.IsNullOrWhiteSpace(parameterSummary) || DocumentationSubjects.HasInheritdoc(record),
-                    DocumentationSubjects.HasInheritdoc(record),
-                        name));
+                        !string.IsNullOrWhiteSpace(parameterSummary) || DocumentationSubjects.HasInheritdoc(record),
+                        DocumentationSubjects.HasInheritdoc(record),
+                        name
+                    )
+                );
             }
         }
+
         return new DocumentationSubjectFact(declarations.ToArray(), subjects.ToArray());
     }
 }

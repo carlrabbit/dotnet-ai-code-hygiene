@@ -21,80 +21,143 @@ internal static class CollectionExpressionCandidatePopulation
         string? onlyPath = null
     )
     {
-        ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(compilation, project.AnalyzerOptions, DiagnosticIds);
+        ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(
+            compilation,
+            project.AnalyzerOptions,
+            DiagnosticIds
+        );
         Dictionary<DocumentId, List<(Document Document, Diagnostic Diagnostic, ExpressionSyntax Expression)>> byFile = new();
-        foreach (Diagnostic diagnostic in diagnostics.Where(candidate => DiagnosticIds.Contains(candidate.Id, StringComparer.Ordinal)
-            && candidate.Location.SourceTree is not null &&
-                CandidatePathFilter.Matches(candidate, onlyPath)).OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal)
-            .ThenBy(candidate => candidate.Location.SourceSpan.Start))
+
+        foreach (Diagnostic diagnostic in diagnostics.Where(
+            candidate => DiagnosticIds.Contains(candidate.Id, StringComparer.Ordinal)
+                &&
+                candidate.Location.SourceTree is not null &&
+                CandidatePathFilter.Matches(candidate, onlyPath)
+        ).OrderBy(
+            candidate => candidate.Location.SourceTree!.FilePath,
+            StringComparer.Ordinal
+        )
+            .ThenBy(
+                candidate => candidate.Location.SourceSpan.Start
+            ))
         {
             cancellationToken.ThrowIfCancellationRequested();
+
             SyntaxTree tree = diagnostic.Location.SourceTree!;
             Document? document = project.Documents.FirstOrDefault(candidate => candidate.FilePath == tree.FilePath);
-            if (document is null || !RuleContext.IsEligibleSourceDocument(document)) { continue; }
+
+            if (document is null || !RuleContext.IsEligibleSourceDocument(document))
+            {
+                continue;
+            }
+
             SyntaxNode root = tree.GetRoot(cancellationToken);
             ExpressionSyntax? expression = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
                 .AncestorsAndSelf().OfType<ExpressionSyntax>().FirstOrDefault();
-            if (expression is null) { continue; }
+
+            if (expression is null)
+            {
+                continue;
+            }
             if (!byFile.TryGetValue(document.Id, out List<(Document, Diagnostic, ExpressionSyntax)>? candidates))
             {
                 candidates = [];
                 byFile.Add(document.Id, candidates);
             }
+
             candidates.Add((document, diagnostic, expression));
         }
 
         List<CollectionExpressionFileGroup> groups = new();
+
         foreach ((DocumentId documentId, List<(Document Document, Diagnostic Diagnostic, ExpressionSyntax Expression)> candidates) in byFile)
         {
             List<CollectionExpressionOccurrence> occurrences = new();
             Dictionary<string, int> duplicateOrdinals = new(StringComparer.Ordinal);
             HashSet<string> seenEquivalentFixes = new(StringComparer.Ordinal);
-            foreach ((Document document, Diagnostic diagnostic, ExpressionSyntax expression) in candidates.OrderBy(candidate => candidate.Expression.SpanStart))
+
+            foreach ((Document document, Diagnostic diagnostic, ExpressionSyntax expression) in candidates.OrderBy(
+                candidate => candidate.Expression.SpanStart
+            ))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
                 string path = Path.GetRelativePath(Path.GetDirectoryName(project.FilePath!)!, document.FilePath!);
                 string source = expression.WithoutTrivia().ToFullString();
                 string ordinalKey = diagnostic.Id + "\0" + source;
                 int ordinal = duplicateOrdinals.TryGetValue(ordinalKey, out int previous) ? previous + 1 : 0;
+
                 duplicateOrdinals[ordinalKey] = ordinal;
+
                 string id = StableId(path + "\0" + diagnostic.Id + "\0" + source + "\0" + ordinal);
-                RoslynCodeFixPreview? preview = RoslynCodeStyleAnalyzers.PreviewCodeFixAsync(document, diagnostic, cancellationToken)
+                RoslynCodeFixPreview? preview = RoslynCodeStyleAnalyzers.PreviewCodeFixAsync(
+                    document,
+                    diagnostic,
+                    cancellationToken
+                )
                     .GetAwaiter().GetResult();
                 string originalDocument = document.GetTextAsync(cancellationToken).GetAwaiter().GetResult().ToString();
-                if (preview is null || string.Equals(preview.Text, originalDocument, StringComparison.Ordinal)) { continue; }
+
+                if (preview is null || string.Equals(preview.Text, originalDocument, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 string equivalentFix = expression.SpanStart.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0"
                     + expression.Span.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0" + preview.Text;
-                if (!seenEquivalentFixes.Add(equivalentFix)) { continue; }
+
+                if (!seenEquivalentFixes.Add(equivalentFix))
+                {
+                    continue;
+                }
+
                 SyntaxNode contextNode = expression.Ancestors().FirstOrDefault(node => node is MemberDeclarationSyntax)
                     ?? expression.Ancestors().FirstOrDefault(node => node is TypeDeclarationSyntax)
                     ?? expression.Parent!;
                 FileLinePositionSpan lineSpan = expression.GetLocation().GetLineSpan();
-                occurrences.Add(new CollectionExpressionOccurrence(id,
+
+                occurrences.Add(
+                    new CollectionExpressionOccurrence(
+                        id,
                         diagnostic.Id,
                         path,
                         lineSpan.StartLinePosition.Line + 1,
-                    expression.SpanStart,
+                        expression.SpanStart,
                         expression.Span.Length,
-                    source,
+                        source,
                         contextNode.ToString(),
                         preview.Title,
                         preview.Text,
-                        Question));
+                        Question
+                    )
+                );
             }
 
-            if (occurrences.Count == 0) { continue; }
-            CollectionExpressionOccurrence[] bounded = exhaustive ? occurrences.ToArray() : occurrences.Take(MaximumOccurrencesPerFile).ToArray();
+            if (occurrences.Count == 0)
+            {
+                continue;
+            }
+
+            CollectionExpressionOccurrence[] bounded = exhaustive
+                ? occurrences.ToArray()
+                : occurrences.Take(MaximumOccurrencesPerFile).ToArray();
             Document file = project.GetDocument(documentId)!;
-            groups.Add(new CollectionExpressionFileGroup(Path.GetRelativePath(Path.GetDirectoryName(project.FilePath!)!, file.FilePath!),
-                occurrences.Count,
+
+            groups.Add(
+                new CollectionExpressionFileGroup(
+                    Path.GetRelativePath(Path.GetDirectoryName(project.FilePath!)!, file.FilePath!),
+                    occurrences.Count,
                     bounded,
-                    occurrences.Count - bounded.Length));
+                    occurrences.Count - bounded.Length
+                )
+            );
         }
         return groups.OrderBy(group => group.Path, StringComparer.Ordinal).ToArray();
     }
 
-    private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
+    private static string StableId(string value) => "MO-" + Convert.ToHexString(
+        SHA256.HashData(Encoding.UTF8.GetBytes(value))
+    )[..24];
 }
 
 internal sealed record CollectionExpressionFileGroup(
