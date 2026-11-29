@@ -501,7 +501,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
             WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 0;
+            return 3;
         }
 
         string approvalStatePath = Path.Combine(engine.Root, ".hygiene", ".state", "baseline-approval.json");
@@ -554,7 +554,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
             WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 0;
+            return 3;
         }
         transaction.Verify();
         bool materialPolicyChange = !string.Equals(acceptedPolicySnapshot, PolicySnapshotSha256(engine.Root), StringComparison.OrdinalIgnoreCase);
@@ -565,7 +565,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             if (restrictedStyle.Any(item => item.Status == "failed"))
             {
                 transaction.Verify();
-                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the formatter failure and rerun dotnet hygiene; profile migration and source changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle };
+                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the formatter failure and rerun dotnet hygiene; profile reconciliation and source changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle };
                 WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
                 return 0;
             }
@@ -787,7 +787,6 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             preHygieneFormatting = preFormat,
             postHygieneFormatting = new { policy = "batched dotnet format style allowlist followed by whitespace formatting", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal) },
             remainingProfileFindings = profile.Findings,
-            profileMigrationNotes = profile.MigrationNotes ?? [],
             validation = new { profileFindingCount = profile.FindingCount, normalizedChangedCount = normalized.ChangedCount, formatterChangedCount = formatted.ChangedCount },
             approval = new { required = true, accepted = false, instruction = status == "incomplete" ? "Resolve all validation failures; this baseline cannot be accepted." : "An authorized external approver must inspect the baseline and explicitly record acceptance." }
         };
@@ -1044,7 +1043,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths, migrationNotes = r.MigrationNotes ?? [] }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths }, Json));
         }
         else if (output == "text")
         {
@@ -1052,7 +1051,6 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             {
                 Console.WriteLine($"{f.RuleId} {f.Path}: {f.Message} {f.Suggestion}");
             }
-            foreach (string note in r.MigrationNotes ?? []) { Console.WriteLine("migration: " + note); }
         }
         else
         {
