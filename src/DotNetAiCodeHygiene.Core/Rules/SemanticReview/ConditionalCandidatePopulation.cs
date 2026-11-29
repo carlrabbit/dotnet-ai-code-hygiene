@@ -13,12 +13,19 @@ internal static class ConditionalCandidatePopulation
     internal const string Question = "Would converting between the conditional expression and if form clarify this control flow? Keep the current form when it better communicates branching or evaluation order; mark uncertain when context is insufficient.";
     private static readonly string[] DiagnosticIds = ["IDE0045", "IDE0046"];
 
-    internal static IReadOnlyList<ConditionalMemberGroup> Build(Project project, Compilation compilation, CancellationToken cancellationToken, bool exhaustive = false, string? onlyPath = null)
+    internal static IReadOnlyList<ConditionalMemberGroup> Build(
+        Project project,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        bool exhaustive = false,
+        string? onlyPath = null
+    )
     {
         ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(compilation, project.AnalyzerOptions, DiagnosticIds);
-        var byMember = new Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> Candidates)>(StringComparer.Ordinal);
+        Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> Candidates)> byMember = new(StringComparer.Ordinal);
         foreach (Diagnostic diagnostic in diagnostics.Where(candidate => DiagnosticIds.Contains(candidate.Id, StringComparer.Ordinal)
-            && candidate.Location.SourceTree is not null && CandidatePathFilter.Matches(candidate, onlyPath)).OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+            && candidate.Location.SourceTree is not null &&
+                CandidatePathFilter.Matches(candidate, onlyPath)).OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Location.SourceSpan.Start))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -42,12 +49,12 @@ internal static class ConditionalCandidatePopulation
             entry.Candidates.Add((diagnostic, candidateNode));
         }
 
-        var groups = new List<ConditionalMemberGroup>();
+        List<ConditionalMemberGroup> groups = new();
         foreach ((string memberId, (Document document, string owner, string context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> candidates)) in byMember)
         {
-            var occurrences = new List<ConditionalOccurrence>();
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            var seenEquivalentFixes = new HashSet<string>(StringComparer.Ordinal);
+            List<ConditionalOccurrence> occurrences = new();
+            Dictionary<string, int> ordinals = new(StringComparer.Ordinal);
+            HashSet<string> seenEquivalentFixes = new(StringComparer.Ordinal);
             foreach ((Diagnostic diagnostic, SyntaxNode candidate) in candidates.OrderBy(item => item.Candidate.SpanStart))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -64,9 +71,18 @@ internal static class ConditionalCandidatePopulation
                     + candidate.Span.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0" + preview.Text;
                 if (!seenEquivalentFixes.Add(fixKey)) { continue; }
                 FileLinePositionSpan lineSpan = candidate.GetLocation().GetLineSpan();
-                occurrences.Add(new ConditionalOccurrence(id, diagnostic.Id, path, lineSpan.StartLinePosition.Line + 1,
-                    candidate.SpanStart, candidate.Span.Length,
-                    owner, original, context, preview.Title, preview.Text, Question));
+                occurrences.Add(new ConditionalOccurrence(id,
+                        diagnostic.Id,
+                        path,
+                        lineSpan.StartLinePosition.Line + 1,
+                    candidate.SpanStart,
+                        candidate.Span.Length,
+                    owner,
+                        original,
+                        context,
+                        preview.Title,
+                        preview.Text,
+                        Question));
             }
             if (occurrences.Count == 0) { continue; }
             ConditionalOccurrence[] bounded = exhaustive ? occurrences.ToArray() : occurrences.Take(MaximumOccurrencesPerMember).ToArray();
@@ -79,8 +95,26 @@ internal static class ConditionalCandidatePopulation
     private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
 }
 
-internal sealed record ConditionalMemberGroup(string MemberId, string Path, string Owner, int TotalEligibleOccurrences,
-    IReadOnlyList<ConditionalOccurrence> Occurrences, int RemainingOccurrences);
+internal sealed record ConditionalMemberGroup(
+    string MemberId,
+    string Path,
+    string Owner,
+    int TotalEligibleOccurrences,
+    IReadOnlyList<ConditionalOccurrence> Occurrences,
+    int RemainingOccurrences
+);
 
-internal sealed record ConditionalOccurrence(string Id, string DiagnosticId, string Path, int Line, int CandidateStart, int CandidateLength, string Owner,
-    string OriginalSyntax, string Context, string PreviewTitle, string PreviewDocument, string Question);
+internal sealed record ConditionalOccurrence(
+    string Id,
+    string DiagnosticId,
+    string Path,
+    int Line,
+    int CandidateStart,
+    int CandidateLength,
+    string Owner,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string PreviewDocument,
+    string Question
+);

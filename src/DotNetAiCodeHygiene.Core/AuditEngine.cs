@@ -6,26 +6,108 @@ using System.Text.Json.Serialization;
 
 namespace DotNetAiCodeHygiene.Core;
 
-public sealed record AuditRuleFact(string Id, int Version, bool Enabled, string Participation, string EvaluationKind, string CheckUnit, int? MeasuredEvaluations, int? ApproximateApplicableCount, int? Eligible, int? Acceptable, int? Problem, int? Uncertain, int? Unassessed, int? DeterministicFindings);
-public sealed record AuditJudgmentInput(string ObligationId, string Outcome, string? Rationale = null);
+public sealed record AuditRuleFact(
+    string Id,
+    int Version,
+    bool Enabled,
+    string Participation,
+    string EvaluationKind,
+    string CheckUnit,
+    int? MeasuredEvaluations,
+    int? ApproximateApplicableCount,
+    int? Eligible,
+    int? Acceptable,
+    int? Problem,
+    int? Uncertain,
+    int? Unassessed,
+    int? DeterministicFindings
+);
+public sealed record AuditJudgmentInput(
+    string ObligationId,
+    string Outcome,
+    string? Rationale = null
+);
 public sealed record AuditJudgmentFile(string AuditId, IReadOnlyList<AuditJudgmentInput> Judgments);
-public sealed record AuditNextWork(string AuditId, bool Complete, int Remaining, IReadOnlyList<AuditWorkItem> Items);
-public sealed record AuditWorkItem(string ObligationId, string RuleId, int RuleVersion, string SubjectId, IReadOnlyList<ReviewQuestion> Questions, ReviewItem Subject, string SourcePath, string SourceContent);
-public sealed record AuditSemanticObligation(string ObligationId, string RuleId, int RuleVersion, string SubjectId, IReadOnlyList<ReviewQuestion> Questions, ReviewItem Subject, string SourcePath);
-public sealed record AuditFinding(string RuleId, int RuleVersion, Finding Finding, bool WasIgnored);
+public sealed record AuditNextWork(
+    string AuditId,
+    bool Complete,
+    int Remaining,
+    IReadOnlyList<AuditWorkItem> Items
+);
+public sealed record AuditWorkItem(
+    string ObligationId,
+    string RuleId,
+    int RuleVersion,
+    string SubjectId,
+    IReadOnlyList<ReviewQuestion> Questions,
+    ReviewItem Subject,
+    string SourcePath,
+    string SourceContent
+);
+public sealed record AuditSemanticObligation(
+    string ObligationId,
+    string RuleId,
+    int RuleVersion,
+    string SubjectId,
+    IReadOnlyList<ReviewQuestion> Questions,
+    ReviewItem Subject,
+    string SourcePath
+);
+public sealed record AuditFinding(
+    string RuleId,
+    int RuleVersion,
+    Finding Finding,
+    bool WasIgnored
+);
 
-internal sealed record AuditManifest(int SchemaVersion, string AuditId, string Status, DateTimeOffset StartedAt, string SourceRoot, string SourceHead, string SourceDirtyState, string ToolVersion, string Authorization, string InventorySha256);
+internal sealed record AuditManifest(
+    int SchemaVersion,
+    string AuditId,
+    string Status,
+    DateTimeOffset StartedAt,
+    string SourceRoot,
+    string SourceHead,
+    string SourceDirtyState,
+    string ToolVersion,
+    string Authorization,
+    string InventorySha256
+);
 internal sealed record AuditSource(string Path, string Content);
 internal sealed record AuditSourceExclusions(int GeneratedFiles, int UnsupportedOrUnprojectedFiles);
-internal sealed record AuditInventory(int SchemaVersion, string AuditId, string SourceRoot, IReadOnlyList<AuditRuleFact> Rules, IReadOnlyList<AuditSemanticObligation> Obligations, IReadOnlyList<AuditFinding> Findings, IReadOnlyList<AuditSource> Sources, AuditSourceExclusions SourceExclusions, string SnapshotLimitation);
-internal sealed record StoredAuditJudgment(string ObligationId, string RuleId, string Outcome, string? Rationale, DateTimeOffset RecordedAt);
-internal sealed record AuditJudgmentBatch(int SchemaVersion, string AuditId, IReadOnlyList<StoredAuditJudgment> Judgments);
+internal sealed record AuditInventory(
+    int SchemaVersion,
+    string AuditId,
+    string SourceRoot,
+    IReadOnlyList<AuditRuleFact> Rules,
+    IReadOnlyList<AuditSemanticObligation> Obligations,
+    IReadOnlyList<AuditFinding> Findings,
+    IReadOnlyList<AuditSource> Sources,
+    AuditSourceExclusions SourceExclusions,
+    string SnapshotLimitation
+);
+internal sealed record StoredAuditJudgment(
+    string ObligationId,
+    string RuleId,
+    string Outcome,
+    string? Rationale,
+    DateTimeOffset RecordedAt
+);
+internal sealed record AuditJudgmentBatch(
+    int SchemaVersion,
+    string AuditId,
+    IReadOnlyList<StoredAuditJudgment> Judgments
+);
 
 /// <summary>Creates report-local exhaustive audit artifacts. It never publishes or updates ordinary hygiene state.</summary>
 public sealed class ReadOnlyAuditEngine
 {
     internal const int WorkBatchSize = 20;
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
     private readonly HygieneEngine hygiene;
     private readonly string root;
 
@@ -58,13 +140,29 @@ public sealed class ReadOnlyAuditEngine
         (IReadOnlyList<AuditRuleFact> ruleFacts, IReadOnlyList<AuditSemanticObligation> obligations, IReadOnlyList<AuditFinding> findings, IReadOnlyList<AuditSource> sources) = BuildInventory(auditId, check, sourceDocuments, projects);
         AuditSourceExclusions exclusions = MeasureSourceExclusions(sourceDocuments);
         string sourceRoot = CanonicalRoot(root);
-        var inventory = new AuditInventory(2, auditId, sourceRoot, ruleFacts, obligations, findings, sources, exclusions,
+        AuditInventory inventory = new(2,
+                auditId,
+                sourceRoot,
+                ruleFacts,
+                obligations,
+                findings,
+                sources,
+                exclusions,
             "The audit captures one finite observed inventory. Source changes during collection are not tracked; findings may span a mixed time interval and no atomic repository snapshot is claimed.");
         string inventoryJson = JsonSerializer.Serialize(inventory, Json);
         string inventoryHash = Hash(inventoryJson);
         var informationalVersion = typeof(ReadOnlyAuditEngine).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Select(attribute => attribute.InformationalVersion.Split('+')[0]).FirstOrDefault();
-        var manifest = new AuditManifest(2, auditId, "collecting", startedAt, sourceRoot, head, dirtyState, toolVersion ?? informationalVersion ?? typeof(ReadOnlyAuditEngine).Assembly.GetName().Version?.ToString() ?? "unknown", "affirmative caller assertion: --attest-explicit-task (identity is not authenticated)", inventoryHash);
+        AuditManifest manifest = new(2,
+                auditId,
+                "collecting",
+                startedAt,
+                sourceRoot,
+                head,
+                dirtyState,
+                toolVersion ?? informationalVersion ?? typeof(ReadOnlyAuditEngine).Assembly.GetName().Version?.ToString() ?? "unknown",
+                "affirmative caller assertion: --attest-explicit-task (identity is not authenticated)",
+                inventoryHash);
         if (Directory.Exists(destination) || File.Exists(destination))
         {
             throw new ProductException($"Audit destination already exists: {destination}");
@@ -94,14 +192,21 @@ public sealed class ReadOnlyAuditEngine
         AuditWorkItem[] items = SelectNextObligations(inventory.Obligations, recorded).Select(obligation =>
         {
             AuditSource source = inventory.Sources.SingleOrDefault(x => x.Path == obligation.SourcePath) ?? throw new ProductException("Audit source context is missing; the audit cannot continue safely.");
-            return new AuditWorkItem(obligation.ObligationId, obligation.RuleId, obligation.RuleVersion, obligation.SubjectId, obligation.Questions, obligation.Subject, source.Path, source.Content);
+            return new AuditWorkItem(obligation.ObligationId,
+                    obligation.RuleId,
+                    obligation.RuleVersion,
+                    obligation.SubjectId,
+                    obligation.Questions,
+                    obligation.Subject,
+                    source.Path,
+                    source.Content);
         }).ToArray();
         return new(manifest.AuditId, items.Length == 0, inventory.Obligations.Count - recorded.Count, items);
     }
 
     internal static IReadOnlyList<AuditSemanticObligation> SelectNextObligations(IReadOnlyList<AuditSemanticObligation> obligations, IReadOnlySet<string> recorded)
     {
-        var selected = new List<AuditSemanticObligation>(WorkBatchSize);
+        List<AuditSemanticObligation> selected = new(WorkBatchSize);
         foreach (AuditSemanticObligation obligation in obligations)
         {
             if (recorded.Contains(obligation.ObligationId)) { continue; }
@@ -129,14 +234,15 @@ public sealed class ReadOnlyAuditEngine
             throw new ProductException($"A judgment submission may contain at most {WorkBatchSize} obligations; split it into bounded batches.");
         }
 
-        if (input.Judgments.Any(j => j is null || string.IsNullOrWhiteSpace(j.ObligationId) || string.IsNullOrWhiteSpace(j.Outcome)) || input.Judgments.Select(j => j.ObligationId).Distinct(StringComparer.Ordinal).Count() != input.Judgments.Count)
+        if (input.Judgments.Any(j => j is null || string.IsNullOrWhiteSpace(j.ObligationId) || string.IsNullOrWhiteSpace(j.Outcome)) ||
+                input.Judgments.Select(j => j.ObligationId).Distinct(StringComparer.Ordinal).Count() != input.Judgments.Count)
         {
             throw new ProductException("Judgment file contains missing fields or duplicate obligation IDs; no judgments were recorded.");
         }
 
         var byId = inventory.Obligations.ToDictionary(x => x.ObligationId, StringComparer.Ordinal);
         var prior = existing.Select(x => x.ObligationId).ToHashSet(StringComparer.Ordinal);
-        var next = new List<StoredAuditJudgment>();
+        List<StoredAuditJudgment> next = new();
         foreach (AuditJudgmentInput judgment in input.Judgments)
         {
             if (!byId.TryGetValue(judgment.ObligationId, out AuditSemanticObligation? obligation))
@@ -162,8 +268,9 @@ public sealed class ReadOnlyAuditEngine
             prior.Add(judgment.ObligationId);
             next.Add(new StoredAuditJudgment(judgment.ObligationId, obligation.RuleId, judgment.Outcome, judgment.Rationale, DateTimeOffset.UtcNow));
         }
-        var batch = new AuditJudgmentBatch(1, manifest.AuditId, next);
-        WriteAtomicNew(Path.Combine(auditDirectory, "judgments", "J-" + Guid.NewGuid().ToString("N") + ".json"), JsonSerializer.Serialize(batch, Json));
+        AuditJudgmentBatch batch = new(1, manifest.AuditId, next);
+        WriteAtomicNew(Path.Combine(auditDirectory, "judgments", "J-" + Guid.NewGuid().ToString("N") + ".json"),
+                JsonSerializer.Serialize(batch, Json));
 
         return input.Judgments.Count;
     }
@@ -184,7 +291,15 @@ public sealed class ReadOnlyAuditEngine
 
             if (rule.EvaluationKind == "semantic-assessment")
             {
-                return rule with { MeasuredEvaluations = eligible, Eligible = eligible, Acceptable = forRule.Count(x => x.Outcome == "acceptable"), Problem = forRule.Count(x => x.Outcome == "problem"), Uncertain = forRule.Count(x => x.Outcome == "uncertain"), Unassessed = eligible - forRule.Length };
+                return rule with
+                {
+                    MeasuredEvaluations = eligible,
+                    Eligible = eligible,
+                    Acceptable = forRule.Count(x => x.Outcome == "acceptable"),
+                    Problem = forRule.Count(x => x.Outcome == "problem"),
+                    Uncertain = forRule.Count(x => x.Outcome == "uncertain"),
+                    Unassessed = eligible - forRule.Length
+                };
             }
 
             return rule;
@@ -212,17 +327,26 @@ public sealed class ReadOnlyAuditEngine
             continuation = unassessed == 0 ? null : $"dotnet hygiene audit next --run \"{auditDirectory}\"; then record validated judgments and run audit finish again."
         };
         WriteAtomic(Path.Combine(auditDirectory, "report.json"), JsonSerializer.Serialize(report, Json));
-        WriteAtomic(Path.Combine(auditDirectory, "report.md"), Markdown(auditDirectory, manifest, inventory, rules, judgments, status, unassessed));
+        WriteAtomic(Path.Combine(auditDirectory, "report.md"),
+                Markdown(auditDirectory, manifest, inventory, rules, judgments, status, unassessed));
         return status;
     }
 
-    private (IReadOnlyList<AuditRuleFact>, IReadOnlyList<AuditSemanticObligation>, IReadOnlyList<AuditFinding>, IReadOnlyList<AuditSource>) BuildInventory(string auditId, CheckResult check, int sourceDocuments, int projects)
+    private (IReadOnlyList<AuditRuleFact>, IReadOnlyList<AuditSemanticObligation>, IReadOnlyList<AuditFinding>, IReadOnlyList<AuditSource>) BuildInventory(
+        string auditId,
+        CheckResult check,
+        int sourceDocuments,
+        int projects
+    )
     {
         IReadOnlyList<(Rule Rule, bool Enabled)> states = hygiene.ListRules();
-        var facts = states.Select(state => CreateRuleFact(state.Rule, state.Enabled, sourceDocuments, projects,
+        var facts = states.Select(state => CreateRuleFact(state.Rule,
+                state.Enabled,
+                sourceDocuments,
+                projects,
             check.Findings.Count(x => x.RuleId == state.Rule.Id))).ToArray();
-        var obligations = new List<AuditSemanticObligation>();
-        var sources = new Dictionary<string, AuditSource>(StringComparer.Ordinal);
+        List<AuditSemanticObligation> obligations = new();
+        Dictionary<string, AuditSource> sources = new(StringComparer.Ordinal);
         foreach (ReviewBatch batch in check.ReviewBatches)
         {
             foreach (ReviewItem item in batch.PopulationItems ?? batch.Items)
@@ -243,8 +367,13 @@ public sealed class ReadOnlyAuditEngine
                             Occurrences = [occurrence]
                         };
                         string occurrenceObligationId = batch.RuleId + "/" + occurrence.Id;
-                        obligations.Add(new AuditSemanticObligation(occurrenceObligationId, batch.RuleId, batch.RuleVersion,
-                            occurrence.Id, batch.Questions, occurrenceSubject, occurrence.Path));
+                        obligations.Add(new AuditSemanticObligation(occurrenceObligationId,
+                                batch.RuleId,
+                                batch.RuleVersion,
+                            occurrence.Id,
+                                batch.Questions,
+                                occurrenceSubject,
+                                occurrence.Path));
                     }
                 }
                 else
@@ -263,7 +392,13 @@ public sealed class ReadOnlyAuditEngine
         return (facts, obligations, findings, sources.Values.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray());
     }
 
-    internal static AuditRuleFact CreateRuleFact(Rule rule, bool enabled, int supportedSourceDocuments, int projects, int deterministicFindings)
+    internal static AuditRuleFact CreateRuleFact(
+        Rule rule,
+        bool enabled,
+        int supportedSourceDocuments,
+        int projects,
+        int deterministicFindings
+    )
     {
         bool semantic = rule.OutputKind == "review-batch";
         bool profile = rule.Id.StartsWith("profile.", StringComparison.Ordinal);
@@ -271,12 +406,19 @@ public sealed class ReadOnlyAuditEngine
             ? "modernization occurrence obligations" : "semantic rule/subject obligations"
             : profile ? "supported SDK projects" : "supported source documents";
         string participation = !rule.Configurable ? "mandatory" : enabled ? "enabled" : "disabled";
-        return new AuditRuleFact(rule.Id, rule.Version, enabled, participation,
-            !enabled ? "disabled" : semantic ? "semantic-assessment" : "deterministic-evaluation", unit,
+        return new AuditRuleFact(rule.Id,
+                rule.Version,
+                enabled,
+                participation,
+            !enabled ? "disabled" : semantic ? "semantic-assessment" : "deterministic-evaluation",
+                unit,
             enabled && semantic ? 0 : null,
             enabled && !semantic ? profile ? projects : supportedSourceDocuments : null,
-            enabled && semantic ? 0 : null, enabled && semantic ? 0 : null, enabled && semantic ? 0 : null,
-            enabled && semantic ? 0 : null, enabled && semantic ? 0 : null,
+            enabled && semantic ? 0 : null,
+                enabled && semantic ? 0 : null,
+                enabled && semantic ? 0 : null,
+            enabled && semantic ? 0 : null,
+                enabled && semantic ? 0 : null,
             enabled && !semantic ? deterministicFindings : null);
     }
 
@@ -291,8 +433,10 @@ public sealed class ReadOnlyAuditEngine
             candidates++;
             string file = Path.GetFileName(path);
             bool generatedPath = file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase)
-                || file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase)
-                || file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase);
+                ||
+                    file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase)
+                ||
+    file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase);
             string header = string.Join("\n", File.ReadLines(path).Take(5));
             if (generatedPath || header.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)) { generated++; }
         }
@@ -313,11 +457,23 @@ public sealed class ReadOnlyAuditEngine
     }
 
     private static bool Same(IgnoreDecision decision, Finding finding) => decision.RuleId == finding.RuleId && decision.RuleVersion == finding.RuleVersion
-        && decision.Path == finding.Path && decision.Anchor == finding.Anchor && decision.Fingerprint == finding.Fingerprint && decision.Discriminator == finding.Discriminator;
+        &&
+            decision.Path == finding.Path &&
+    decision.Anchor == finding.Anchor &&
+    decision.Fingerprint == finding.Fingerprint &&
+    decision.Discriminator == finding.Discriminator;
 
-    private static string Markdown(string auditDirectory, AuditManifest manifest, AuditInventory inventory, IReadOnlyList<AuditRuleFact> rules, IReadOnlyDictionary<string, StoredAuditJudgment> judgments, string status, int unassessed)
+    private static string Markdown(
+        string auditDirectory,
+        AuditManifest manifest,
+        AuditInventory inventory,
+        IReadOnlyList<AuditRuleFact> rules,
+        IReadOnlyDictionary<string, StoredAuditJudgment> judgments,
+        string status,
+        int unassessed
+    )
     {
-        var b = new StringBuilder();
+        StringBuilder b = new();
         b.AppendLine("# Read-only hygiene audit").AppendLine().AppendLine($"- Status: **{status}**").AppendLine($"- Audit: `{manifest.AuditId}`").AppendLine($"- Source repository: `{manifest.SourceRoot}`").AppendLine($"- Source HEAD: `{manifest.SourceHead}`").AppendLine($"- Source working tree at start: `{manifest.SourceDirtyState}`").AppendLine($"- Authorization: {manifest.Authorization}").AppendLine($"- Semantic obligations remaining: {unassessed}").AppendLine().AppendLine("## Rule coverage").AppendLine().AppendLine("Deterministic applicability counts are approximate population sizes; they are not measured rule invocation or subject-evaluation totals. Semantic evaluation counts are exact rule/subject obligations.").AppendLine().AppendLine("| Rule | Participation | Evaluation | Check unit | Measured evaluations | Approximate applicable count | Eligible semantic obligations | Acceptable | Problem | Uncertain | Unassessed | Deterministic findings |").AppendLine("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|");
         foreach (AuditRuleFact rule in rules)
         {
@@ -367,7 +523,11 @@ public sealed class ReadOnlyAuditEngine
         AuditManifest manifest = Read<AuditManifest>(Path.Combine(path, "manifest.json"));
         AuditInventory inventory = Read<AuditInventory>(Path.Combine(path, "inventory.json"));
         string inventoryBytes = File.ReadAllText(Path.Combine(path, "inventory.json"));
-        if (manifest.SchemaVersion != 2 || inventory.SchemaVersion != 2 || manifest.AuditId != inventory.AuditId || !IsCanonicalRoot(manifest.SourceRoot) || !IsCanonicalRoot(inventory.SourceRoot) || !PathEquals(manifest.SourceRoot, inventory.SourceRoot) || Hash(inventoryBytes) != manifest.InventorySha256)
+        if (manifest.SchemaVersion != 2 || inventory.SchemaVersion != 2 || manifest.AuditId != inventory.AuditId ||
+                !IsCanonicalRoot(manifest.SourceRoot) ||
+    !IsCanonicalRoot(inventory.SourceRoot) ||
+    !PathEquals(manifest.SourceRoot, inventory.SourceRoot) ||
+    Hash(inventoryBytes) != manifest.InventorySha256)
         {
             throw new ProductException("Audit artifacts are inconsistent or corrupted; no report can be certified.");
         }
@@ -391,14 +551,18 @@ public sealed class ReadOnlyAuditEngine
             throw new ProductException("Audit judgment records are unavailable; no report can be certified.");
         }
 
-        if (batches.Any(batch => batch.SchemaVersion != 1 || batch.AuditId != manifest.AuditId || batch.Judgments is null || batch.Judgments.Count > WorkBatchSize))
+        if (batches.Any(batch => batch.SchemaVersion != 1 || batch.AuditId != manifest.AuditId || batch.Judgments is null ||
+                batch.Judgments.Count > WorkBatchSize))
         {
             throw new ProductException("Audit judgment records are inconsistent or corrupted; no report can be certified.");
         }
 
         StoredAuditJudgment[] judgments = batches.SelectMany(batch => batch.Judgments).ToArray();
         if (judgments.Select(x => x.ObligationId).Distinct(StringComparer.Ordinal).Count() != judgments.Length
-            || judgments.Any(x => !valid.TryGetValue(x.ObligationId, out AuditSemanticObligation? o) || o.RuleId != x.RuleId || x.Outcome is not ("acceptable" or "problem" or "uncertain") || ((x.Outcome is "problem" or "uncertain") && string.IsNullOrWhiteSpace(x.Rationale))))
+            ||
+    judgments.Any(x => !valid.TryGetValue(x.ObligationId, out AuditSemanticObligation? o) || o.RuleId != x.RuleId ||
+                x.Outcome is not ("acceptable" or "problem" or "uncertain") ||
+    ((x.Outcome is "problem" or "uncertain") && string.IsNullOrWhiteSpace(x.Rationale))))
         {
             throw new ProductException("Audit judgment records are inconsistent or corrupted; no report can be certified.");
         }
@@ -437,8 +601,8 @@ public sealed class ReadOnlyAuditEngine
     }
     private static void WriteNew(string path, string content)
     {
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        using var writer = new StreamWriter(stream, new UTF8Encoding(false)); writer.Write(content);
+        using FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using StreamWriter writer = new(stream, new UTF8Encoding(false)); writer.Write(content);
     }
     private static void WriteAtomicNew(string path, string content)
     {
@@ -456,7 +620,10 @@ public sealed class ReadOnlyAuditEngine
     private static void WriteAtomic(string path, string content)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { WriteNew(temp, content); if (File.Exists(path))
+        try
+        {
+            WriteNew(temp, content);
+            if (File.Exists(path))
             {
                 File.Replace(temp, path, null);
             }
@@ -465,7 +632,9 @@ public sealed class ReadOnlyAuditEngine
                 File.Move(temp, path);
             }
         }
-        finally { if (File.Exists(temp))
+        finally
+        {
+            if (File.Exists(temp))
             {
                 File.Delete(temp);
             }
@@ -476,7 +645,14 @@ public sealed class ReadOnlyAuditEngine
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("git", "rev-parse --verify HEAD") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
+            using var process = Process.Start(new ProcessStartInfo("git", "rev-parse --verify HEAD")
+            {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            });
             if (process is null)
             {
                 return "unavailable";
@@ -490,7 +666,14 @@ public sealed class ReadOnlyAuditEngine
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("git", "status --porcelain=v1 --untracked-files=all") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
+            using var process = Process.Start(new ProcessStartInfo("git", "status --porcelain=v1 --untracked-files=all")
+            {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            });
             if (process is null) { return "unavailable"; }
             string output = process.StandardOutput.ReadToEnd(); process.WaitForExit(5000);
             return process.ExitCode == 0 ? output.Length == 0 ? "clean" : "dirty" : "unavailable";

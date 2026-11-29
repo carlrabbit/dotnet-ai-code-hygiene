@@ -58,9 +58,14 @@ internal static class AgentSkillManifest
             }
 
             bool versionMatches = root.TryGetProperty("schemaVersion", out JsonElement version)
-                && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int number) && number == SchemaVersion;
-            bool ownerMatches = root.TryGetProperty("owner", out JsonElement owner) && owner.ValueKind == JsonValueKind.String && owner.GetString() == skill.OwnerId;
-            bool nameMatches = root.TryGetProperty("skill", out JsonElement name) && name.ValueKind == JsonValueKind.String && name.GetString() == skill.Name;
+                &&
+                    version.ValueKind == JsonValueKind.Number &&
+    version.TryGetInt32(out int number) &&
+    number == SchemaVersion;
+            bool ownerMatches = root.TryGetProperty("owner", out JsonElement owner) && owner.ValueKind == JsonValueKind.String &&
+                    owner.GetString() == skill.OwnerId;
+            bool nameMatches = root.TryGetProperty("skill", out JsonElement name) && name.ValueKind == JsonValueKind.String &&
+                    name.GetString() == skill.Name;
             string? fingerprint = root.TryGetProperty("skillSha256", out JsonElement sha) && sha.ValueKind == JsonValueKind.String ? sha.GetString() : null;
             if (versionMatches && ownerMatches && nameMatches && IsSha256(fingerprint))
             {

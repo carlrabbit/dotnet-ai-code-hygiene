@@ -11,7 +11,11 @@ public sealed class AgentSkillDefinition
 {
     private readonly byte[] _content;
 
-    private AgentSkillDefinition(string ownerId, string name, byte[] content)
+    private AgentSkillDefinition(
+        string ownerId,
+        string name,
+        byte[] content
+    )
     {
         OwnerId = ownerId;
         Name = name;
@@ -33,11 +37,16 @@ public sealed class AgentSkillDefinition
     /// <param name="ownerId">The stable owning tool identifier.</param>
     /// <param name="name">The skill directory name and required frontmatter name.</param>
     /// <returns>The validated definition.</returns>
-    public static AgentSkillDefinition FromEmbeddedResource(Assembly assembly, string resourceName, string ownerId, string name)
+    public static AgentSkillDefinition FromEmbeddedResource(
+        Assembly assembly,
+        string resourceName,
+        string ownerId,
+        string name
+    )
     {
         using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Embedded Agent Skill resource '{resourceName}' is missing.");
-        using var buffer = new MemoryStream();
+        using MemoryStream buffer = new();
         stream.CopyTo(buffer);
         return Create(ownerId, name, buffer.ToArray());
     }
@@ -47,7 +56,11 @@ public sealed class AgentSkillDefinition
     /// <param name="name">The skill directory name and required frontmatter name.</param>
     /// <param name="content">The exact canonical <c>SKILL.md</c> bytes.</param>
     /// <returns>The validated definition.</returns>
-    public static AgentSkillDefinition Create(string ownerId, string name, byte[] content)
+    public static AgentSkillDefinition Create(
+        string ownerId,
+        string name,
+        byte[] content
+    )
     {
         ArgumentNullException.ThrowIfNull(content);
         if (!IsValidIdentifier(ownerId))

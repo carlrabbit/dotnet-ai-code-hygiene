@@ -7,8 +7,15 @@ namespace DotNetAiCodeHygiene.Core;
 /// <summary>Mechanical source anchoring shared by fixed behavior-review contracts.</summary>
 internal static class BehaviorReviewSupport
 {
-    internal static ReviewSubject Create(RuleContext context, Document document, SyntaxNode signal, ISymbol? owner,
-        string signalLabel, string legitimateCase, Dictionary<string, int> duplicateOrdinals)
+    internal static ReviewSubject Create(
+        RuleContext context,
+        Document document,
+        SyntaxNode signal,
+        ISymbol? owner,
+        string signalLabel,
+        string legitimateCase,
+        Dictionary<string, int> duplicateOrdinals
+    )
     {
         string path = context.RelativePath(document);
         string project = context.ProjectIdentity(document);
@@ -22,17 +29,25 @@ internal static class BehaviorReviewSupport
         int endLine = context.Tree(document).GetLineSpan(span).EndLinePosition.Line + 1;
         string declaration = owner?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat) ?? "";
         string display = symbol + " — " + signalLabel;
-        var item = new ReviewItem("", path, position.Line + 1, position.Character + 1, display, "", declaration);
+        ReviewItem item = new("", path, position.Line + 1, position.Character + 1, display, "", declaration);
         string content = signal.WithoutLeadingTrivia().ToFullString() + "\0owner:" + OwnerContext(signal, owner);
         bool changed = context.HasChangedLine(path, position.Line + 1, endLine);
-        return new ReviewSubject(key + "\0" + ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture), content, item,
-            DirectChange: changed, ObservedSignal: signalLabel + " syntax: " + normalized, LegitimateCase: legitimateCase,
+        return new ReviewSubject(key + "\0" + ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                content,
+                item,
+            DirectChange: changed,
+                ObservedSignal: signalLabel + " syntax: " + normalized,
+                LegitimateCase: legitimateCase,
             PrimaryAnchor: new ReviewAnchor(project, path, position.Line + 1, position.Character + 1, symbol, "changed behavior signal"));
     }
 
     internal static SyntaxNode? OwnerNode(SyntaxNode node) => node.AncestorsAndSelf().FirstOrDefault(candidate => candidate is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax or PropertyDeclarationSyntax or FieldDeclarationSyntax or ConstructorDeclarationSyntax);
 
-    internal static ISymbol? DeclaredOwner(RuleContext context, Document document, SyntaxNode node) => OwnerNode(node) switch
+    internal static ISymbol? DeclaredOwner(
+        RuleContext context,
+        Document document,
+        SyntaxNode node
+    ) => OwnerNode(node) switch
     {
         BaseMethodDeclarationSyntax method => context.SemanticModel(document).GetDeclaredSymbol(method),
         AccessorDeclarationSyntax accessor => context.SemanticModel(document).GetDeclaredSymbol(accessor),

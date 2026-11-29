@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.Build.Locator;
 
 namespace DotNetAiCodeHygiene.Core;

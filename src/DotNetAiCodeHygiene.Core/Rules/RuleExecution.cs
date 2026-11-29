@@ -4,18 +4,29 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
-internal sealed record ReviewSubject(string Identity, string Content, ReviewItem Item, GateTicket? GateTicket = null,
-    bool DirectChange = false, bool RelatedChange = false, IReadOnlyList<ReviewAnchor>? RelatedAnchors = null,
-    string? ObservedSignal = null, string? LegitimateCase = null, ReviewAnchor? PrimaryAnchor = null,
-    string? RelatedEvidenceFingerprint = null, Func<RuleContext, ReviewSubject, ReviewSubject>? Enrich = null,
-    string? EvidenceLimitation = null);
+internal sealed record ReviewSubject(
+    string Identity,
+    string Content,
+    ReviewItem Item,
+    GateTicket? GateTicket = null,
+    bool DirectChange = false,
+    bool RelatedChange = false,
+    IReadOnlyList<ReviewAnchor>? RelatedAnchors = null,
+    string? ObservedSignal = null,
+    string? LegitimateCase = null,
+    ReviewAnchor? PrimaryAnchor = null,
+    string? RelatedEvidenceFingerprint = null,
+    Func<RuleContext, ReviewSubject, ReviewSubject>? Enrich = null,
+    string? EvidenceLimitation = null
+);
 
 internal sealed record RuleModuleResult(
     IReadOnlyList<Finding> Findings,
     IReadOnlyList<ReviewSubject> ReviewSubjects,
     IReadOnlyDictionary<string, string> ReviewSourceContents,
     IReadOnlyList<ReviewSubject>? SelectedReviewSubjects = null,
-    string ReviewerClass = "implementer")
+    string ReviewerClass = "implementer"
+)
 {
     internal static RuleModuleResult FindingsOnly(IEnumerable<Finding> findings) => new(findings.ToArray(), [], new Dictionary<string, string>());
     internal static RuleModuleResult Empty { get; } = FindingsOnly([]);
@@ -24,9 +35,21 @@ internal sealed record RuleModuleResult(
 internal sealed record RuleModuleExecution(Rule Descriptor, RuleModuleResult Result);
 
 /// <summary>Lazy services available to production rule modules for this command.</summary>
-internal sealed record GateSelectionContext(string GateId, string Mode, IReadOnlySet<string> ChangedPaths, IReadOnlyDictionary<string, HashSet<int>> ChangedLines, string? ExpandRuleId = null, int ExpandPageOffset = 0);
+internal sealed record GateSelectionContext(
+    string GateId,
+    string Mode,
+    IReadOnlySet<string> ChangedPaths,
+    IReadOnlyDictionary<string, HashSet<int>> ChangedLines,
+    string? ExpandRuleId = null,
+    int ExpandPageOffset = 0
+);
 
-internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Document> reportingDocuments, GateSelectionContext? gate = null, bool exhaustiveAudit = false)
+internal sealed class RuleContext(
+    RepositorySession session,
+    IReadOnlyList<Document> reportingDocuments,
+    GateSelectionContext? gate = null,
+    bool exhaustiveAudit = false
+)
 {
     private readonly Dictionary<(string RuleId, DocumentId DocumentId), Dictionary<string, int>> occurrenceCounts = [];
     private readonly Lazy<GateLocalReviewStore> gateReviewStore = new(() => new GateLocalReviewStore(session.Root), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -35,11 +58,18 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
     internal RepositorySession Session { get; } = session;
     internal bool ExhaustiveAudit { get; } = exhaustiveAudit;
     internal IReadOnlyList<Document> ReportingDocuments { get; } = reportingDocuments;
-    internal GateSelectionContext Gate { get; } = gate ?? new GateSelectionContext("", "closed", new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, HashSet<int>>(StringComparer.Ordinal));
+    internal GateSelectionContext Gate { get; } = gate ?? new GateSelectionContext("",
+            "closed",
+            new HashSet<string>(StringComparer.Ordinal),
+            new Dictionary<string, HashSet<int>>(StringComparer.Ordinal));
     internal GateLocalReviewStore GateReviewStore => gateReviewStore.Value;
     internal int RelationshipAnalysisCount => relationshipAnalysisCount;
     internal void RecordRelationshipAnalysis() => Interlocked.Increment(ref relationshipAnalysisCount);
-    internal bool HasChangedLine(string path, int first, int last) => Gate.ChangedLines.TryGetValue(path, out HashSet<int>? lines) && lines.Any(line => line >= first && line <= last);
+    internal bool HasChangedLine(
+        string path,
+        int first,
+        int last
+    ) => Gate.ChangedLines.TryGetValue(path, out HashSet<int>? lines) && lines.Any(line => line >= first && line <= last);
     internal IReadOnlyList<ReviewSubject> SelectGate(Rule rule, IReadOnlyList<ReviewSubject> population) =>
         ExhaustiveAudit ? population : Gate.ExpandRuleId == rule.Id
             ? population.Skip(Gate.ExpandPageOffset).Take(50).ToArray()
@@ -51,9 +81,11 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
         if (Gate.ExpandRuleId is string expandRule)
         {
             const int pageSize = 50;
-            return populations.ToDictionary(p => p.Rule.Id, p => (IReadOnlyList<ReviewSubject>)(p.Rule.Id == expandRule
+            return populations.ToDictionary(p => p.Rule.Id,
+                    p => (IReadOnlyList<ReviewSubject>)(p.Rule.Id == expandRule
                 ? p.Population.Skip(Gate.ExpandPageOffset).Take(pageSize).ToArray()
-                : Array.Empty<ReviewSubject>()), StringComparer.Ordinal);
+                : Array.Empty<ReviewSubject>()),
+                    StringComparer.Ordinal);
         }
         if (Gate.Mode == "closed") { return populations.ToDictionary(p => p.Rule.Id, _ => (IReadOnlyList<ReviewSubject>)Array.Empty<ReviewSubject>(), StringComparer.Ordinal); }
         return GateReviewStore.SelectShared(Gate.GateId, populations, Gate.ChangedPaths, Gate.Mode);
@@ -61,7 +93,7 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
     internal string RelationshipFingerprint(IReadOnlyList<ReviewAnchor>? anchors)
     {
         if (anchors is null || anchors.Count == 0) { return ""; }
-        var parts = new List<string>();
+        List<string> parts = new();
         foreach (ReviewAnchor anchor in anchors.Distinct().OrderBy(value => value.Project, StringComparer.Ordinal).ThenBy(value => value.Path, StringComparer.Ordinal).ThenBy(value => value.Line))
         {
             RecordRelationshipAnalysis();
@@ -104,7 +136,9 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
         string[] parts = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (parts.Any(x => x is "bin" or "obj" or ".git" or ".hygiene")) { return false; }
         string file = Path.GetFileName(path);
-        if (file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase)) { return false; }
+        if (file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) ||
+    file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase)) { return false; }
         return true;
     }
     private static bool HasGeneratedHeader(string text)
@@ -113,12 +147,14 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
         return header.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase);
     }
     internal SourceText Text(Document document) => Session.GetFact(("source-text", document.Id), () => document.GetTextAsync().GetAwaiter().GetResult());
-    internal SyntaxTree Tree(Document document) => Session.GetFact(("syntax-tree", document.Id), () => document.GetSyntaxTreeAsync().GetAwaiter().GetResult() ?? throw new ProductException($"Roslyn did not provide syntax for '{document.FilePath}'."));
+    internal SyntaxTree Tree(Document document) => Session.GetFact(("syntax-tree", document.Id),
+            () => document.GetSyntaxTreeAsync().GetAwaiter().GetResult() ?? throw new ProductException($"Roslyn did not provide syntax for '{document.FilePath}'."));
     internal SyntaxNode Root(Document document) => Session.GetFact(("syntax-root", document.Id), () => Tree(document).GetRoot());
     internal Compilation Compilation(Document document) => Session.GetCompilation(document.Project);
     internal SemanticModel SemanticModel(Document document) => Session.GetFact(("semantic-model", document.Id), () => Compilation(document).GetSemanticModel(Tree(document)));
     internal DocumentationSubjectFact DocumentationSubjects(Document document) =>
-        Session.GetFact(("documentation-subjects", document.Id), () => DocumentationSubjectFact.Create(Root(document), SemanticModel(document)));
+        Session.GetFact(("documentation-subjects", document.Id),
+            () => DocumentationSubjectFact.Create(Root(document), SemanticModel(document)));
     internal Dictionary<string, int> OccurrenceCounts(string ruleId, Document document) =>
         occurrenceCounts.GetValueOrDefault((ruleId, document.Id)) ?? (occurrenceCounts[(ruleId, document.Id)] = new(StringComparer.Ordinal));
     internal ProfileManager ProfileManager => Session.GetFact("profile-manager", () => new ProfileManager(Session.Root));
@@ -156,15 +192,30 @@ internal static class RuleCatalog
 {
     internal static IReadOnlyList<IRuleModule> Modules { get; } =
     [
-        new ProfileAnalysisRuleModule(), new ProfileStyleCopRuleModule(),
-        new DocumentationSummaryRequiredRuleModule(), new DocumentationXmlConsistencyRuleModule(), new DocumentationSentenceRuleModule(),
+        new ProfileAnalysisRuleModule(),
+            new ProfileStyleCopRuleModule(),
+        new DocumentationSummaryRequiredRuleModule(),
+            new DocumentationXmlConsistencyRuleModule(),
+            new DocumentationSentenceRuleModule(),
         new ModernizationSourceExceptionRuleModule(),
         .. ModernizationReviewRuleModule.All,
-        new AbstractionNecessityReviewRuleModule(), new IndirectionValueReviewRuleModule(), new ResponsibilityCohesionReviewRuleModule(),
-        new BoundaryOwnershipReviewRuleModule(), new AuthorityUniquenessReviewRuleModule(), new LifecycleBindingReviewRuleModule(), new MechanismExplicitnessReviewRuleModule(),
-        new BehaviorErrorContractReviewRuleModule(), new BehaviorValidationBoundaryReviewRuleModule(), new BehaviorStateConsistencyReviewRuleModule(), new BehaviorResourceOwnershipReviewRuleModule(),
-        new TestAssertionEffectivenessReviewRuleModule(), new TestChangeContractCoverageReviewRuleModule(), new TestIsolationCouplingReviewRuleModule(),
-        new DocumentationSummaryQualityReviewRuleModule(), new DocumentationSummaryGermanReviewRuleModule(), new CommentIntentQualityReviewRuleModule()
+        new AbstractionNecessityReviewRuleModule(),
+            new IndirectionValueReviewRuleModule(),
+            new ResponsibilityCohesionReviewRuleModule(),
+        new BoundaryOwnershipReviewRuleModule(),
+            new AuthorityUniquenessReviewRuleModule(),
+            new LifecycleBindingReviewRuleModule(),
+            new MechanismExplicitnessReviewRuleModule(),
+        new BehaviorErrorContractReviewRuleModule(),
+            new BehaviorValidationBoundaryReviewRuleModule(),
+            new BehaviorStateConsistencyReviewRuleModule(),
+            new BehaviorResourceOwnershipReviewRuleModule(),
+        new TestAssertionEffectivenessReviewRuleModule(),
+            new TestChangeContractCoverageReviewRuleModule(),
+            new TestIsolationCouplingReviewRuleModule(),
+        new DocumentationSummaryQualityReviewRuleModule(),
+            new DocumentationSummaryGermanReviewRuleModule(),
+            new CommentIntentQualityReviewRuleModule()
     ];
 
     internal static Rule[] All { get; } = Modules.Select(module => module.Descriptor with

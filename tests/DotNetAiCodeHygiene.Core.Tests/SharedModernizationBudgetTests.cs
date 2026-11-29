@@ -1,5 +1,3 @@
-using DotNetAiCodeHygiene.Core;
-
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 public sealed class SharedModernizationBudgetTests
@@ -13,7 +11,8 @@ public sealed class SharedModernizationBudgetTests
         (Rule Rule, IReadOnlyList<ReviewSubject> Population)[] populations = rules.Select((rule, ruleIndex) =>
         {
             ReviewSubject[] subjects = Enumerable.Range(0, 4).Select(subjectIndex => new ReviewSubject(
-                $"rule{ruleIndex}-subject{subjectIndex}", $"content-{ruleIndex}-{subjectIndex}",
+                $"rule{ruleIndex}-subject{subjectIndex}",
+                    $"content-{ruleIndex}-{subjectIndex}",
                 new ReviewItem("", "Api.cs", subjectIndex + 1, 1, "Candidate", "Review", "Api"),
                 DirectChange: subjectIndex == 0)).ToArray();
             return (rule, (IReadOnlyList<ReviewSubject>)subjects);
@@ -34,7 +33,9 @@ public sealed class SharedModernizationBudgetTests
         await Assert.That(selected.Select(candidate => candidate.Rule.Id).Distinct().Count()).IsEqualTo(4);
 
         IReadOnlyList<(Rule Rule, ReviewSubject Subject)> contextFill = SharedModernizationBudget.Select(
-            "gate-context", "changed", changedPaths,
+            "gate-context",
+                "changed",
+                changedPaths,
             populations.Select(population => (population.Rule,
                 (IReadOnlyList<ReviewSubject>)population.Population.Skip(1).ToArray())));
         await Assert.That(contextFill.Count).IsEqualTo(SharedModernizationBudget.MaximumPackages);
@@ -68,8 +69,10 @@ public sealed class SharedModernizationBudgetTests
             .Select(index =>
             {
                 Rule rule = new($"modernization.rotation{index}", 1, "review", "review", "", true);
-                ReviewSubject subject = new($"subject-{index}", "content",
-                    new ReviewItem("", "Api.cs", index + 1, 1, "Candidate", "Review", "Api"), DirectChange: true);
+                ReviewSubject subject = new($"subject-{index}",
+                    "content",
+                    new ReviewItem("", "Api.cs", index + 1, 1, "Candidate", "Review", "Api"),
+                    DirectChange: true);
                 return (rule, (IReadOnlyList<ReviewSubject>)[subject]);
             }).ToArray();
         IReadOnlySet<string> changedPaths = new HashSet<string>(["Api.cs"], StringComparer.Ordinal);

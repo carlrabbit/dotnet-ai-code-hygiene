@@ -12,11 +12,18 @@ internal static class ObjectInitializerCandidatePopulation
     internal const int MaximumOccurrencesPerMember = 12;
     internal const string Question = "Would moving these assignments into the object initializer clarify construction without obscuring evaluation order or side effects? Keep the existing sequence when it is clearer; mark uncertain when context is insufficient.";
 
-    internal static IReadOnlyList<ObjectInitializerMemberGroup> Build(Project project, Compilation compilation, CancellationToken cancellationToken, bool exhaustive = false, string? onlyPath = null)
+    internal static IReadOnlyList<ObjectInitializerMemberGroup> Build(
+        Project project,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        bool exhaustive = false,
+        string? onlyPath = null
+    )
     {
         ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(compilation, project.AnalyzerOptions, "IDE0017");
-        var byMember = new Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> Candidates)>(StringComparer.Ordinal);
-        foreach (Diagnostic diagnostic in diagnostics.Where(candidate => candidate.Id == "IDE0017" && candidate.Location.SourceTree is not null && CandidatePathFilter.Matches(candidate, onlyPath))
+        Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> Candidates)> byMember = new(StringComparer.Ordinal);
+        foreach (Diagnostic diagnostic in diagnostics.Where(candidate => candidate.Id == "IDE0017" && candidate.Location.SourceTree is not null &&
+                CandidatePathFilter.Matches(candidate, onlyPath))
             .OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal).ThenBy(candidate => candidate.Location.SourceSpan.Start))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -40,12 +47,12 @@ internal static class ObjectInitializerCandidatePopulation
             entry.Candidates.Add((diagnostic, candidateNode));
         }
 
-        var groups = new List<ObjectInitializerMemberGroup>();
+        List<ObjectInitializerMemberGroup> groups = new();
         foreach ((string memberId, (Document document, string owner, string context, List<(Diagnostic Diagnostic, SyntaxNode Candidate)> candidates)) in byMember)
         {
-            var occurrences = new List<ObjectInitializerOccurrence>();
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            var seenFixes = new HashSet<string>(StringComparer.Ordinal);
+            List<ObjectInitializerOccurrence> occurrences = new();
+            Dictionary<string, int> ordinals = new(StringComparer.Ordinal);
+            HashSet<string> seenFixes = new(StringComparer.Ordinal);
             foreach ((Diagnostic diagnostic, SyntaxNode candidate) in candidates.OrderBy(item => item.Candidate.SpanStart))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -62,9 +69,17 @@ internal static class ObjectInitializerCandidatePopulation
                     + candidate.Span.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0" + preview.Text;
                 if (!seenFixes.Add(fixKey)) { continue; }
                 FileLinePositionSpan lineSpan = candidate.GetLocation().GetLineSpan();
-                occurrences.Add(new ObjectInitializerOccurrence(id, path, lineSpan.StartLinePosition.Line + 1,
-                    candidate.SpanStart, candidate.Span.Length,
-                    owner, original, context, preview.Title, preview.Text, Question));
+                occurrences.Add(new ObjectInitializerOccurrence(id,
+                        path,
+                        lineSpan.StartLinePosition.Line + 1,
+                    candidate.SpanStart,
+                        candidate.Span.Length,
+                    owner,
+                        original,
+                        context,
+                        preview.Title,
+                        preview.Text,
+                        Question));
             }
             if (occurrences.Count == 0) { continue; }
             ObjectInitializerOccurrence[] bounded = exhaustive ? occurrences.ToArray() : occurrences.Take(MaximumOccurrencesPerMember).ToArray();
@@ -77,8 +92,25 @@ internal static class ObjectInitializerCandidatePopulation
     private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
 }
 
-internal sealed record ObjectInitializerMemberGroup(string MemberId, string Path, string Owner, int TotalEligibleOccurrences,
-    IReadOnlyList<ObjectInitializerOccurrence> Occurrences, int RemainingOccurrences);
+internal sealed record ObjectInitializerMemberGroup(
+    string MemberId,
+    string Path,
+    string Owner,
+    int TotalEligibleOccurrences,
+    IReadOnlyList<ObjectInitializerOccurrence> Occurrences,
+    int RemainingOccurrences
+);
 
-internal sealed record ObjectInitializerOccurrence(string Id, string Path, int Line, int CandidateStart, int CandidateLength, string Owner,
-    string OriginalSyntax, string Context, string PreviewTitle, string PreviewDocument, string Question);
+internal sealed record ObjectInitializerOccurrence(
+    string Id,
+    string Path,
+    int Line,
+    int CandidateStart,
+    int CandidateLength,
+    string Owner,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string PreviewDocument,
+    string Question
+);

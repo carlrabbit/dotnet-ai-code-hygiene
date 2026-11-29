@@ -1,4 +1,3 @@
-using DotNetAiCodeHygiene.Core;
 using Microsoft.CodeAnalysis;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
@@ -12,13 +11,17 @@ public sealed class M0025BehaviorRuleTests
         Directory.CreateDirectory(repository);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup><ItemGroup><FrameworkReference Include=\"Microsoft.AspNetCore.App\" /></ItemGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable></PropertyGroup><ItemGroup><FrameworkReference Include=\"Microsoft.AspNetCore.App\" /></ItemGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.cs"), Fixture);
             ISemanticReviewRuleModule[] modules =
-            [new BehaviorErrorContractReviewRuleModule(), new BehaviorValidationBoundaryReviewRuleModule(), new BehaviorStateConsistencyReviewRuleModule(), new BehaviorResourceOwnershipReviewRuleModule()];
-            using var session = new RepositorySession(repository);
+            [new BehaviorErrorContractReviewRuleModule(),
+                    new BehaviorValidationBoundaryReviewRuleModule(),
+                    new BehaviorStateConsistencyReviewRuleModule(),
+                    new BehaviorResourceOwnershipReviewRuleModule()];
+            using RepositorySession session = new(repository);
             Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
-            var context = new RuleContext(session, documents);
+            RuleContext context = new(session, documents);
 
             ReviewSubject[] failures = new BehaviorErrorContractReviewRuleModule().Evaluate(context).ReviewSubjects.ToArray();
             ReviewSubject[] boundaries = new BehaviorValidationBoundaryReviewRuleModule().Evaluate(context).ReviewSubjects.ToArray();

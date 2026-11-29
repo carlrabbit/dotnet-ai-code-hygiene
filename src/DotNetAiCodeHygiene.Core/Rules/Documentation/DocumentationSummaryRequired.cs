@@ -1,7 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
@@ -14,7 +11,7 @@ internal sealed class DocumentationSummaryRequiredRuleModule : IRuleModule
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var findings = new List<Finding>();
+        List<Finding> findings = new();
         foreach (Document document in context.ReportingDocuments)
         {
             SyntaxTree tree = context.Tree(document);
@@ -25,19 +22,32 @@ internal sealed class DocumentationSummaryRequiredRuleModule : IRuleModule
                 {
                     if (!subject.HasSummary && !subject.HasDirectInheritdoc)
                     {
-                        findings.Add(HygieneEngine.Make(Descriptor, path, tree, subject.SourceOffset, subject.Anchor,
+                        findings.Add(HygieneEngine.Make(Descriptor,
+                                path,
+                                tree,
+                                subject.SourceOffset,
+                                subject.Anchor,
                             "Public or internal positional record property has no non-empty documentation summary.",
                             $"Add a non-empty <param name=\"{subject.ParameterName}\"> summary to the record documentation.",
                             "The matching record parameter has no summary prose.",
-                            "Ordinary parameters remain optional documentation subjects.", subject.Anchor, "missing-record-property-summary:" + subject.Anchor));
+                            "Ordinary parameters remain optional documentation subjects.",
+                                subject.Anchor,
+                                "missing-record-property-summary:" + subject.Anchor));
                     }
                 }
                 else if (!subject.HasSummary)
                 {
-                    findings.Add(HygieneEngine.Make(Descriptor, path, tree, subject.SourceOffset, subject.Symbol.ToDisplayString(),
+                    findings.Add(HygieneEngine.Make(Descriptor,
+                            path,
+                            tree,
+                            subject.SourceOffset,
+                            subject.Symbol.ToDisplayString(),
                         "Public or internal symbol has no non-empty documentation summary.",
-                        "Add a concise documentation summary for this API subject.", "The declaration has no summary text.",
-                        "This rule requires documentation, not a particular wording or language.", subject.Anchor, "missing-summary:" + subject.Anchor));
+                        "Add a concise documentation summary for this API subject.",
+                            "The declaration has no summary text.",
+                        "This rule requires documentation, not a particular wording or language.",
+                            subject.Anchor,
+                            "missing-summary:" + subject.Anchor));
                 }
             }
         }

@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
-using DotNetAiCodeHygiene.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -13,11 +12,17 @@ internal static class VarStyleCandidatePopulation
     internal const int MaximumOccurrencesPerFile = 12;
     internal const string Question = "Would the alternative var or explicit local type improve readability here? Keep the current form if it is clearer; mark uncertain when context is insufficient.";
 
-    internal static IReadOnlyList<VarStyleFileGroup> Build(Project project, Compilation compilation, CancellationToken cancellationToken, bool exhaustive = false, string? onlyPath = null)
+    internal static IReadOnlyList<VarStyleFileGroup> Build(
+        Project project,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        bool exhaustive = false,
+        string? onlyPath = null
+    )
     {
         ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(
             compilation, project.AnalyzerOptions, "IDE0007", "IDE0008");
-        var byFile = new Dictionary<DocumentId, List<(Diagnostic Diagnostic, LocalDeclarationStatementSyntax Declaration)>>();
+        Dictionary<DocumentId, List<(Diagnostic Diagnostic, LocalDeclarationStatementSyntax Declaration)>> byFile = new();
         foreach (Diagnostic diagnostic in diagnostics.Where(diagnostic => (diagnostic.Id is "IDE0007" or "IDE0008") && CandidatePathFilter.Matches(diagnostic, onlyPath))
             .OrderBy(diagnostic => diagnostic.Location.SourceTree?.FilePath, StringComparer.Ordinal)
             .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start))
@@ -39,14 +44,14 @@ internal static class VarStyleCandidatePopulation
             candidates.Add((diagnostic, declaration));
         }
 
-        var groups = new List<VarStyleFileGroup>();
+        List<VarStyleFileGroup> groups = new();
         foreach ((DocumentId documentId, List<(Diagnostic Diagnostic, LocalDeclarationStatementSyntax Declaration)> candidates) in byFile)
         {
             Document document = project.GetDocument(documentId)!;
             SemanticModel semanticModel = compilation.GetSemanticModel(candidates[0].Declaration.SyntaxTree);
             string path = Path.GetRelativePath(Path.GetDirectoryName(project.FilePath!)!, document.FilePath!);
-            var occurrences = new List<VarStyleOccurrence>();
-            var duplicateOrdinals = new Dictionary<string, int>(StringComparer.Ordinal);
+            List<VarStyleOccurrence> occurrences = new();
+            Dictionary<string, int> duplicateOrdinals = new(StringComparer.Ordinal);
             foreach ((Diagnostic diagnostic, LocalDeclarationStatementSyntax declaration) in candidates
                 .OrderBy(candidate => candidate.Declaration.SpanStart))
             {
@@ -60,16 +65,26 @@ internal static class VarStyleCandidatePopulation
                 string identity = StableId(path + "\0" + diagnostic.Id + "\0" + owner + "\0" + declaration.WithoutTrivia() + "\0" + ordinal);
                 RoslynCodeFixPreview? preview = RoslynCodeStyleAnalyzers.PreviewCodeFixAsync(document, diagnostic, cancellationToken)
                     .GetAwaiter().GetResult();
-                if (preview is null || string.Equals(preview.Text, document.GetTextAsync(cancellationToken).GetAwaiter().GetResult().ToString(), StringComparison.Ordinal))
+                if (preview is null ||
+                        string.Equals(preview.Text, document.GetTextAsync(cancellationToken).GetAwaiter().GetResult().ToString(), StringComparison.Ordinal))
                 {
                     continue;
                 }
                 FileLinePositionSpan lineSpan = declaration.GetLocation().GetLineSpan();
                 string context = declaration.Parent?.Parent?.ToString() ?? declaration.Parent?.ToString() ?? "";
-                occurrences.Add(new VarStyleOccurrence(identity, diagnostic.Id, path,
-                    lineSpan.StartLinePosition.Line + 1, lineSpan.StartLinePosition.Character + 1,
-                    declaration.SpanStart, declaration.Span.Length,
-                    owner, original, context, preview.Title, preview.Text, Question));
+                occurrences.Add(new VarStyleOccurrence(identity,
+                        diagnostic.Id,
+                        path,
+                    lineSpan.StartLinePosition.Line + 1,
+                        lineSpan.StartLinePosition.Character + 1,
+                    declaration.SpanStart,
+                        declaration.Span.Length,
+                    owner,
+                        original,
+                        context,
+                        preview.Title,
+                        preview.Text,
+                        Question));
             }
 
             if (occurrences.Count == 0) { continue; }
@@ -82,8 +97,25 @@ internal static class VarStyleCandidatePopulation
     private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
 }
 
-internal sealed record VarStyleFileGroup(string Path, int TotalEligibleOccurrences,
-    IReadOnlyList<VarStyleOccurrence> Occurrences, int RemainingOccurrences);
+internal sealed record VarStyleFileGroup(
+    string Path,
+    int TotalEligibleOccurrences,
+    IReadOnlyList<VarStyleOccurrence> Occurrences,
+    int RemainingOccurrences
+);
 
-internal sealed record VarStyleOccurrence(string Id, string DiagnosticId, string Path, int Line, int Column, int CandidateStart, int CandidateLength,
-    string Owner, string OriginalSyntax, string Context, string PreviewTitle, string PreviewDocument, string Question);
+internal sealed record VarStyleOccurrence(
+    string Id,
+    string DiagnosticId,
+    string Path,
+    int Line,
+    int Column,
+    int CandidateStart,
+    int CandidateLength,
+    string Owner,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string PreviewDocument,
+    string Question
+);

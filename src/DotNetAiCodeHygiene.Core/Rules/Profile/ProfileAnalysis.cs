@@ -21,8 +21,17 @@ internal sealed class ProfileAnalysisRuleModule : IRuleModule
     internal const string EvaluationFailure = "Effective MSBuild configuration could not be evaluated.";
     internal const string EvaluationSuggestion = "Repair the project/import configuration and retry profile analysis.";
     internal static string WarningPromotion(string property) => $"Repository-configured {property} violates the supported profile.";
-    internal static string PropertyMismatch(string property, string expected, string configuration, string actual) => $"Effective project property {property} must be {expected} for {configuration} (found '{actual}').";
-    internal static string EditorSettingMismatch(string key, string expected, string? actual) => $"Effective EditorConfig setting {key} must be {expected} (found '{actual ?? "<unset>"}').";
+    internal static string PropertyMismatch(
+        string property,
+        string expected,
+        string configuration,
+        string actual
+    ) => $"Effective project property {property} must be {expected} for {configuration} (found '{actual}').";
+    internal static string EditorSettingMismatch(
+        string key,
+        string expected,
+        string? actual
+    ) => $"Effective EditorConfig setting {key} must be {expected} (found '{actual ?? "<unset>"}').";
     internal static string EditorSettingSuggestion(string key, string expected) => $"Set {key} = {expected} in the effective configuration.";
     public Rule Descriptor => RuleDescriptor;
 
@@ -37,7 +46,21 @@ internal sealed class ProfileAnalysisRuleModule : IRuleModule
     {
         string anchor = "profile:" + finding.Path;
         string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rule.Id + "\0" + anchor + "\0" + finding.Message)));
-        return new Finding("", "", rule.Id, rule.Version, rule.Classification, finding.Path, 1, 1, null,
-            finding.Message, finding.Suggestion, finding.Message, finding.Message, finding.Suggestion, anchor, fingerprint);
+        return new Finding("",
+                "",
+                rule.Id,
+                rule.Version,
+                rule.Classification,
+                finding.Path,
+                1,
+                1,
+                null,
+            finding.Message,
+                finding.Suggestion,
+                finding.Message,
+                finding.Message,
+                finding.Suggestion,
+                anchor,
+                fingerprint);
     }).ToArray();
 }

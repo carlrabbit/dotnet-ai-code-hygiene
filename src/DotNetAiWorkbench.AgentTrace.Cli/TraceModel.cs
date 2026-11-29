@@ -27,13 +27,41 @@ internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
 internal sealed record StorageConfig(string Provider, string Path);
 internal sealed record StoredEvent(long Sequence, TraceEvent Event);
 internal sealed record TraceGroup(string Session, IReadOnlyList<StoredEvent> Events);
-internal sealed record TraceSessionSummary(string Session, IReadOnlyList<string> Actors, int EventCount, DateTimeOffset FirstEventUtc, DateTimeOffset LastEventUtc);
-internal sealed record MatchedSpan(int StartIndex, int EndIndex, bool Ambiguous, double? DurationMilliseconds, bool ClockInvalid);
-internal sealed record EventProjection(IReadOnlyList<StoredEvent> Events, IReadOnlyList<MatchedSpan> Commands, IReadOnlyList<int> UnmatchedCommandStarts, IReadOnlyList<int> UnmatchedCommandEnds, IReadOnlyList<MatchedSpan> Operations, IReadOnlyList<int> UnmatchedOperationStarts, IReadOnlyList<int> UnmatchedOperationEnds, IReadOnlyList<MatchedSpan> Pauses, IReadOnlyList<int> UnmatchedPauses, IReadOnlyList<int> UnmatchedResumes);
+internal sealed record TraceSessionSummary(
+    string Session,
+    IReadOnlyList<string> Actors,
+    int EventCount,
+    DateTimeOffset FirstEventUtc,
+    DateTimeOffset LastEventUtc
+);
+internal sealed record MatchedSpan(
+    int StartIndex,
+    int EndIndex,
+    bool Ambiguous,
+    double? DurationMilliseconds,
+    bool ClockInvalid
+);
+internal sealed record EventProjection(
+    IReadOnlyList<StoredEvent> Events,
+    IReadOnlyList<MatchedSpan> Commands,
+    IReadOnlyList<int> UnmatchedCommandStarts,
+    IReadOnlyList<int> UnmatchedCommandEnds,
+    IReadOnlyList<MatchedSpan> Operations,
+    IReadOnlyList<int> UnmatchedOperationStarts,
+    IReadOnlyList<int> UnmatchedOperationEnds,
+    IReadOnlyList<MatchedSpan> Pauses,
+    IReadOnlyList<int> UnmatchedPauses,
+    IReadOnlyList<int> UnmatchedResumes
+);
 
 internal static class TraceJson
 {
-    public static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 }
 
 internal static class CommandFingerprint
@@ -83,7 +111,16 @@ internal static class EventProjectionBuilder
             unmatchedPauses,
             unmatchedResumes);
 
-        return new EventProjection(events, commands, unmatchedCommandStarts, unmatchedCommandEnds, operations, unmatchedOperationStarts, unmatchedOperationEnds, pauses, unmatchedPauses, unmatchedResumes);
+        return new EventProjection(events,
+                commands,
+                unmatchedCommandStarts,
+                unmatchedCommandEnds,
+                operations,
+                unmatchedOperationStarts,
+                unmatchedOperationEnds,
+                pauses,
+                unmatchedPauses,
+                unmatchedResumes);
     }
 
     private static void Match<TKey>(
@@ -94,11 +131,12 @@ internal static class EventProjectionBuilder
         Func<TraceEvent, TKey> endKey,
         List<MatchedSpan> matches,
         List<int> unmatchedStarts,
-        List<int> unmatchedEnds) where TKey : notnull
+        List<int> unmatchedEnds
+    ) where TKey : notnull
     {
-        var queues = new Dictionary<TKey, Queue<int>>();
-        var ambiguousStarts = new HashSet<int>();
-        var pairedStarts = new HashSet<int>();
+        Dictionary<TKey, Queue<int>> queues = new();
+        HashSet<int> ambiguousStarts = new();
+        HashSet<int> pairedStarts = new();
         var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(item => item.Sequence, item => item.index);
 
         foreach (StoredEvent item in events)

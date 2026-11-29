@@ -1,5 +1,3 @@
-using DotNetAiCodeHygiene.Core;
-
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 public sealed class M0010CapabilityTests

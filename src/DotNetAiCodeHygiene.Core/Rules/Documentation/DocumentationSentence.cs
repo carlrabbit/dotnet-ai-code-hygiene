@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
@@ -17,7 +16,7 @@ internal sealed class DocumentationSentenceRuleModule : IRuleModule
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var findings = new List<Finding>();
+        List<Finding> findings = new();
         foreach (Document document in context.ReportingDocuments)
         {
             DocumentationSubjectFact subjects = context.DocumentationSubjects(document);

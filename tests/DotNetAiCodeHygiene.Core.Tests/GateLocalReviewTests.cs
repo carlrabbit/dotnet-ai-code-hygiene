@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
@@ -16,7 +15,8 @@ public sealed class GateLocalReviewTests
             await Git(repository, "init", "-q", "-b", "main");
             await Git(repository, "config", "user.email", "fixture@example.invalid");
             await Git(repository, "config", "user.name", "Gate Fixture");
-            await File.WriteAllTextAsync(Path.Combine(repository, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repository, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repository, "src", "Api.cs");
             await File.WriteAllTextAsync(sourcePath, "/// <summary>Describes a stable API.</summary>\npublic class Api { public int Run() => 1; }");
             _ = new ProfileManager(repository).Bootstrap();
@@ -31,7 +31,7 @@ public sealed class GateLocalReviewTests
             await Git(repository, "add", "src/Api.cs");
             await Git(repository, "commit", "-m", "feature source change");
 
-            var engine = new HygieneEngine(repository);
+            HygieneEngine engine = new(repository);
             string firstMergeBase = (await Git(repository, "merge-base", "main", "HEAD")).Trim();
             CheckResult checkedRun = engine.Check([], false, baseRef: "main");
             ReviewBatch batch = checkedRun.ReviewBatches.Single(item => item.RuleId == DocumentationSummaryQualityReviewRuleModule.RuleId);
@@ -70,11 +70,13 @@ public sealed class GateLocalReviewTests
             await Git(repository, "init", "-q", "-b", "main");
             await Git(repository, "config", "user.email", "fixture@example.invalid");
             await Git(repository, "config", "user.name", "Gate Fixture");
-            await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repository, "Api.cs");
             string source = "/// <summary>Provides useful behavior for API 0.</summary>\npublic sealed class Api0\n{\n    public int Value => 0;\n}";
             await File.WriteAllTextAsync(sourcePath, source);
-            string unrelated = string.Join("\n", Enumerable.Range(1, 7).Select(i => $"/// <summary>Provides useful behavior for API {i}.</summary>\npublic sealed class Api{i} {{ public int Value => {i}; }}"));
+            string unrelated = string.Join("\n",
+                    Enumerable.Range(1, 7).Select(i => $"/// <summary>Provides useful behavior for API {i}.</summary>\npublic sealed class Api{i} {{ public int Value => {i}; }}"));
             await File.WriteAllTextAsync(Path.Combine(repository, "Other.cs"), unrelated);
             _ = new ProfileManager(repository).Bootstrap();
             await Git(repository, "add", "-A");
@@ -86,7 +88,7 @@ public sealed class GateLocalReviewTests
             await File.WriteAllTextAsync(sourcePath, changed);
             await Git(repository, "add", "Api.cs");
             await Git(repository, "commit", "-m", "feature source change");
-            var engine = new HygieneEngine(repository);
+            HygieneEngine engine = new(repository);
             CheckResult bare = engine.Check([], false);
             await Assert.That(bare.ReviewBatches.All(x => x.SampleCount == 0)).IsTrue();
             ReviewBatch fullReview = engine.Check([], false, reviewAll: true).ReviewBatches.Single(x => x.RuleId == DocumentationSummaryQualityReviewRuleModule.RuleId);
@@ -145,7 +147,7 @@ public sealed class GateLocalReviewTests
             ReviewSubject subject = new("project\0Api.cs\0T:Api", "summary", new ReviewItem("", "Api.cs", 1, 1, "Api", "Summary", "Api"));
             Rule rule = new(DocumentationSummaryQualityReviewRuleModule.RuleId, 7, "review-batch", "review-batch", "", true);
             GateTicket ticket = new GateLocalReviewStore(repository).Select("gate", rule, [subject], new HashSet<string>(), "all").Single().GateTicket!;
-            var interrupted = new GateLocalReviewStore(repository, () => throw new IOException("injected before replacement"));
+            GateLocalReviewStore interrupted = new(repository, () => throw new IOException("injected before replacement"));
             await Assert.That(interrupted.AcceptTicket(ticket)).IsTrue();
             bool failed = false;
             try { interrupted.Commit(); } catch (IOException) { failed = true; }
@@ -153,8 +155,8 @@ public sealed class GateLocalReviewTests
             string statePath = Path.Combine(repository, ".hygiene", ".state", "gate-reviews.json");
             await Assert.That(File.Exists(statePath)).IsFalse();
 
-            var winner = new GateLocalReviewStore(repository);
-            var concurrent = new GateLocalReviewStore(repository);
+            GateLocalReviewStore winner = new(repository);
+            GateLocalReviewStore concurrent = new(repository);
             await Assert.That(winner.AcceptTicket(ticket)).IsTrue();
             winner.Commit();
             bool conflict = false;
@@ -171,12 +173,14 @@ public sealed class GateLocalReviewTests
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-audit-population-" + Guid.NewGuid().ToString("N"));
         string sourcePath = Path.Combine(repository, "Api.cs");
-        string source = string.Join("\n", Enumerable.Range(0, 8).Select(i => $"/// <summary>Provides a stable caller-facing purpose for API {i}.</summary>\npublic sealed class Api{i} {{ // rationale for API {i}\n    public int Value => {i};\n}}"));
+        string source = string.Join("\n",
+                Enumerable.Range(0, 8).Select(i => $"/// <summary>Provides a stable caller-facing purpose for API {i}.</summary>\npublic sealed class Api{i} {{ // rationale for API {i}\n    public int Value => {i};\n}}"));
         await InitializeGitReviewRepository(repository, sourcePath, source);
         try
         {
             string sourceBase = (await Git(repository, "rev-parse", "HEAD")).Trim();
-            await File.WriteAllTextAsync(sourcePath, source.Replace("Provides a stable", "Provides an updated", StringComparison.Ordinal)
+            await File.WriteAllTextAsync(sourcePath,
+                    source.Replace("Provides a stable", "Provides an updated", StringComparison.Ordinal)
                 .Replace("Value => 0", "Value => 42", StringComparison.Ordinal));
             await Git(repository, "add", sourcePath);
             await Git(repository, "commit", "-m", "change source contract");
@@ -216,9 +220,17 @@ public sealed class GateLocalReviewTests
             "content-" + index,
             new ReviewItem("", "Api.cs", index + 1, 1, "Api" + index, "Summary", "Api"))).ToArray();
         Rule rule = new(DocumentationSummaryQualityReviewRuleModule.RuleId, 7, "review-batch", "review-batch", "", true);
-        ReviewBatchMaterialization materialized = HygieneEngine.BuildReviewBatch("A-SYNTHETIC", rule, 1, subjects, subjects,
+        ReviewBatchMaterialization materialized = HygieneEngine.BuildReviewBatch("A-SYNTHETIC",
+                rule,
+                1,
+                subjects,
+                subjects,
             new Dictionary<string, string>(StringComparer.Ordinal) { ["Api.cs"] = "public sealed class Api { }" },
-            [new ReviewQuestion("Q1", "Inspect the contract.")], "No automatic escalation.", "frontier", "implementer", createTickets: false);
+            [new ReviewQuestion("Q1", "Inspect the contract.")],
+                "No automatic escalation.",
+                "frontier",
+                "implementer",
+                createTickets: false);
 
         await Assert.That(materialized.Batch.PopulationCount).IsEqualTo(populationSize);
         await Assert.That(materialized.Batch.SampleCount).IsEqualTo(populationSize);
@@ -228,7 +240,7 @@ public sealed class GateLocalReviewTests
 
         AuditSemanticObligation[] obligations = materialized.Batch.Items.Select(item => new AuditSemanticObligation(
             rule.Id + "/" + item.Id, rule.Id, rule.Version, item.Id, [], item, item.Path)).ToArray();
-        var recorded = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> recorded = new(StringComparer.Ordinal);
         int workOrders = 0;
         while (true)
         {
@@ -251,13 +263,17 @@ public sealed class GateLocalReviewTests
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-audit-project-population-" + Guid.NewGuid().ToString("N"));
         string primarySource = Path.Combine(repository, "Api.cs");
-        await InitializeGitReviewRepository(repository, primarySource, "/// <summary>Provides the primary public contract.</summary>\npublic sealed class PrimaryApi { public int Value => 1; }");
+        await InitializeGitReviewRepository(repository,
+                primarySource,
+                "/// <summary>Provides the primary public contract.</summary>\npublic sealed class PrimaryApi { public int Value => 1; }");
         try
         {
             string secondProject = Path.Combine(repository, "Other");
             Directory.CreateDirectory(secondProject);
-            await File.WriteAllTextAsync(Path.Combine(secondProject, "Other.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(secondProject, "Other.cs"), "/// <summary>Provides a second project contract.</summary>\npublic sealed class OtherApi { public int Value => 2; }");
+            await File.WriteAllTextAsync(Path.Combine(secondProject, "Other.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(secondProject, "Other.cs"),
+                    "/// <summary>Provides a second project contract.</summary>\npublic sealed class OtherApi { public int Value => 2; }");
             await File.WriteAllTextAsync(Path.Combine(secondProject, "Auto.g.cs"), "// <auto-generated/>\npublic sealed class GeneratedApi { }");
 
             (CheckResult audit, int sourceDocuments, int projects) = new HygieneEngine(repository).CheckExhaustiveAuditSnapshot();
@@ -283,8 +299,16 @@ public sealed class GateLocalReviewTests
         AuditRuleFact withoutFindings = ReadOnlyAuditEngine.CreateRuleFact(configurable, enabled: true, supportedSourceDocuments: 3, projects: 2, deterministicFindings: 0);
         AuditRuleFact zeroPopulation = ReadOnlyAuditEngine.CreateRuleFact(configurable, enabled: true, supportedSourceDocuments: 0, projects: 0, deterministicFindings: 0);
         AuditRuleFact disabled = ReadOnlyAuditEngine.CreateRuleFact(configurable, enabled: false, supportedSourceDocuments: 3, projects: 2, deterministicFindings: 0);
-        AuditRuleFact mandatory = ReadOnlyAuditEngine.CreateRuleFact(new Rule("sample.mandatory", 1, "finding", "finding", "fixture mandatory rule", false), enabled: true, supportedSourceDocuments: 3, projects: 2, deterministicFindings: 1);
-        AuditRuleFact projectScoped = ReadOnlyAuditEngine.CreateRuleFact(new Rule("profile.sample", 1, "finding", "finding", "fixture project rule", false), enabled: true, supportedSourceDocuments: 9, projects: 2, deterministicFindings: 0);
+        AuditRuleFact mandatory = ReadOnlyAuditEngine.CreateRuleFact(new Rule("sample.mandatory", 1, "finding", "finding", "fixture mandatory rule", false),
+                enabled: true,
+                supportedSourceDocuments: 3,
+                projects: 2,
+                deterministicFindings: 1);
+        AuditRuleFact projectScoped = ReadOnlyAuditEngine.CreateRuleFact(new Rule("profile.sample", 1, "finding", "finding", "fixture project rule", false),
+                enabled: true,
+                supportedSourceDocuments: 9,
+                projects: 2,
+                deterministicFindings: 0);
 
         await Assert.That(withFindings.EvaluationKind).IsEqualTo("deterministic-evaluation");
         await Assert.That(withFindings.ApproximateApplicableCount).IsEqualTo(3);
@@ -307,7 +331,7 @@ public sealed class GateLocalReviewTests
 
     private static async Task<string> Git(string cwd, params string[] args)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo start = new("git") { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (string arg in args) { start.ArgumentList.Add(arg); }
         using Process process = Process.Start(start)!;
         string output = await process.StandardOutput.ReadToEndAsync();
@@ -317,13 +341,18 @@ public sealed class GateLocalReviewTests
         return output;
     }
 
-    private static async Task InitializeGitReviewRepository(string repository, string sourcePath, string source)
+    private static async Task InitializeGitReviewRepository(
+        string repository,
+        string sourcePath,
+        string source
+    )
     {
         Directory.CreateDirectory(repository);
         await Git(repository, "init", "-q", "-b", "main");
         await Git(repository, "config", "user.email", "fixture@example.invalid");
         await Git(repository, "config", "user.name", "Gate Fixture");
-        await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
         await File.WriteAllTextAsync(sourcePath, source);
         _ = new ProfileManager(repository).Bootstrap();
         await Git(repository, "add", "-A");

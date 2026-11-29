@@ -7,7 +7,12 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "architecture.abstraction.necessity";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed abstractions against current contracts and variability.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId,
+            2,
+            "review-batch",
+            "review-batch",
+            "Review changed abstractions against current contracts and variability.",
+            true);
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", "Does it serve a current contract, boundary, side effect or meaningful variability?")];
     public Rule Descriptor => RuleDescriptor;
     public int BatchNumber => 20;
@@ -17,7 +22,7 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var declarations = new Dictionary<string, List<(Document Document, SyntaxNode Node, ISymbol Symbol, string Path, string Source)>>(StringComparer.Ordinal);
+        Dictionary<string, List<(Document Document, SyntaxNode Node, ISymbol Symbol, string Path, string Source)>> declarations = new(StringComparer.Ordinal);
         foreach (Document document in context.ReportingDocuments)
         {
             if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
@@ -44,8 +49,8 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
             }
         }
 
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        List<ReviewSubject> subjects = new();
+        Dictionary<string, string> sources = new(StringComparer.Ordinal);
         foreach ((string key, var group) in declarations)
         {
             var ordered = group.OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(entry => entry.Node.SpanStart).ToArray();
@@ -63,20 +68,38 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
             string content = string.Join("\n", ordered.Select(entry => entry.Node.WithoutLeadingTrivia().ToFullString()));
             ReviewAnchor[] partialAnchors = ordered.Where(entry => !ReferenceEquals(entry.Node, primary.Node)).Select(entry =>
                 ReviewRelationshipFacts.Anchor(context, context.Tree(entry.Document), entry.Node.Span, entry.Symbol, "same-symbol-partial-or-secondary-declaration")).ToArray();
-            var item = new ReviewItem("", primary.Path, position.Line + 1, position.Character + 1, symbolName,
-                "Candidate signal: " + signal + ". Related implementation and consumer resolution is performed for selected work.", primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
+            ReviewItem item = new("",
+                    primary.Path,
+                    position.Line + 1,
+                    position.Character + 1,
+                    symbolName,
+                "Candidate signal: " + signal + ". Related implementation and consumer resolution is performed for selected work.",
+                    primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
             const string legitimate = "A one-implementation interface may legitimately isolate a persistence, transport, or public contract.";
             ISymbol capturedSymbol = primary.Symbol;
-            subjects.Add(new ReviewSubject(key, content, item,
-                DirectChange: changed.Length > 0, RelatedAnchors: partialAnchors, ObservedSignal: signal,
+            subjects.Add(new ReviewSubject(key,
+    content,
+    item,
+                DirectChange: changed.Length > 0,
+    RelatedAnchors: partialAnchors,
+    ObservedSignal: signal,
                 LegitimateCase: legitimate,
-                PrimaryAnchor: new(context.ProjectIdentity(primary.Document), primary.Path, position.Line + 1, position.Character + 1, symbolName, "changed-abstraction-contract"),
+                PrimaryAnchor: new(context.ProjectIdentity(primary.Document),
+                    primary.Path,
+                    position.Line + 1,
+                    position.Character + 1,
+                    symbolName,
+                    "changed-abstraction-contract"),
                 Enrich: (_, selected) => Enrich(selected, capturedSymbol, partialAnchors)));
             foreach (var entry in ordered) { sources.TryAdd(entry.Path, entry.Source); }
 
-            ReviewSubject Enrich(ReviewSubject subject, ISymbol abstraction, ReviewAnchor[] partials)
+            ReviewSubject Enrich(
+                ReviewSubject subject,
+                ISymbol abstraction,
+                ReviewAnchor[] partials
+            )
             {
-                var related = new List<ReviewAnchor>(partials);
+                List<ReviewAnchor> related = new(partials);
                 related.AddRange(ReviewRelationshipFacts.Declarations(context, abstraction, "compiler-resolved-abstraction-declaration"));
                 if (abstraction is INamedTypeSymbol named)
                 {
@@ -93,10 +116,13 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                         related.AddRange(ReviewRelationshipFacts.TypeConsumers(context, factoryContract));
                     }
                 }
-                return subject with { RelatedAnchors = related.Distinct().ToArray(),
+                return subject with
+                {
+                    RelatedAnchors = related.Distinct().ToArray(),
                     ObservedSignal = signal + "; compiler-resolved implementation/consumer relationship anchors: " + related.Count +
                         "; unresolved external/reflection/dynamic users are not inferred.",
-                    EvidenceLimitation = related.Count == 0 ? "No source-backed implementation or consumer was resolved in loaded project context; external, reflection, and dynamic use remains unknown." : null };
+                    EvidenceLimitation = related.Count == 0 ? "No source-backed implementation or consumer was resolved in loaded project context; external, reflection, and dynamic use remains unknown." : null
+                };
             }
         }
         return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [] };

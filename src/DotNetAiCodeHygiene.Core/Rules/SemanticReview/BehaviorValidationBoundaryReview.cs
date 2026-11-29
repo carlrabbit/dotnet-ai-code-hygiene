@@ -7,16 +7,28 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
 {
     internal const string RuleId = "behavior.validation.boundary";
     private const string Question = "Is the actual invariant enforced where untrusted data enters without redundant interior checks or unjustified assumptions?";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed input and validation boundaries with explicit binding evidence.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId,
+            2,
+            "review-batch",
+            "review-batch",
+            "Review changed input and validation boundaries with explicit binding evidence.",
+            true);
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", Question)];
     private const string EscalationText = "Escalate a missing or conflicting business, security, or data-boundary contract to the planner. Runtime binder or serializer behavior that cannot be established from loaded source remains uncertain.";
     private static readonly HashSet<string> BoundaryAttributes = new(StringComparer.Ordinal)
     {
-        "Microsoft.AspNetCore.Mvc.FromBodyAttribute", "Microsoft.AspNetCore.Mvc.FromQueryAttribute", "Microsoft.AspNetCore.Mvc.FromRouteAttribute",
-        "Microsoft.AspNetCore.Mvc.FromFormAttribute", "Microsoft.AspNetCore.Mvc.FromHeaderAttribute", "System.ComponentModel.DataAnnotations.RequiredAttribute",
-        "System.ComponentModel.DataAnnotations.RangeAttribute", "System.ComponentModel.DataAnnotations.StringLengthAttribute",
-        "System.ComponentModel.DataAnnotations.MinLengthAttribute", "System.ComponentModel.DataAnnotations.MaxLengthAttribute",
-        "System.ComponentModel.DataAnnotations.RegularExpressionAttribute", "System.ComponentModel.DataAnnotations.CustomValidationAttribute"
+        "Microsoft.AspNetCore.Mvc.FromBodyAttribute",
+            "Microsoft.AspNetCore.Mvc.FromQueryAttribute",
+            "Microsoft.AspNetCore.Mvc.FromRouteAttribute",
+        "Microsoft.AspNetCore.Mvc.FromFormAttribute",
+            "Microsoft.AspNetCore.Mvc.FromHeaderAttribute",
+            "System.ComponentModel.DataAnnotations.RequiredAttribute",
+        "System.ComponentModel.DataAnnotations.RangeAttribute",
+            "System.ComponentModel.DataAnnotations.StringLengthAttribute",
+        "System.ComponentModel.DataAnnotations.MinLengthAttribute",
+            "System.ComponentModel.DataAnnotations.MaxLengthAttribute",
+        "System.ComponentModel.DataAnnotations.RegularExpressionAttribute",
+            "System.ComponentModel.DataAnnotations.CustomValidationAttribute"
     };
     public Rule Descriptor => RuleDescriptor;
     public int BatchNumber => 28;
@@ -26,19 +38,25 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        List<ReviewSubject> subjects = new();
+        Dictionary<string, string> sources = new(StringComparer.Ordinal);
         foreach (Document document in context.ReportingDocuments)
         {
             if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
             SyntaxNode root = context.Root(document);
             SemanticModel model = context.SemanticModel(document);
             string path = context.RelativePath(document);
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> ordinals = new(StringComparer.Ordinal);
             foreach (SyntaxNode node in root.DescendantNodes().Where(candidate => IsInputSignal(candidate, model)).OrderBy(candidate => candidate.SpanStart))
             {
                 ISymbol? owner = BehaviorReviewSupport.DeclaredOwner(context, document, node);
-                ReviewSubject subject = BehaviorReviewSupport.Create(context, document, node, owner, "input/validation boundary", "Compiler nullability alone is not runtime JSON validation; actual configured binders matter.", ordinals);
+                ReviewSubject subject = BehaviorReviewSupport.Create(context,
+                        document,
+                        node,
+                        owner,
+                        "input/validation boundary",
+                        "Compiler nullability alone is not runtime JSON validation; actual configured binders matter.",
+                        ordinals);
                 ISymbol?[] relatedSymbols = node switch
                 {
                     ParameterSyntax parameter => [owner, model.GetTypeInfo(parameter.Type!).Type],
@@ -49,17 +67,22 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
                 };
                 string exactSignal = node switch
                 {
-                    ParameterSyntax parameter => "Compiler-resolved boundary attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(parameter)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
-                    MethodDeclarationSyntax method => "Compiler-resolved endpoint attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(method)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
+                    ParameterSyntax parameter => "Compiler-resolved boundary attribute(s): " + string.Join(", ",
+                        model.GetDeclaredSymbol(parameter)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
+                    MethodDeclarationSyntax method => "Compiler-resolved endpoint attribute(s): " + string.Join(", ",
+                        model.GetDeclaredSymbol(method)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
                     InvocationExpressionSyntax invocation => "Compiler-resolved input/binder/serializer method: " + model.GetSymbolInfo(invocation).Symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                     _ => "Compiler-resolved input boundary signal"
                 };
-                subjects.Add(subject with { ObservedSignal = exactSignal + "; effective runtime binder/serializer configuration is not inferred from this source signal.",
+                subjects.Add(subject with
+                {
+                    ObservedSignal = exactSignal + "; effective runtime binder/serializer configuration is not inferred from this source signal.",
                     Enrich = (_, selected) => selected with
                     {
                         RelatedAnchors = ReviewRelationshipFacts.RelatedSymbols(context, relatedSymbols, "boundary-owner-dto-or-serializer-source-declaration"),
                         EvidenceLimitation = "Effective runtime binder, serializer options, and validation registration were not established from the source boundary signal."
-                    } });
+                    }
+                });
             }
             if (subjects.Any(subject => subject.Item.Path == path)) { sources.TryAdd(path, context.Text(document).ToString()); }
         }
@@ -108,7 +131,11 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
         return false;
     }
 
-    private static bool IsFrameworkType(INamedTypeSymbol type, string fullName, string assembly) =>
+    private static bool IsFrameworkType(
+        INamedTypeSymbol type,
+        string fullName,
+        string assembly
+    ) =>
         type.ToDisplayString() == fullName && type.ContainingAssembly.Identity.Name == assembly;
 
     private static bool IsHttpBoundaryAttribute(INamedTypeSymbol? type)

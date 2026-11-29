@@ -36,7 +36,11 @@ public static class AgentSkillSync
     /// <param name="force">Whether a conflict may be replaced inside this skill's own directory.</param>
     /// <returns>The sync outcome.</returns>
     /// <exception cref="AgentSkillException">The target is invalid, redirected or conflicts with unowned or modified content.</exception>
-    public static AgentSkillSyncResult Sync(AgentSkillDefinition skill, string target, bool force)
+    public static AgentSkillSyncResult Sync(
+        AgentSkillDefinition skill,
+        string target,
+        bool force
+    )
     {
         string root = ResolveRoot(target);
         string directory = Path.Combine(root, skill.Name);
@@ -113,7 +117,13 @@ public static class AgentSkillSync
         return root;
     }
 
-    private static Plan Decide(string directory, bool directoryExists, string? installedSha, string canonicalSha, AgentSkillManifest.State manifest)
+    private static Plan Decide(
+        string directory,
+        bool directoryExists,
+        string? installedSha,
+        string canonicalSha,
+        AgentSkillManifest.State manifest
+    )
     {
         if (installedSha is null)
         {
@@ -159,7 +169,12 @@ public static class AgentSkillSync
             : Plan.Conflicting("Ownership metadata is unrecognized.");
     }
 
-    private sealed record Plan(AgentSkillSyncStatus Status, bool WriteSkill, bool WriteManifest, string? Conflict)
+    private sealed record Plan(
+        AgentSkillSyncStatus Status,
+        bool WriteSkill,
+        bool WriteManifest,
+        string? Conflict
+    )
     {
         public static Plan Conflicting(string reason) => new(AgentSkillSyncStatus.Replaced, WriteSkill: false, WriteManifest: false, Conflict: reason);
 

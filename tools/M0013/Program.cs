@@ -3,21 +3,63 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DotNetAiCodeHygiene.Core;
-using DotNetAiCodeHygiene.Core.Sampling;
 using Microsoft.CodeAnalysis;
 
 namespace M0013Replay;
 
-internal sealed record Variant(string Id, string Policy, string Observation, string Seed, string StatePath);
-internal sealed record RunConfig(string Root, string RepositoryId, string Commit, long TimestampUnixMilliseconds, string VariantsPath, string OutputPath);
-internal sealed record Candidate(string Identity, string Path, int Line, string Symbol, string Declaration, string? PopulationUnitId);
-internal sealed record ModuleStats(string RuleId, int PopulationCount, int DueBeforeObservation, int SelectedCount,
-    int AcceptedCount, int DueAfterObservation, string[] SelectedIds, Candidate[] SelectedCandidates);
-internal sealed record VariantResult(string VariantId, string Policy, string Observation, string SeedId,
-    string Commit, long TimestampUnixMilliseconds, long WorkspaceSetupMilliseconds, long FirstRunMilliseconds,
-    long RepeatRunMilliseconds, long SamplingStateBytes, int EligibleProjects, int EligibleSourceFiles,
-    int EligibleSourceLines, int ProjectAgeChangeCount, double ProjectAgeDeltaUnits,
-    double RepeatProjectAgeDeltaUnits, ModuleStats[] Rules, Candidate[]? EligibleBoringnessCandidates);
+internal sealed record Variant(
+    string Id,
+    string Policy,
+    string Observation,
+    string Seed,
+    string StatePath
+);
+internal sealed record RunConfig(
+    string Root,
+    string RepositoryId,
+    string Commit,
+    long TimestampUnixMilliseconds,
+    string VariantsPath,
+    string OutputPath
+);
+internal sealed record Candidate(
+    string Identity,
+    string Path,
+    int Line,
+    string Symbol,
+    string Declaration,
+    string? PopulationUnitId
+);
+internal sealed record ModuleStats(
+    string RuleId,
+    int PopulationCount,
+    int DueBeforeObservation,
+    int SelectedCount,
+    int AcceptedCount,
+    int DueAfterObservation,
+    string[] SelectedIds,
+    Candidate[] SelectedCandidates
+);
+internal sealed record VariantResult(
+    string VariantId,
+    string Policy,
+    string Observation,
+    string SeedId,
+    string Commit,
+    long TimestampUnixMilliseconds,
+    long WorkspaceSetupMilliseconds,
+    long FirstRunMilliseconds,
+    long RepeatRunMilliseconds,
+    long SamplingStateBytes,
+    int EligibleProjects,
+    int EligibleSourceFiles,
+    int EligibleSourceLines,
+    int ProjectAgeChangeCount,
+    double ProjectAgeDeltaUnits,
+    double RepeatProjectAgeDeltaUnits,
+    ModuleStats[] Rules,
+    Candidate[]? EligibleBoringnessCandidates
+);
 
 internal static class Program
 {
@@ -36,7 +78,7 @@ internal static class Program
                 ?? throw new InvalidOperationException("Variant list was empty.");
             string root = Path.GetFullPath(config.Root);
             var setupTimer = Stopwatch.StartNew();
-            using var repository = new RepositorySession(root);
+            using RepositorySession repository = new(root);
             string[] targets = repository.ResolveTargets([], changed: false);
             var assignments = repository.AssignTargets(targets, []);
             Document[] documents = assignments.Values.Select(x => x.Document).DistinctBy(x => x.Id).ToArray();
@@ -44,29 +86,36 @@ internal static class Program
             int eligibleProjects = repository.Projects.Count;
             setupTimer.Stop();
             string[] disabled = ReadDisabledRules(root);
-            var results = new List<VariantResult>(variants.Length);
+            List<VariantResult> results = new(variants.Length);
             bool includePopulation = true;
             foreach (Variant variant in variants)
             {
                 if (variant.Policy is not ("A" or "B" or "C")) { throw new InvalidOperationException("Unknown policy arm."); }
                 if (variant.Observation is not ("all" or "none")) { throw new InvalidOperationException("Unknown observation arm."); }
-                VariantResult result = RunVariant(repository, documents, config, variant, disabled,
-                    setupTimer.ElapsedMilliseconds, includePopulation);
+                VariantResult result = RunVariant(repository,
+                        documents,
+                        config,
+                        variant,
+                        disabled,
+                    setupTimer.ElapsedMilliseconds,
+                        includePopulation);
                 results.Add(result);
                 includePopulation = false;
             }
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(config.OutputPath))!);
-            File.WriteAllText(config.OutputPath, JsonSerializer.Serialize(new
-            {
-                schemaVersion = 1,
-                experiment = "M0013",
-                repositoryId = config.RepositoryId,
-                commit = config.Commit,
-                timestampUnixMilliseconds = config.TimestampUnixMilliseconds,
-                workspaceSetupMilliseconds = setupTimer.ElapsedMilliseconds,
-                eligibleProjects,
-                results
-            }, Json));
+            File.WriteAllText(config.OutputPath,
+    JsonSerializer.Serialize(new
+    {
+        schemaVersion = 1,
+        experiment = "M0013",
+        repositoryId = config.RepositoryId,
+        commit = config.Commit,
+        timestampUnixMilliseconds = config.TimestampUnixMilliseconds,
+        workspaceSetupMilliseconds = setupTimer.ElapsedMilliseconds,
+        eligibleProjects,
+        results
+    },
+                    Json));
             Console.WriteLine($"M0013 replayed {results.Count} fixed policy/seed/observation states at {config.Commit}.");
             return 0;
         }
@@ -77,8 +126,15 @@ internal static class Program
         }
     }
 
-    private static VariantResult RunVariant(RepositorySession repository, Document[] documents, RunConfig config,
-        Variant variant, string[] disabled, long setupMilliseconds, bool includePopulation)
+    private static VariantResult RunVariant(
+        RepositorySession repository,
+        Document[] documents,
+        RunConfig config,
+        Variant variant,
+        string[] disabled,
+        long setupMilliseconds,
+        bool includePopulation
+    )
     {
         var before = ReadProjectStates(variant.StatePath);
         RunPass first = RunPassOnce(repository, documents, config, variant, disabled, before);
@@ -89,14 +145,34 @@ internal static class Program
         double repeatDelta = DifferenceTotal(afterFirst, afterRepeat);
         int ageChangeCount = ChangedProjectCount(before, afterFirst);
         long stateBytes = File.Exists(variant.StatePath) ? new FileInfo(variant.StatePath).Length : 0;
-        return new(variant.Id, variant.Policy, variant.Observation, variant.Id.Split('|')[2], config.Commit,
-            config.TimestampUnixMilliseconds, setupMilliseconds, first.ElapsedMilliseconds, repeat.ElapsedMilliseconds,
-            stateBytes, afterRepeat.Count, afterRepeat.Values.Sum(x => x.Files), afterRepeat.Values.Sum(x => x.Loc),
-            ageChangeCount, ageDelta, repeatDelta, first.Modules, includePopulation ? first.Candidates : null);
+        return new(variant.Id,
+                variant.Policy,
+                variant.Observation,
+                variant.Id.Split('|')[2],
+                config.Commit,
+            config.TimestampUnixMilliseconds,
+                setupMilliseconds,
+                first.ElapsedMilliseconds,
+                repeat.ElapsedMilliseconds,
+            stateBytes,
+                afterRepeat.Count,
+                afterRepeat.Values.Sum(x => x.Files),
+                afterRepeat.Values.Sum(x => x.Loc),
+            ageChangeCount,
+                ageDelta,
+                repeatDelta,
+                first.Modules,
+                includePopulation ? first.Candidates : null);
     }
 
-    private static RunPass RunPassOnce(RepositorySession repository, Document[] documents, RunConfig config,
-        Variant variant, string[] disabled, Dictionary<string, ProjectMetric> beforeProjects)
+    private static RunPass RunPassOnce(
+        RepositorySession repository,
+        Document[] documents,
+        RunConfig config,
+        Variant variant,
+        string[] disabled,
+        Dictionary<string, ProjectMetric> beforeProjects
+    )
     {
         string samplingPath = Path.Combine(repository.Root, ".hygiene", ".state", "sampling.json");
         Directory.CreateDirectory(Path.GetDirectoryName(samplingPath)!);
@@ -106,12 +182,12 @@ internal static class Program
         }
         else
         {
-            var initial = new SamplingStateFile(2, variant.Seed, [], ProjectActivity.StateVersion, []);
+            SamplingStateFile initial = new SamplingStateFile(2, variant.Seed, [], ProjectActivity.StateVersion, []);
             File.WriteAllText(samplingPath, JsonSerializer.Serialize(initial, Json));
         }
 
         var timer = Stopwatch.StartNew();
-        var context = new RuleContext(repository, documents);
+        RuleContext context = new(repository, documents);
         Dictionary<string, double> currentProjectAges = new(StringComparer.Ordinal);
         Document[] activityDocuments = documents.Where(RuleContext.IsEligibleSourceDocument).ToArray();
         if (variant.Policy is "A" or "C")
@@ -168,7 +244,7 @@ internal static class Program
         RuleModuleExecution[] executions = modules
             .Select(module => new RuleModuleExecution(module.Descriptor, module.Evaluate(context))).ToArray();
         var documentProjects = activityDocuments.ToDictionary(document => context.RelativePath(document), document => context.ProjectIdentity(document), StringComparer.Ordinal);
-        var moduleStats = new List<ModuleStats>(executions.Length);
+        List<ModuleStats> moduleStats = new(executions.Length);
         Candidate[] candidates = [];
         foreach (RuleModuleExecution execution in executions)
         {
@@ -216,8 +292,14 @@ internal static class Program
             int dueAfterObservation = subjectSampler is not null
                 ? eligible.Count(subject => subjectSampler.Due(subject.Identity) is not null)
                 : populationUnits.Sum(unit => modulePopulationSampler!.DueEvents(unit).Count);
-            moduleStats.Add(new(execution.Descriptor.Id, eligible.Length, dueCount, selected.Length, accepted,
-                dueAfterObservation, selected.Select(x => x.Identity).ToArray(), selected.Select(ToCandidate).ToArray()));
+            moduleStats.Add(new(execution.Descriptor.Id,
+                    eligible.Length,
+                    dueCount,
+                    selected.Length,
+                    accepted,
+                dueAfterObservation,
+                    selected.Select(x => x.Identity).ToArray(),
+                    selected.Select(ToCandidate).ToArray()));
         }
 
         if (variant.Policy == "A" && populationSampler is not null)
@@ -234,8 +316,11 @@ internal static class Program
         return new(moduleStats.ToArray(), candidates, timer.ElapsedMilliseconds);
     }
 
-    private static Candidate ToCandidate(ReviewSubject subject) => new(subject.Identity, subject.Item.Path,
-        subject.Item.Line, subject.Item.Symbol ?? string.Empty, subject.Item.Declaration ?? string.Empty,
+    private static Candidate ToCandidate(ReviewSubject subject) => new(subject.Identity,
+            subject.Item.Path,
+        subject.Item.Line,
+            subject.Item.Symbol ?? string.Empty,
+            subject.Item.Declaration ?? string.Empty,
         subject.PopulationTicket is PopulationTicket ticket ? ticket.UnitId : null);
 
     private static string[] ReadDisabledRules(string root)
@@ -253,12 +338,12 @@ internal static class Program
         if (!File.Exists(statePath)) { return new(StringComparer.Ordinal); }
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(statePath));
         if (!document.RootElement.TryGetProperty("Projects", out JsonElement projects)) { return new(StringComparer.Ordinal); }
-        var result = new Dictionary<string, ProjectMetric>(StringComparer.Ordinal);
+        Dictionary<string, ProjectMetric> result = new(StringComparer.Ordinal);
         foreach (JsonElement project in projects.EnumerateArray())
         {
             string id = project.GetProperty("ProjectId").GetString() ?? string.Empty;
             int files = 0, loc = 0;
-            var fingerprints = new List<string>();
+            List<string> fingerprints = new();
             foreach (JsonElement source in project.GetProperty("Sources").EnumerateArray())
             {
                 files++;
@@ -281,7 +366,8 @@ internal static class Program
     {
         foreach (var pair in before)
         {
-            if (after.TryGetValue(pair.Key, out ProjectMetric? current) && pair.Value.Fingerprint == current.Fingerprint && pair.Value.Age != current.Age)
+            if (after.TryGetValue(pair.Key, out ProjectMetric? current) && pair.Value.Fingerprint == current.Fingerprint &&
+                    pair.Value.Age != current.Age)
             {
                 throw new InvalidOperationException("An unchanged project source fingerprint changed activity age.");
             }
@@ -290,7 +376,7 @@ internal static class Program
 
     private static Dictionary<string, string> ParseArguments(string[] args)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> result = new(StringComparer.Ordinal);
         for (int i = 0; i < args.Length; i++)
         {
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Length) { throw new ArgumentException("Expected --name value arguments."); }
@@ -300,18 +386,30 @@ internal static class Program
         return result;
     }
 
-    private sealed record ProjectMetric(double Age, int Files, int Loc, string Fingerprint);
-    private sealed record RunPass(ModuleStats[] Modules, Candidate[] Candidates, long ElapsedMilliseconds);
+    private sealed record ProjectMetric(
+        double Age,
+        int Files,
+        int Loc,
+        string Fingerprint
+    );
+    private sealed record RunPass(
+        ModuleStats[] Modules,
+        Candidate[] Candidates,
+        long ElapsedMilliseconds
+    );
 }
 
 internal static class ResearchSamplerAccess
 {
-    internal static object? SubjectSamplerForResearch(this RuleModuleResult result, RuleContext context, string ruleId, int ruleVersion)
-    {
-        return ruleId switch
-        {
-            "docs.summary.quality.review" or "docs.summary.language.german.review" => context.Sampling.SubjectSampler(ruleId, ruleVersion),
-            _ => null
-        };
-    }
+    internal static object? SubjectSamplerForResearch(
+        this RuleModuleResult result,
+        RuleContext context,
+        string ruleId,
+        int ruleVersion
+    )
+=> ruleId switch
+{
+    "docs.summary.quality.review" or "docs.summary.language.german.review" => context.Sampling.SubjectSampler(ruleId, ruleVersion),
+    _ => null
+};
 }

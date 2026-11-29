@@ -1,6 +1,6 @@
-using DotNetAiWorkbench.Autoformat.Core;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using DotNetAiWorkbench.Autoformat.Core;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace DotNetAiWorkbench.Autoformat.Tests;
@@ -14,7 +14,8 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string sourcePath = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, """
+        await File.WriteAllTextAsync(project,
+                """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         string fixtureSource = "using System.Collections.Generic;\nclass Sample { int _value; public Sample(int value) { _value = value; } int Value() { return 1; } IReadOnlyList<int> Items() { return new List<int> { 1, 2, 3 }; } void Process(int first, string second, bool third) { }\n // autoformat:retain readability.comments -- keep the annotated member's layout\n void KeepComments() {\n // keep this comment's indentation\n Call();\n CallAgain();\n }\n}";
@@ -25,7 +26,7 @@ public class CanonicalizerTests
             await Assert.That(restore.ExitCode).IsEqualTo(0);
         }
 
-        var engine = new RewriteEngine(root, requireCleanCheckpoint: false);
+        RewriteEngine engine = new(root, requireCleanCheckpoint: false);
         RewriteResult first = engine.Rewrite("normalize", [sourcePath]);
         string normalized = await File.ReadAllTextAsync(sourcePath);
         await Assert.That(first.ChangedCount).IsEqualTo(1);
@@ -52,7 +53,8 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string source = Path.Combine(root, "Flow.cs");
-        await File.WriteAllTextAsync(project, """
+        await File.WriteAllTextAsync(project,
+                """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         const string fixture = "class Sample { static void Run(string[] args) { var count = 0; for (int i = 0; i < args.Length; i++) { if (args[i].Length == 0) { continue; } count++; } if (count > 1) { count--; } } }\n";
@@ -65,7 +67,7 @@ public class CanonicalizerTests
 
         try
         {
-            var engine = new RewriteEngine(root, requireCleanCheckpoint: false);
+            RewriteEngine engine = new(root, requireCleanCheckpoint: false);
             RewriteResult first = engine.Rewrite("normalize", [source]);
             string canonical = await File.ReadAllTextAsync(source);
             RewriteResult second = engine.Rewrite("normalize", [source]);
@@ -436,7 +438,7 @@ public class CanonicalizerTests
     [Test]
     public async Task RetainedLongLineAndBlankSpacingStayLocalToTheirRule()
     {
-        string longArgument = new string('x', 130);
+        string longArgument = new('x', 130);
         string source = "class Sample {\nvoid Run() {\n// autoformat:retain readability.long-line -- keep this diagnostic invocation intact\nCall(\"" + longArgument + "\");\n}\n// autoformat:retain readability.comments -- preserve authored spacing\nvoid Keep() {\n\n\nCall();\nCallAgain();\n}\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
         await Assert.That(result).Contains("Call(\"" + longArgument + "\")");
@@ -480,7 +482,7 @@ public class CanonicalizerTests
     [Test]
     public async Task WrapsLongCollectionAtElementBoundariesAndPreservesLiteralContents()
     {
-        string a = new string('a', 46), b = new string('b', 46), c = new string('c', 46);
+        string a = new('a', 46), b = new('b', 46), c = new('c', 46);
         string source = $"class Sample {{ string[] Values = new string[] {{ \"{a}\", \"{b}\", \"{c}\" }}; }}";
         string first = CSharpCanonicalizer.Normalize(source, null, out _);
         string second = CSharpCanonicalizer.Normalize(first, null, out _);

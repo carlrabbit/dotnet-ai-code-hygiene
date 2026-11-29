@@ -7,17 +7,30 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
-internal sealed record ModernizationRetention(string Path, string RuleId, string Reason, int CommentLine, TextSpan SubjectSpan, bool Valid,
-    bool IsNative = false, string? NativeDiagnosticId = null);
+internal sealed record ModernizationRetention(
+    string Path,
+    string RuleId,
+    string Reason,
+    int CommentLine,
+    TextSpan SubjectSpan,
+    bool Valid,
+    bool IsNative = false,
+    string? NativeDiagnosticId = null
+);
 
 internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
 {
-    private static readonly Rule DescriptorValue = new("modernization.source-exception", 1, "finding", "finding", "Validate narrow source-owned modernization retention annotations.", false);
+    private static readonly Rule DescriptorValue = new("modernization.source-exception",
+            1,
+            "finding",
+            "finding",
+            "Validate narrow source-owned modernization retention annotations.",
+            false);
     public Rule Descriptor => DescriptorValue;
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var findings = new List<Finding>();
-        var parsedByDocument = new Dictionary<Document, (string Path, string Source, IReadOnlyList<ModernizationRetention> Exceptions)>();
+        List<Finding> findings = new();
+        Dictionary<Document, (string Path, string Source, IReadOnlyList<ModernizationRetention> Exceptions)> parsedByDocument = new();
         foreach (Document document in context.ReportingDocuments)
         {
             string path = context.RelativePath(document);
@@ -31,25 +44,40 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
         HashSet<ExceptionCandidate> candidates = GetCandidatesForExceptions(context,
             retentions.Where(retention => retention.Valid && ModernizationSourceExceptions.IsKnownRule(retention.RuleId)).ToArray());
         HashSet<(string Path, int CommentLine)> ineffectiveNativeSuppressions = GetIneffectiveNativeSuppressions(context,
-            parsedByDocument.Keys.ToArray(), retentions.Where(retention => retention.Valid && retention.IsNative).ToArray());
+            parsedByDocument.Keys.ToArray(),
+                retentions.Where(retention => retention.Valid && retention.IsNative).ToArray());
 
         foreach ((Document _, (string path, string source, IReadOnlyList<ModernizationRetention> exceptions)) in parsedByDocument)
         {
             foreach (ModernizationRetention retention in exceptions)
             {
-                bool stale = retention.Valid && (retention.IsNative && retention.RuleId.StartsWith("sdk.", StringComparison.Ordinal)
+                bool stale = retention.Valid &&
+    (retention.IsNative && retention.RuleId.StartsWith("sdk.", StringComparison.Ordinal)
                     ? ineffectiveNativeSuppressions.Contains((path, retention.CommentLine))
                     : !candidates.Any(candidate => candidate.RuleId == retention.RuleId && candidate.Path == path
-                        && (retention.IsNative ? candidate.DiagnosticId == retention.NativeDiagnosticId : true)
-                        && retention.SubjectSpan.Contains(candidate.Span)));
+                        &&
+                        (retention.IsNative ? candidate.DiagnosticId == retention.NativeDiagnosticId : true)
+                        &&
+    retention.SubjectSpan.Contains(candidate.Span)));
                 if (retention.Valid && !stale) { continue; }
                 string message = stale
                     ? retention.IsNative ? "Ineffective or stale native IDE suppression: the SDK reports that this warning suppression is unnecessary."
                         : "Stale modernization retention comment: no matching eligible candidate remains in its attached syntax subject."
                     : "Malformed, unknown-rule, unjustified, or unattached modernization retention comment or native pragma.";
-                findings.Add(new Finding("", "", Descriptor.Id, Descriptor.Version, Descriptor.Classification, path, retention.CommentLine, 1,
-                    retention.RuleId, message, "Use // hygiene:retain modernization.<known-rule> -- <concrete local reason> immediately before one declaration or statement.",
-                    "Source-local modernization retention annotations must be narrow and justified.", message, "The comment must name one enabled modernization rule, attach to one source syntax subject, and explain a concrete local constraint.",
+                findings.Add(new Finding("",
+                        "",
+                        Descriptor.Id,
+                        Descriptor.Version,
+                        Descriptor.Classification,
+                        path,
+                        retention.CommentLine,
+                        1,
+                    retention.RuleId,
+                        message,
+                        "Use // hygiene:retain modernization.<known-rule> -- <concrete local reason> immediately before one declaration or statement.",
+                    "Source-local modernization retention annotations must be narrow and justified.",
+                        message,
+                        "The comment must name one enabled modernization rule, attach to one source syntax subject, and explain a concrete local constraint.",
                     "source-exception:" + retention.CommentLine.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(source + "\0" + retention.CommentLine)))));
             }
@@ -57,11 +85,16 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
         return RuleModuleResult.FindingsOnly(findings);
     }
 
-    private sealed record ExceptionCandidate(string RuleId, string Path, string DiagnosticId, TextSpan Span);
+    private sealed record ExceptionCandidate(
+        string RuleId,
+        string Path,
+        string DiagnosticId,
+        TextSpan Span
+    );
 
     private static HashSet<ExceptionCandidate> GetCandidatesForExceptions(RuleContext context, IReadOnlyList<ModernizationRetention> retentions)
     {
-        var result = new HashSet<ExceptionCandidate>();
+        HashSet<ExceptionCandidate> result = new();
         var targets = retentions.GroupBy(retention => (retention.RuleId, retention.Path));
         foreach (IGrouping<(string RuleId, string Path), ModernizationRetention> target in targets)
         {
@@ -75,10 +108,12 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
                 Project analysisProject = ModernizationSourceExceptions.WithoutNativePragmas(project, target.Key.RuleId);
                 string cacheKey = "modernization-candidates\0" + project.Id + "\0" + target.Key.RuleId + "\0" + analysisProject.Version + "\0" + bool.TrueString + "\0" + fullTarget;
                 IReadOnlyList<ModernizationCandidateGroup> groups = context.Session.GetFact(cacheKey,
-                    () => module.BuildCandidatesForPath(analysisProject, analysisProject == project
+                    () => module.BuildCandidatesForPath(analysisProject,
+                        analysisProject == project
                         ? context.Session.GetCompilation(project)
                         : analysisProject.GetCompilationAsync().GetAwaiter().GetResult()
-                            ?? throw new ProductException($"Could not compile source-exception subject project '{project.Name}'."), fullTarget));
+                            ?? throw new ProductException($"Could not compile source-exception subject project '{project.Name}'."),
+                        fullTarget));
                 foreach (ModernizationCandidateGroup group in groups)
                 {
                     string projectDirectory = Path.GetDirectoryName(project.FilePath!)!;
@@ -97,10 +132,13 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
         return result;
     }
 
-    private static HashSet<(string Path, int Line)> GetIneffectiveNativeSuppressions(RuleContext context,
-        IReadOnlyList<Document> documents, IReadOnlyList<ModernizationRetention> retentions)
+    private static HashSet<(string Path, int Line)> GetIneffectiveNativeSuppressions(
+        RuleContext context,
+        IReadOnlyList<Document> documents,
+        IReadOnlyList<ModernizationRetention> retentions
+    )
     {
-        var result = new HashSet<(string, int)>();
+        HashSet<(string, int)> result = new();
         ModernizationRetention[] sdkSuppressions = retentions.Where(retention => retention.RuleId.StartsWith("sdk.", StringComparison.Ordinal)).ToArray();
         if (sdkSuppressions.Length == 0) { return result; }
         foreach (IGrouping<Project, Document> projectGroup in documents.GroupBy(document => document.Project))
@@ -109,7 +147,8 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
             ModernizationRetention[] projectSuppressions = sdkSuppressions.Where(retention => projectPaths.Contains(retention.Path, StringComparer.Ordinal)).ToArray();
             if (projectSuppressions.Length == 0) { continue; }
             string cacheKey = "source-exception-sdk-candidates\0" + projectGroup.Key.Id;
-            ImmutableArray<Diagnostic> diagnostics = context.Session.GetFact(cacheKey, () =>
+            ImmutableArray<Diagnostic> diagnostics = context.Session.GetFact(cacheKey,
+                    () =>
             {
                 Compilation compilation = context.Session.GetCompilation(projectGroup.Key);
                 Compilation unsuppressed = compilation;
@@ -131,8 +170,10 @@ internal sealed class ModernizationSourceExceptionRuleModule : IRuleModule
                 string fullPath = Path.GetFullPath(Path.Combine(context.Session.Root, suppression.Path));
                 string source = context.Text(projectGroup.First(document => context.RelativePath(document) == suppression.Path)).ToString();
                 bool hasCandidate = diagnostics.Any(diagnostic => diagnostic.Id == "IDE0090" && diagnostic.Location.SourceTree is not null
-                    && string.Equals(Path.GetFullPath(diagnostic.Location.SourceTree.FilePath), fullPath, StringComparison.OrdinalIgnoreCase)
-                    && suppression.SubjectSpan.Contains(diagnostic.Location.SourceSpan));
+                    &&
+                        string.Equals(Path.GetFullPath(diagnostic.Location.SourceTree.FilePath), fullPath, StringComparison.OrdinalIgnoreCase)
+                    &&
+    suppression.SubjectSpan.Contains(diagnostic.Location.SourceSpan));
                 if (!hasCandidate) { result.Add((suppression.Path, suppression.CommentLine)); }
             }
         }
@@ -146,18 +187,29 @@ internal static class ModernizationSourceExceptions
 {
     private static readonly HashSet<string> Rules =
     [
-        "modernization.var-style", "modernization.expression-body", "modernization.collection-expression",
-        "modernization.primary-constructor", "modernization.switch-expression", "modernization.conditional",
-        "modernization.object-initializer", "modernization.readonly-field", "modernization.inline-declaration"
+        "modernization.var-style",
+            "modernization.expression-body",
+            "modernization.collection-expression",
+        "modernization.primary-constructor",
+            "modernization.switch-expression",
+            "modernization.conditional",
+        "modernization.object-initializer",
+            "modernization.readonly-field",
+            "modernization.inline-declaration"
     ];
-    private static readonly Regex Syntax = new("^//\\s*hygiene:retain\\s+(modernization\\.[a-z0-9.-]+)\\s+--\\s*(.*)$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex Syntax = new("^//\\s*hygiene:retain\\s+(modernization\\.[a-z0-9.-]+)\\s+--\\s*(.*)$",
+            RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    internal static IReadOnlyList<ModernizationRetention> Parse(string path, string source, CSharpParseOptions? parseOptions = null)
+    internal static IReadOnlyList<ModernizationRetention> Parse(
+        string path,
+        string source,
+        CSharpParseOptions? parseOptions = null
+    )
     {
         SourceText text = SourceText.From(source);
         SyntaxTree tree = CSharpSyntaxTree.ParseText(text, parseOptions, path: path);
         SyntaxNode root = tree.GetRoot();
-        var results = new List<ModernizationRetention>();
+        List<ModernizationRetention> results = new();
         SyntaxTrivia[] comments = root.DescendantTrivia(descendIntoTrivia: false)
             .Where(trivia => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia)).ToArray();
         foreach (SyntaxTrivia trivia in comments.Where(trivia => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia)))
@@ -193,12 +245,23 @@ internal static class ModernizationSourceExceptions
         return results;
     }
 
-    private sealed record PendingPragma(int Line, string Reason, bool Valid, string RuleId, string DiagnosticId, TextSpan DirectiveSpan);
+    private sealed record PendingPragma(
+        int Line,
+        string Reason,
+        bool Valid,
+        string RuleId,
+        string DiagnosticId,
+        TextSpan DirectiveSpan
+    );
 
-    private static IEnumerable<ModernizationRetention> ParsePragmas(SyntaxTree tree, SourceText text, string path)
+    private static IEnumerable<ModernizationRetention> ParsePragmas(
+        SyntaxTree tree,
+        SourceText text,
+        string path
+    )
     {
-        var results = new List<ModernizationRetention>();
-        var disabled = new Dictionary<string, PendingPragma>(StringComparer.OrdinalIgnoreCase);
+        List<ModernizationRetention> results = new();
+        Dictionary<string, PendingPragma> disabled = new(StringComparer.OrdinalIgnoreCase);
         SyntaxNode root = tree.GetRoot();
         SyntaxTrivia[] comments = root.DescendantTrivia(descendIntoTrivia: true)
             .Where(trivia => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia)).ToArray();
@@ -225,34 +288,73 @@ internal static class ModernizationSourceExceptions
             {
                 if (!disabled.TryAdd(key, new PendingPragma(line, reason, valid, ruleId, diagnosticId, directive.Span)))
                 {
-                    results.Add(new(path, ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId, reason, line + 1, default, false, IsNative: true, NativeDiagnosticId: diagnosticId));
+                    results.Add(new(path,
+                            ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId,
+                            reason,
+                            line + 1,
+                            default,
+                            false,
+                            IsNative: true,
+                            NativeDiagnosticId: diagnosticId));
                 }
-                if (!valid) { results.Add(new(path, ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId, reason, line + 1, default, false, IsNative: true, NativeDiagnosticId: diagnosticId)); }
+                if (!valid)
+                {
+                    results.Add(new(path,
+                            ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId,
+                            reason,
+                            line + 1,
+                            default,
+                            false,
+                            IsNative: true,
+                            NativeDiagnosticId: diagnosticId));
+                }
             }
             else
             {
                 if (!disabled.Remove(key, out PendingPragma? scope) || line - scope.Line > 12)
                 {
-                    results.Add(new(path, ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId, "", line + 1, default, false, IsNative: true, NativeDiagnosticId: diagnosticId));
+                    results.Add(new(path,
+                            ruleId.Length > 0 ? ruleId : "sdk." + diagnosticId,
+                            "",
+                            line + 1,
+                            default,
+                            false,
+                            IsNative: true,
+                            NativeDiagnosticId: diagnosticId));
                 }
                 else if (scope.Valid)
                 {
-                    results.Add(new(path, scope.RuleId, scope.Reason, scope.Line + 1,
-                        TextSpan.FromBounds(scope.DirectiveSpan.End, Math.Max(scope.DirectiveSpan.End, directive.SpanStart)), true,
-                        IsNative: true, NativeDiagnosticId: scope.DiagnosticId));
+                    results.Add(new(path,
+                            scope.RuleId,
+                            scope.Reason,
+                            scope.Line + 1,
+                        TextSpan.FromBounds(scope.DirectiveSpan.End, Math.Max(scope.DirectiveSpan.End, directive.SpanStart)),
+                            true,
+                        IsNative: true,
+                            NativeDiagnosticId: scope.DiagnosticId));
                 }
             }
         }
         foreach (PendingPragma remaining in disabled.Values)
         {
-            results.Add(new(path, remaining.RuleId.Length > 0 ? remaining.RuleId : "sdk." + remaining.DiagnosticId,
-                remaining.Reason, remaining.Line + 1, default, false, IsNative: true, NativeDiagnosticId: remaining.DiagnosticId));
+            results.Add(new(path,
+                    remaining.RuleId.Length > 0 ? remaining.RuleId : "sdk." + remaining.DiagnosticId,
+                remaining.Reason,
+                    remaining.Line + 1,
+                    default,
+                    false,
+                    IsNative: true,
+                    NativeDiagnosticId: remaining.DiagnosticId));
         }
         return results;
     }
 
-    private static string GetPragmaJustification(SyntaxNode root, SourceText text, SyntaxTrivia[] comments,
-        PragmaWarningDirectiveTriviaSyntax directive)
+    private static string GetPragmaJustification(
+        SyntaxNode root,
+        SourceText text,
+        SyntaxTrivia[] comments,
+        PragmaWarningDirectiveTriviaSyntax directive
+    )
     {
         TextLine directiveLine = text.Lines.GetLineFromPosition(directive.SpanStart);
         SyntaxTrivia? sameLine = directive.DescendantTrivia(descendIntoTrivia: true)
@@ -261,13 +363,17 @@ internal static class ModernizationSourceExceptions
         if (sameLine is SyntaxTrivia sameLineComment) { return CommentText(sameLineComment); }
 
         SyntaxTrivia? preceding = comments.Where(comment => text.Lines.GetLinePositionSpan(comment.Span).End.Line == directiveLine.LineNumber - 1
-                && string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(
+                &&
+                string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(
                     text.Lines[text.Lines.GetLinePositionSpan(comment.Span).Start.Line].Start, comment.SpanStart)))
-                && string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(comment.Span.End,
+                &&
+    string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(comment.Span.End,
                     text.Lines[text.Lines.GetLinePositionSpan(comment.Span).End.Line].End)))
-                && string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(
+                &&
+    string.IsNullOrWhiteSpace(text.ToString(TextSpan.FromBounds(
                     text.Lines[text.Lines.GetLinePositionSpan(comment.Span).End.Line].End, directiveLine.Start)))
-                && root.FullSpan.Contains(comment.Span))
+                &&
+    root.FullSpan.Contains(comment.Span))
             .OrderByDescending(comment => comment.SpanStart).Cast<SyntaxTrivia?>().FirstOrDefault();
         return preceding is SyntaxTrivia precedingComment ? CommentText(precedingComment) : "";
     }
@@ -280,7 +386,12 @@ internal static class ModernizationSourceExceptions
         return "";
     }
 
-    private static bool OnlyWhitespaceOrComments(SourceText text, SyntaxTrivia[] comments, int start, int end)
+    private static bool OnlyWhitespaceOrComments(
+        SourceText text,
+        SyntaxTrivia[] comments,
+        int start,
+        int end
+    )
     {
         if (end < start) { return false; }
         var commentSpans = comments.Where(comment => comment.SpanStart >= start && comment.Span.End <= end)
@@ -308,21 +419,38 @@ internal static class ModernizationSourceExceptions
         _ => ""
     };
 
-    internal static ReviewOccurrence[] Filter(string ruleId, ReviewOccurrence[] occurrences, IReadOnlyDictionary<string, string> sources,
-        RuleContext context, bool exhaustiveAudit, out int suppressedCount)
+    internal static ReviewOccurrence[] Filter(
+        string ruleId,
+        ReviewOccurrence[] occurrences,
+        IReadOnlyDictionary<string, string> sources,
+        RuleContext context,
+        bool exhaustiveAudit,
+        out int suppressedCount
+    )
         => Filter(ruleId, occurrences, sources, context.SourceExceptions, exhaustiveAudit, out suppressedCount);
 
     // Parser-level fixture entry point; command execution uses the RuleContext cache above.
-    internal static ReviewOccurrence[] Filter(string ruleId, ReviewOccurrence[] occurrences, IReadOnlyDictionary<string, string> sources,
-        bool exhaustiveAudit, out int suppressedCount)
+    internal static ReviewOccurrence[] Filter(
+        string ruleId,
+        ReviewOccurrence[] occurrences,
+        IReadOnlyDictionary<string, string> sources,
+        bool exhaustiveAudit,
+        out int suppressedCount
+    )
         => Filter(ruleId, occurrences, sources, static (path, source) => Parse(path, source), exhaustiveAudit, out suppressedCount);
 
-    private static ReviewOccurrence[] Filter(string ruleId, ReviewOccurrence[] occurrences, IReadOnlyDictionary<string, string> sources,
-        Func<string, string, IReadOnlyList<ModernizationRetention>> parse, bool exhaustiveAudit, out int suppressedCount)
+    private static ReviewOccurrence[] Filter(
+        string ruleId,
+        ReviewOccurrence[] occurrences,
+        IReadOnlyDictionary<string, string> sources,
+        Func<string, string, IReadOnlyList<ModernizationRetention>> parse,
+        bool exhaustiveAudit,
+        out int suppressedCount
+    )
     {
         suppressedCount = 0;
-        var retained = new List<ReviewOccurrence>(occurrences.Length);
-        var parsedByPath = new Dictionary<string, IReadOnlyList<ModernizationRetention>>(StringComparer.Ordinal);
+        List<ReviewOccurrence> retained = new(occurrences.Length);
+        Dictionary<string, IReadOnlyList<ModernizationRetention>> parsedByPath = new(StringComparer.Ordinal);
         foreach (ReviewOccurrence occurrence in occurrences)
         {
             if (!sources.TryGetValue(occurrence.Path, out string? source))
@@ -341,7 +469,8 @@ internal static class ModernizationSourceExceptions
                 parsedByPath.Add(occurrence.Path, parsed);
             }
             ModernizationRetention? exception = parsed.Where(item => item.Valid
-                    && (item.IsNative ? item.RuleId == ruleId && item.NativeDiagnosticId == occurrence.DiagnosticId : item.RuleId == ruleId))
+                    &&
+                    (item.IsNative ? item.RuleId == ruleId && item.NativeDiagnosticId == occurrence.DiagnosticId : item.RuleId == ruleId))
                 .FirstOrDefault(item => occurrence.CandidateSpan is TextSpan candidateSpan && item.SubjectSpan.Contains(candidateSpan));
             if (exception is null)
             {
@@ -356,10 +485,15 @@ internal static class ModernizationSourceExceptions
 
     internal static bool IsKnownRule(string ruleId) => Rules.Contains(ruleId);
     internal static bool ContainsAnnotation(string source) => source.Contains("hygiene:retain", StringComparison.Ordinal)
-        || source.Contains("#pragma warning", StringComparison.Ordinal);
+        ||
+            source.Contains("#pragma warning", StringComparison.Ordinal);
     internal static bool IsMeaningful(string reason) => reason.Length >= 20
-        && !Regex.IsMatch(reason, "^(keep|retain|leave|unchanged|no reason|n/a|todo)\\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-        && reason.Any(char.IsLetter);
+        &&
+    !Regex.IsMatch(reason,
+            "^(keep|retain|leave|unchanged|no reason|n/a|todo)\\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+        &&
+    reason.Any(char.IsLetter);
 
     internal static Project WithoutNativePragmas(Project project, string ruleId)
     {
@@ -393,10 +527,14 @@ internal static class ModernizationSourceExceptions
         return result;
     }
 
-    internal static SourceText RemoveNativePragmaDirectives(SyntaxTree tree, SourceText source, IReadOnlyCollection<string> diagnosticIds)
+    internal static SourceText RemoveNativePragmaDirectives(
+        SyntaxTree tree,
+        SourceText source,
+        IReadOnlyCollection<string> diagnosticIds
+    )
     {
         SyntaxNode root = tree.GetRoot();
-        var changes = new List<TextChange>();
+        List<TextChange> changes = new();
         foreach (SyntaxTrivia trivia in root.DescendantTrivia(descendIntoTrivia: true))
         {
             if (trivia.GetStructure() is not PragmaWarningDirectiveTriviaSyntax directive || !directive.IsActive) { continue; }

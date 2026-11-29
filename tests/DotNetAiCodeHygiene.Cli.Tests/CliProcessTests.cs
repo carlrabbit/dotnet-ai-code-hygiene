@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
-using DotNetAiCodeHygiene.Cli;
 using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
@@ -85,10 +84,12 @@ public sealed class CliProcessTests
         Directory.CreateDirectory(Path.GetDirectoryName(competingShim)!);
         string manifest = Path.Combine(root, "repo", ".config", "dotnet-tools.json");
         Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
-        await File.WriteAllTextAsync(manifest, "{\"version\":1,\"isRoot\":true,\"tools\":{\"dotnetaicodehygiene.tool\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
+        await File.WriteAllTextAsync(manifest,
+                "{\"version\":1,\"isRoot\":true,\"tools\":{\"dotnetaicodehygiene.tool\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
         string nestedManifest = Path.Combine(nested, ".config", "dotnet-tools.json");
         Directory.CreateDirectory(Path.GetDirectoryName(nestedManifest)!);
-        await File.WriteAllTextAsync(nestedManifest, "{\"version\":1,\"isRoot\":true,\"tools\":{\"DOTNETAICODEHYGIENE.TOOL\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
+        await File.WriteAllTextAsync(nestedManifest,
+                "{\"version\":1,\"isRoot\":true,\"tools\":{\"DOTNETAICODEHYGIENE.TOOL\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
         await File.WriteAllTextAsync(resolverEntry, "[{\"Version\":\"0.12.0\",\"PathToExecutable\":\"" + assembly.Replace("\\", "\\\\") + "\"}]");
         try
         {
@@ -347,8 +348,10 @@ public sealed class CliProcessTests
         {
             await RunProcessAsync("git", repo, "init", "-q");
             Directory.CreateDirectory(Path.Combine(repo, "src"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "public class Fixture { public string Long = \"" + new string('x', 205) + "\"; public void Run() { } }\n/// <summary>Die Fixture beschreibt eine ausgewählte Testressource.</summary>\npublic class ReviewedFixture { }\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"),
+                    "public class Fixture { public string Long = \"" + new string('x', 205) + "\"; public void Run() { } }\n/// <summary>Die Fixture beschreibt eine ausgewählte Testressource.</summary>\npublic class ReviewedFixture { }\n");
             ProcessResult first = await RunCliInAsync(repo, "check", "--output", "json");
             await Assert.That(first.ExitCode).IsEqualTo(0);
             using JsonDocument json = JsonDocument.Parse(first.StandardOutput);
@@ -400,7 +403,17 @@ public sealed class CliProcessTests
             using (JsonDocument explanationJson = JsonDocument.Parse(explanation.StandardOutput))
             {
                 JsonElement value = explanationJson.RootElement;
-                foreach (string field in new[] { "schemaVersion", "ruleId", "ruleVersion", "classification", "path", "line", "column", "observation", "reason", "suggestion", "constraint" })
+                foreach (string field in new[] { "schemaVersion",
+                        "ruleId",
+                        "ruleVersion",
+                        "classification",
+                        "path",
+                        "line",
+                        "column",
+                        "observation",
+                        "reason",
+                        "suggestion",
+                        "constraint" })
                 {
                     await Assert.That(value.TryGetProperty(field, out _)).IsTrue();
                 }
@@ -506,7 +519,8 @@ public sealed class CliProcessTests
         try
         {
             await RunProcessAsync("git", repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string apiPath = Path.Combine(repo, "src", "Api.cs");
             const string apiSource = "/// <summary>Ein gültiger Typ.</summary>\n/// <param name=\"Name\">Der Anzeigename.</param>\npublic record Person(string Name);\n";
             await File.WriteAllTextAsync(apiPath, apiSource);
@@ -548,11 +562,16 @@ public sealed class CliProcessTests
     {
         if (item.GetProperty("id").GetString() != "RI-2"
             || item.GetProperty("path").GetString() != "src/Api.cs"
-            || item.GetProperty("line").GetInt32() != 3
-            || item.GetProperty("column").GetInt32() != 22
-            || item.GetProperty("symbol").GetString() != "T:Person.Name"
-            || item.GetProperty("summary").GetString() != "Der Anzeigename."
-            || item.GetProperty("declaration").GetString() != "Person")
+            ||
+                item.GetProperty("line").GetInt32() != 3
+            ||
+    item.GetProperty("column").GetInt32() != 22
+            ||
+    item.GetProperty("symbol").GetString() != "T:Person.Name"
+            ||
+    item.GetProperty("summary").GetString() != "Der Anzeigename."
+            ||
+    item.GetProperty("declaration").GetString() != "Person")
         {
             throw new InvalidOperationException("Positional-record review item differs from the accepted M0006 public representation.");
         }
@@ -566,7 +585,8 @@ public sealed class CliProcessTests
         try
         {
             await RunProcessAsync("git", repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "public class NoSummary { }");
             ProcessResult jsonResult = await RunCliInAsync(repo, "check", "--output", "json");
             await Assert.That(jsonResult.ExitCode).IsEqualTo(0);
@@ -589,13 +609,30 @@ public sealed class CliProcessTests
         try
         {
             await InitGitAsync(repo, "main");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            string source = string.Join("\n", Enumerable.Range(0, 32).Select(i => $"/// <summary>A useful API description for item {i}.</summary>\npublic class Subject{i} {{ }}"));
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            string source = string.Join("\n",
+                    Enumerable.Range(0, 32).Select(i => $"/// <summary>A useful API description for item {i}.</summary>\npublic class Subject{i} {{ }}"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), source);
             await CommitAllAsync(repo, "initial review population");
             ProcessResult bootstrap = await RunCliInAsync(repo, "bootstrap", "--output", "json");
             await Assert.That(bootstrap.ExitCode).IsEqualTo(0);
-            string[] portfolioRules = ["architecture.abstraction.necessity", "architecture.indirection.value", "architecture.responsibility.cohesion", "architecture.boundary.ownership", "architecture.authority.uniqueness", "architecture.lifecycle.binding", "architecture.mechanism.explicitness", "behavior.error.contract", "behavior.validation.boundary", "behavior.state.consistency", "behavior.resource.ownership", "tests.assertion.effectiveness", "tests.change-contract.coverage", "tests.isolation.coupling", "docs.summary.language.german.review", "comments.intent.review"];
+            string[] portfolioRules = ["architecture.abstraction.necessity",
+                    "architecture.indirection.value",
+                    "architecture.responsibility.cohesion",
+                    "architecture.boundary.ownership",
+                    "architecture.authority.uniqueness",
+                    "architecture.lifecycle.binding",
+                    "architecture.mechanism.explicitness",
+                    "behavior.error.contract",
+                    "behavior.validation.boundary",
+                    "behavior.state.consistency",
+                    "behavior.resource.ownership",
+                    "tests.assertion.effectiveness",
+                    "tests.change-contract.coverage",
+                    "tests.isolation.coupling",
+                    "docs.summary.language.german.review",
+                    "comments.intent.review"];
             foreach (string ruleId in portfolioRules)
             {
                 ProcessResult disabledRule = await RunCliInAsync(repo, "rules", "disable", ruleId);
@@ -699,8 +736,10 @@ public sealed class CliProcessTests
             await RunProcessAsync("git", repo, "init", "-q", "-b", "main");
             await RunProcessAsync("git", repo, "config", "user.email", "fixture@example.invalid");
             await RunProcessAsync("git", repo, "config", "user.name", "Gate Fixture");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "/// <summary>A useful API description.</summary>\npublic class Api { public int Value => 1; }");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"),
+                    "/// <summary>A useful API description.</summary>\npublic class Api { public int Value => 1; }");
             await CommitAllAsync(repo, "gate input checkpoint");
             ProcessResult bootstrap = await RunCliInAsync(repo, "bootstrap");
             await Assert.That(bootstrap.ExitCode).IsEqualTo(0);
@@ -708,7 +747,8 @@ public sealed class CliProcessTests
             await RunProcessAsync("git", repo, "commit", "-m", "gate baseline");
 
             string sourcePath = Path.Combine(repo, "src", "Api.cs");
-            await File.WriteAllTextAsync(sourcePath, "/// <summary>A useful API description.</summary>\npublic class Api { public int Value => 2; }\n/// <summary>A second useful API description.</summary>\npublic class ApiTwo { }");
+            await File.WriteAllTextAsync(sourcePath,
+                    "/// <summary>A useful API description.</summary>\npublic class Api { public int Value => 2; }\n/// <summary>A second useful API description.</summary>\npublic class ApiTwo { }");
             ProcessResult bare = await RunCliInAsync(repo, "check", "--output", "json");
             using (JsonDocument output = JsonDocument.Parse(bare.StandardOutput))
             {
@@ -720,7 +760,11 @@ public sealed class CliProcessTests
             {
                 JsonElement quality = output.RootElement.GetProperty("reviewBatches").EnumerateArray().Single(batch => batch.GetProperty("ruleId").GetString() == "docs.summary.quality.review");
                 await Assert.That(quality.GetProperty("populationCount").GetInt32()).IsEqualTo(2);
-                await Assert.That(output.RootElement.GetProperty("reviewBatches").EnumerateArray().Where(batch => batch.GetProperty("ruleId").GetString()!.StartsWith("architecture.", StringComparison.Ordinal) || batch.GetProperty("ruleId").GetString()!.StartsWith("behavior.", StringComparison.Ordinal) || batch.GetProperty("ruleId").GetString()!.StartsWith("tests.", StringComparison.Ordinal) || batch.GetProperty("ruleId").GetString()!.StartsWith("docs.summary.", StringComparison.Ordinal) || batch.GetProperty("ruleId").GetString() == "comments.intent.review").Sum(batch => batch.GetProperty("sampleCount").GetInt32())).IsGreaterThan(0);
+                await Assert.That(output.RootElement.GetProperty("reviewBatches").EnumerateArray().Where(batch => batch.GetProperty("ruleId").GetString()!.StartsWith("architecture.", StringComparison.Ordinal) ||
+                        batch.GetProperty("ruleId").GetString()!.StartsWith("behavior.", StringComparison.Ordinal) ||
+    batch.GetProperty("ruleId").GetString()!.StartsWith("tests.", StringComparison.Ordinal) ||
+    batch.GetProperty("ruleId").GetString()!.StartsWith("docs.summary.", StringComparison.Ordinal) ||
+    batch.GetProperty("ruleId").GetString() == "comments.intent.review").Sum(batch => batch.GetProperty("sampleCount").GetInt32())).IsGreaterThan(0);
                 await Assert.That(quality.GetProperty("sampleCount").GetInt32()).IsLessThanOrEqualTo(10);
             }
             ProcessResult all = await RunCliInAsync(repo, "check", "--review-all", "--output", "json");
@@ -748,8 +792,10 @@ public sealed class CliProcessTests
         try
         {
             await RunProcessAsync("git", repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "/// <summary>Eine verständliche Fixturebeschreibung.</summary>\npublic class Fixture { }\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"),
+                    "/// <summary>Eine verständliche Fixturebeschreibung.</summary>\npublic class Fixture { }\n");
             ProcessResult check = await RunCliInAsync(repo, "check", "--review-all", "--output", "json");
             await Assert.That(check.ExitCode).IsEqualTo(0);
             using JsonDocument json = JsonDocument.Parse(check.StandardOutput);
@@ -775,7 +821,8 @@ public sealed class CliProcessTests
             await Assert.That(externalJson.RootElement.GetProperty("mode").GetString()).IsEqualTo("expanded");
 
             string stalePath = Path.Combine(external, "stale", "request.json");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "/// <summary>Eine geänderte verständliche Fixturebeschreibung.</summary>\npublic class Fixture { }\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"),
+                    "/// <summary>Eine geänderte verständliche Fixturebeschreibung.</summary>\npublic class Fixture { }\n");
             ProcessResult stale = await RunCliInAsync(repo, "review", "handoff", "B-34", "--file", stalePath);
             await Assert.That(stale.ExitCode).IsEqualTo(3);
             await Assert.That(stale.StandardError).Contains("rerun hygiene check");
@@ -800,7 +847,23 @@ public sealed class CliProcessTests
         JsonElement rules = json.RootElement.GetProperty("rules");
         await Assert.That(rules.GetArrayLength()).IsEqualTo(32);
         await Assert.That(rules.EnumerateArray().Select(x => x.GetProperty("id").GetString()!).TakeLast(17).ToArray())
-            .IsEquivalentTo(new[] { "architecture.abstraction.necessity", "architecture.indirection.value", "architecture.responsibility.cohesion", "architecture.boundary.ownership", "architecture.authority.uniqueness", "architecture.lifecycle.binding", "architecture.mechanism.explicitness", "behavior.error.contract", "behavior.validation.boundary", "behavior.state.consistency", "behavior.resource.ownership", "tests.assertion.effectiveness", "tests.change-contract.coverage", "tests.isolation.coupling", "docs.summary.quality.review", "docs.summary.language.german.review", "comments.intent.review" });
+            .IsEquivalentTo(new[] { "architecture.abstraction.necessity",
+                "architecture.indirection.value",
+                "architecture.responsibility.cohesion",
+                "architecture.boundary.ownership",
+                "architecture.authority.uniqueness",
+                "architecture.lifecycle.binding",
+                "architecture.mechanism.explicitness",
+                "behavior.error.contract",
+                "behavior.validation.boundary",
+                "behavior.state.consistency",
+                "behavior.resource.ownership",
+                "tests.assertion.effectiveness",
+                "tests.change-contract.coverage",
+                "tests.isolation.coupling",
+                "docs.summary.quality.review",
+                "docs.summary.language.german.review",
+                "comments.intent.review" });
         await Assert.That(rules.EnumerateArray().Select(x => x.GetProperty("id").GetString()!).Count(id => id.StartsWith("modernization.", StringComparison.Ordinal))).IsEqualTo(10);
         await Assert.That(rules.EnumerateArray().Any(x => x.GetProperty("id").GetString() is "format.csharp.roslyn" or "style.braces.required" or "readability.long-line.review" or "readability.control-flow.visual-block")).IsFalse();
         JsonElement rule = json.RootElement.GetProperty("rules").EnumerateArray().Single(x => x.GetProperty("id").GetString() == "docs.summary.quality.review");
@@ -821,7 +884,26 @@ public sealed class CliProcessTests
         ProcessResult help = await RunCliAsync("help", "--agent");
         await Assert.That(help.ExitCode).IsEqualTo(0);
         await Assert.That(help.StandardOutput).Contains("Workflow:");
-        foreach (string required in new[] { "Semantic check targets:", "--base", "--review-all", "Exit 0", "--output text|json", "without mutation", "--changed", "mutate source", "formatter preview", "disposable clean checkout", "valid Git HEAD recovery checkpoint", "findings", "review accept", "hygiene:retain modernization.", "review expand", "review handoff", "17 focused", ".hygiene", "no model/provider", "dotnet hygiene" })
+        foreach (string required in new[] { "Semantic check targets:",
+                "--base",
+                "--review-all",
+                "Exit 0",
+                "--output text|json",
+                "without mutation",
+                "--changed",
+                "mutate source",
+                "formatter preview",
+                "disposable clean checkout",
+                "valid Git HEAD recovery checkpoint",
+                "findings",
+                "review accept",
+                "hygiene:retain modernization.",
+                "review expand",
+                "review handoff",
+                "17 focused",
+                ".hygiene",
+                "no model/provider",
+                "dotnet hygiene" })
         {
             await Assert.That(help.StandardOutput).Contains(required);
         }
@@ -836,7 +918,8 @@ public sealed class CliProcessTests
         {
             await InitGitAsync(repo, "main");
             string project = Path.Combine(repo, "src", "Fixture.csproj"), file = Path.Combine(repo, "src", "Fixture.cs");
-            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(project,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             const string original = "public class Fixture{public void Run(){}}";
             await File.WriteAllTextAsync(file, original);
             await CommitAllAsync(repo, "clean fixture");
@@ -877,7 +960,8 @@ public sealed class CliProcessTests
             string project = Path.Combine(repo, "Fixture.csproj");
             string source = Path.Combine(repo, "Fixture.cs");
             const string original = "public class Fixture{public void Run(){}}\n";
-            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(project,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(source, original);
 
             await Assert.That(await GitTextAsync(repo, "status", "--porcelain=v1", "--untracked-files=all")).IsEmpty();
@@ -903,7 +987,8 @@ public sealed class CliProcessTests
             await InitGitAsync(repo, "main");
             foreach (string project in new[] { "one", "two" })
             {
-                await File.WriteAllTextAsync(Path.Combine(repo, project, project + ".csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+                await File.WriteAllTextAsync(Path.Combine(repo, project, project + ".csproj"),
+                        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             }
             string style = Path.Combine(repo, "one", "Style.cs");
             string whitespace = Path.Combine(repo, "one", "Whitespace.cs");
@@ -911,12 +996,14 @@ public sealed class CliProcessTests
             string otherBatchStyle = Path.Combine(repo, "two", "OtherStyle.cs");
             string clean = Path.Combine(repo, "two", "Clean.cs");
             string modern = Path.Combine(repo, "two", "Modern.cs");
-            await File.WriteAllTextAsync(Path.Combine(repo, "two", ".editorconfig"), "[*.cs]\ndotnet_style_prefer_simplified_interpolation = true\ndotnet_diagnostic.IDE0071.severity = warning\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, "two", ".editorconfig"),
+                    "[*.cs]\ndotnet_style_prefer_simplified_interpolation = true\ndotnet_diagnostic.IDE0071.severity = warning\n");
             await File.WriteAllTextAsync(style, "public class Style { public object Value = new object(); }\n");
             await File.WriteAllTextAsync(whitespace, "public class Space{ public void Run(){ } }\n");
             await File.WriteAllTextAsync(both, "static public class Both{ public object Value=new object(); }\n");
             await File.WriteAllTextAsync(otherBatchStyle, "public class OtherStyle { public int Value = default(int); }\n");
-            await File.WriteAllTextAsync(clean, "using System.Collections.Generic;\npublic class Clean { public IReadOnlyList<string> Values => new List<string>(); public string Greeting => $\"hello\"; public string Display(int value) => $\"{value.ToString()}\"; }\n");
+            await File.WriteAllTextAsync(clean,
+                    "using System.Collections.Generic;\npublic class Clean { public IReadOnlyList<string> Values => new List<string>(); public string Greeting => $\"hello\"; public string Display(int value) => $\"{value.ToString()}\"; }\n");
             await File.WriteAllTextAsync(modern, "sealed file class Modern { required public string Name { get; init; } }\n");
             _ = new ProfileManager(repo).Bootstrap();
             await CommitAllAsync(repo, "normalization batch fixture");
@@ -952,7 +1039,16 @@ public sealed class CliProcessTests
             using JsonDocument repeatJson = JsonDocument.Parse(repeat.StandardOutput);
             await Assert.That(repeatJson.RootElement.GetProperty("changedCount").GetInt32()).IsEqualTo(0);
 
-            await RunProcessAsync("dotnet", repo, "format", "two/two.csproj", "style", "--no-restore", "--diagnostics", "IDE0071", "--include", "two/Clean.cs");
+            await RunProcessAsync("dotnet",
+                    repo,
+                    "format",
+                    "two/two.csproj",
+                    "style",
+                    "--no-restore",
+                    "--diagnostics",
+                    "IDE0071",
+                    "--include",
+                    "two/Clean.cs");
             string sdkDiagnostic = await File.ReadAllTextAsync(clean);
             await Assert.That(sdkDiagnostic).Contains("$\"hello\"");
             await Assert.That(sdkDiagnostic).Contains("$\"{value}\"");
@@ -968,7 +1064,8 @@ public sealed class CliProcessTests
         try
         {
             await InitGitAsync(repo, "main");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repo, "src", "Fixture.cs");
             string varStylePath = Path.Combine(repo, "src", "VarStyle.cs");
             string exactStylePath = Path.Combine(repo, "src", "ExactStyle.cs");
@@ -978,9 +1075,11 @@ public sealed class CliProcessTests
             await File.WriteAllTextAsync(sourcePath, valid);
             await File.WriteAllTextAsync(varStylePath, hygieneSemantic);
             await File.WriteAllTextAsync(exactStylePath, exactDiagnosticIdentity);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", ".editorconfig"), "[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n[ExactStyle.cs]\ncsharp_style_var_for_built_in_types = true:warning\ncsharp_style_var_when_type_is_apparent = false:warning\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", ".editorconfig"),
+                    "[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n[ExactStyle.cs]\ncsharp_style_var_for_built_in_types = true:warning\ncsharp_style_var_when_type_is_apparent = false:warning\n");
             Directory.CreateDirectory(Path.Combine(repo, ".hygiene"));
-            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"), "{\"schemaVersion\":1,\"disabledRules\":[\"modernization.expression-body\",\"modernization.collection-expression\",\"modernization.primary-constructor\",\"modernization.switch-expression\",\"modernization.conditional\",\"modernization.object-initializer\",\"modernization.readonly-field\",\"modernization.inline-declaration\"]}\n");
+            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"),
+                    "{\"schemaVersion\":1,\"disabledRules\":[\"modernization.expression-body\",\"modernization.collection-expression\",\"modernization.primary-constructor\",\"modernization.switch-expression\",\"modernization.conditional\",\"modernization.object-initializer\",\"modernization.readonly-field\",\"modernization.inline-declaration\"]}\n");
             await PrepareAcceptedBaselineAsync(repo);
 
             ProcessResult validCheck = await RunCliInAsync(repo, "check", "--output", "json");
@@ -1006,14 +1105,17 @@ public sealed class CliProcessTests
             {
                 await Assert.That(closingJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                     finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
-                    && finding.GetProperty("path").GetString() == "src/ClosingBrace.cs"
-                    && finding.GetProperty("message").GetString()!.Contains("Malformed", StringComparison.Ordinal))).IsTrue();
+                    &&
+                        finding.GetProperty("path").GetString() == "src/ClosingBrace.cs"
+                    &&
+    finding.GetProperty("message").GetString()!.Contains("Malformed", StringComparison.Ordinal))).IsTrue();
                 JsonElement closingBatch = closingJson.RootElement.GetProperty("reviewBatches").EnumerateArray()
                     .Single(batch => batch.GetProperty("ruleId").GetString() == "modernization.var-style");
                 await Assert.That(closingBatch.GetProperty("items").EnumerateArray()
                     .SelectMany(item => item.GetProperty("occurrences").EnumerateArray())
                     .Any(occurrence => occurrence.GetProperty("path").GetString() == "src/ClosingBrace.cs"
-                        && occurrence.GetProperty("originalSyntax").GetString()!.Contains("earlier = 42", StringComparison.Ordinal))).IsTrue();
+                        &&
+                        occurrence.GetProperty("originalSyntax").GetString()!.Contains("earlier = 42", StringComparison.Ordinal))).IsTrue();
             }
             ProcessResult boundedReview = await RunCliInAsync(repo, "check", "--review-all", "--output", "json");
             using (JsonDocument reviewJson = JsonDocument.Parse(boundedReview.StandardOutput))
@@ -1023,15 +1125,20 @@ public sealed class CliProcessTests
                 JsonElement[] sampledOccurrences = varStyle.GetProperty("items").EnumerateArray()
                     .SelectMany(item => item.GetProperty("occurrences").EnumerateArray()).ToArray();
                 await Assert.That(sampledOccurrences.Any(item => item.GetProperty("path").GetString() == "src/VarStyle.cs"
-                    && item.GetProperty("originalSyntax").GetString()!.Contains("ordinary = 2", StringComparison.Ordinal))).IsTrue();
+                    &&
+                        item.GetProperty("originalSyntax").GetString()!.Contains("ordinary = 2", StringComparison.Ordinal))).IsTrue();
                 await Assert.That(sampledOccurrences.Any(item => item.GetProperty("path").GetString() == "src/VarStyle.cs"
-                    && item.GetProperty("originalSyntax").GetString()!.Contains("retained = 1", StringComparison.Ordinal))).IsFalse();
+                    &&
+                        item.GetProperty("originalSyntax").GetString()!.Contains("retained = 1", StringComparison.Ordinal))).IsFalse();
                 await Assert.That(sampledOccurrences.Any(item => item.GetProperty("path").GetString() == "src/ExactStyle.cs"
-                    && item.GetProperty("diagnosticId").GetString() == "IDE0008")).IsTrue();
+                    &&
+                        item.GetProperty("diagnosticId").GetString() == "IDE0008")).IsTrue();
                 await Assert.That(sampledOccurrences.Any(item => item.GetProperty("path").GetString() == "src/ExactStyle.cs"
-                    && item.GetProperty("diagnosticId").GetString() == "IDE0007")).IsFalse();
+                    &&
+                        item.GetProperty("diagnosticId").GetString() == "IDE0007")).IsFalse();
                 await Assert.That(sampledOccurrences.Any(item => item.GetProperty("path").GetString() == "src/ClosingBrace.cs"
-                    && item.GetProperty("originalSyntax").GetString()!.Contains("earlier = 42", StringComparison.Ordinal))).IsTrue();
+                    &&
+                        item.GetProperty("originalSyntax").GetString()!.Contains("earlier = 42", StringComparison.Ordinal))).IsTrue();
             }
             string auditReport = Path.Combine(Path.GetTempPath(), "hygiene-source-exception-audit-" + Guid.NewGuid().ToString("N"));
             try
@@ -1042,25 +1149,29 @@ public sealed class CliProcessTests
                 JsonElement obligations = inventory.RootElement.GetProperty("obligations");
                 JsonElement[] varOccurrences = obligations.EnumerateArray()
                     .Where(item => item.GetProperty("ruleId").GetString() == "modernization.var-style"
-                        && item.GetProperty("sourcePath").GetString() == "src/VarStyle.cs")
+                        &&
+                        item.GetProperty("sourcePath").GetString() == "src/VarStyle.cs")
                     .ToArray();
                 await Assert.That(varOccurrences.Length).IsEqualTo(2);
                 await Assert.That(varOccurrences.Any(item => item.GetProperty("subject").ToString().Contains("retained = 1", StringComparison.Ordinal))).IsTrue();
                 await Assert.That(varOccurrences.Any(item => item.GetProperty("subject").ToString().Contains("ordinary = 2", StringComparison.Ordinal))).IsTrue();
                 JsonElement[] exactOccurrences = obligations.EnumerateArray()
                     .Where(item => item.GetProperty("ruleId").GetString() == "modernization.var-style"
-                        && item.GetProperty("sourcePath").GetString() == "src/ExactStyle.cs")
+                        &&
+                        item.GetProperty("sourcePath").GetString() == "src/ExactStyle.cs")
                     .ToArray();
                 await Assert.That(exactOccurrences.Length).IsEqualTo(2);
                 await Assert.That(exactOccurrences.Any(item => item.GetProperty("subject").ToString().Contains("sourceExceptionReason", StringComparison.Ordinal))).IsTrue();
                 await Assert.That(exactOccurrences.All(item => item.GetProperty("subject").ToString().Contains("sourceExceptionReason", StringComparison.Ordinal))).IsFalse();
                 JsonElement closingObligation = obligations.EnumerateArray().Single(item => item.GetProperty("ruleId").GetString() == "modernization.var-style"
-                    && item.GetProperty("sourcePath").GetString() == "src/ClosingBrace.cs");
+                    &&
+                        item.GetProperty("sourcePath").GetString() == "src/ClosingBrace.cs");
                 await Assert.That(closingObligation.GetProperty("subject").ToString().Contains("earlier = 42", StringComparison.Ordinal)).IsTrue();
                 await Assert.That(closingObligation.GetProperty("subject").ToString().Contains("sourceExceptionReason", StringComparison.Ordinal)).IsFalse();
                 await Assert.That(inventory.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                     finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
-                    && finding.GetProperty("finding").GetProperty("path").GetString() == "src/ClosingBrace.cs")).IsTrue();
+                    &&
+                        finding.GetProperty("finding").GetProperty("path").GetString() == "src/ClosingBrace.cs")).IsTrue();
             }
             finally { DeleteTree(auditReport); }
             await CommitAllAsync(repo, "valid native exception");
@@ -1094,14 +1205,16 @@ public sealed class CliProcessTests
             using JsonDocument staleJson = JsonDocument.Parse(staleCheck.StandardOutput);
             await Assert.That(staleJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                 finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
-                && finding.GetProperty("message").GetString()!.Contains("Ineffective or stale", StringComparison.Ordinal))).IsTrue();
+                &&
+                    finding.GetProperty("message").GetString()!.Contains("Ineffective or stale", StringComparison.Ordinal))).IsTrue();
 
             await File.WriteAllTextAsync(varStylePath, hygieneSemantic.Replace("var retained = 1;", "int retained = 1;", StringComparison.Ordinal));
             ProcessResult staleSemantic = await RunCliInAsync(repo, "check", "--output", "json");
             using JsonDocument staleSemanticJson = JsonDocument.Parse(staleSemantic.StandardOutput);
             await Assert.That(staleSemanticJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                 finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
-                && finding.GetProperty("message").GetString()!.Contains("Stale modernization retention", StringComparison.Ordinal))).IsTrue();
+                &&
+                    finding.GetProperty("message").GetString()!.Contains("Stale modernization retention", StringComparison.Ordinal))).IsTrue();
         }
         finally { DeleteTree(repo); }
     }
@@ -1115,12 +1228,15 @@ public sealed class CliProcessTests
         try
         {
             await InitGitAsync(repo, "main");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repo, "src", "Fixture.cs");
-            await File.WriteAllTextAsync(sourcePath, "/// <summary>Returns a stable value for callers.</summary>\n// Explain the public value contract.\npublic class Fixture { public int ReadValue() => 1; }\n");
+            await File.WriteAllTextAsync(sourcePath,
+                    "/// <summary>Returns a stable value for callers.</summary>\n// Explain the public value contract.\npublic class Fixture { public int ReadValue() => 1; }\n");
             Directory.CreateDirectory(Path.Combine(repo, ".hygiene"));
             await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "profile.json"), "{\"schemaVersion\":1,\"profile\":\"dotnet-11\",\"version\":3}");
-            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"), "{\"schemaVersion\":1,\"disabledRules\":[\"docs.summary.language.german.review\",\"docs.text.sentence\"]}");
+            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"),
+                    "{\"schemaVersion\":1,\"disabledRules\":[\"docs.summary.language.german.review\",\"docs.text.sentence\"]}");
             await PrepareAcceptedBaselineAsync(repo);
             await File.AppendAllTextAsync(sourcePath, "\npublic sealed class UndocumentedApi{public int Value=>3;}\n");
             await CommitAllAsync(repo, "accepted audit fixture baseline");
@@ -1128,7 +1244,9 @@ public sealed class CliProcessTests
             ProcessResult normalCheck = await RunCliInAsync(repo, "check", "--output", "json");
             using JsonDocument normalJson = JsonDocument.Parse(normalCheck.StandardOutput);
             string ignoredHandle = normalJson.RootElement.GetProperty("findings").EnumerateArray()
-                .Single(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required" && finding.GetProperty("path").GetString() == "src/Fixture.cs" && finding.GetProperty("symbol").GetString() == "UndocumentedApi")
+                .Single(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required" &&
+                    finding.GetProperty("path").GetString() == "src/Fixture.cs" &&
+    finding.GetProperty("symbol").GetString() == "UndocumentedApi")
                 .GetProperty("handle").GetString()!;
             ProcessResult ignore = await RunCliInAsync(repo, "ignore", ignoredHandle, "--reason", "Explicit audit fixture ignore.");
             await Assert.That(ignore.ExitCode).IsEqualTo(0);
@@ -1137,7 +1255,18 @@ public sealed class CliProcessTests
             string reviewsPath = Path.Combine(repo, ".hygiene", ".state", "gate-reviews.json");
             await File.WriteAllTextAsync(latestPath, "latest sentinel");
             await File.WriteAllTextAsync(reviewsPath, "accepted-observation sentinel");
-            string[] protectedPaths = [sourcePath, Path.Combine(repo, "src", "Fixture.csproj"), Path.Combine(repo, ".hygiene", "profile.json"), Path.Combine(repo, ".hygiene", "config.json"), Path.Combine(repo, ".hygiene", "decisions.json"), Path.Combine(repo, ".hygiene", ".state", "baseline-approval.json"), latestPath, reviewsPath, Path.Combine(repo, ".hygiene", "profile", "Hygiene.props"), Path.Combine(repo, ".editorconfig"), Path.Combine(repo, "Directory.Build.props"), Path.Combine(repo, ".git", "index")];
+            string[] protectedPaths = [sourcePath,
+                    Path.Combine(repo, "src", "Fixture.csproj"),
+                    Path.Combine(repo, ".hygiene", "profile.json"),
+                    Path.Combine(repo, ".hygiene", "config.json"),
+                    Path.Combine(repo, ".hygiene", "decisions.json"),
+                    Path.Combine(repo, ".hygiene", ".state", "baseline-approval.json"),
+                    latestPath,
+                    reviewsPath,
+                    Path.Combine(repo, ".hygiene", "profile", "Hygiene.props"),
+                    Path.Combine(repo, ".editorconfig"),
+                    Path.Combine(repo, "Directory.Build.props"),
+                    Path.Combine(repo, ".git", "index")];
             string[] before = await Task.WhenAll(protectedPaths.Select(async path => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(path)))));
 
             ProcessResult prompt = await RunCliInAsync(repo, "--yolo-all", "--output", "json");
@@ -1173,13 +1302,11 @@ public sealed class CliProcessTests
             JsonElement firstItem = firstItems[0];
             string firstObligation = firstItem.GetProperty("obligationId").GetString()!;
             string judgmentsPath = Path.Combine(repo, "judgments.json");
-            var invalidSubmissions = new object[]
-            {
-                new { auditId, judgments = new[] { new { obligationId = firstObligation, outcome = "problem", rationale = (string?)null } } },
-                new { auditId, judgments = new[] { new { obligationId = "unknown/rule-item", outcome = "acceptable", rationale = (string?)null } } },
-                new { auditId = "A-OTHER-RUN", judgments = new[] { new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null } } },
-                new { auditId, judgments = new[] { new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null }, new { obligationId = firstObligation, outcome = "uncertain", rationale = (string?)"duplicate" } } }
-            };
+            object[] invalidSubmissions = [new { auditId, judgments = new[] { new { obligationId = firstObligation, outcome = "problem", rationale = (string?)null } } },
+    new { auditId, judgments = new[] { new { obligationId = "unknown/rule-item", outcome = "acceptable", rationale = (string?)null } } },
+    new { auditId = "A-OTHER-RUN", judgments = new[] { new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null } } },
+    new { auditId, judgments = new[] { new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null },
+                    new { obligationId = firstObligation, outcome = "uncertain", rationale = (string?)"duplicate" } } }];
             foreach (object invalidSubmission in invalidSubmissions)
             {
                 await File.WriteAllTextAsync(judgmentsPath, JsonSerializer.Serialize(invalidSubmission));
@@ -1231,7 +1358,8 @@ public sealed class CliProcessTests
             await Assert.That(coverage.GetProperty("eligible").GetInt32()).IsEqualTo(coverage.GetProperty("assessed").GetInt32());
             await Assert.That(coverage.GetProperty("problem").GetInt32() + coverage.GetProperty("uncertain").GetInt32()).IsGreaterThan(0);
             await Assert.That(reportJson.RootElement.GetProperty("source").GetProperty("dirtyAtStart").GetString()).IsEqualTo("dirty");
-            await Assert.That(reportJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding => finding.GetProperty("wasIgnored").GetBoolean() && finding.GetProperty("finding").GetProperty("ruleId").GetString() == "docs.summary.required")).IsTrue();
+            await Assert.That(reportJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding => finding.GetProperty("wasIgnored").GetBoolean() &&
+                    finding.GetProperty("finding").GetProperty("ruleId").GetString() == "docs.summary.required")).IsTrue();
             await Assert.That(reportJson.RootElement.TryGetProperty("rewriteProposals", out _)).IsFalse();
             JsonElement reportRules = reportJson.RootElement.GetProperty("rules");
             int ruleFindingTotal = reportRules.EnumerateArray().Where(rule => rule.GetProperty("evaluationKind").GetString() == "deterministic-evaluation").Sum(rule => rule.GetProperty("deterministicFindings").GetInt32());
@@ -1327,11 +1455,14 @@ public sealed class CliProcessTests
         try
         {
             await InitGitAsync(repoA, "main");
-            await File.WriteAllTextAsync(Path.Combine(repoA, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repoA, "src", "Fixture.cs"), "/// <summary>Provides a stable caller-facing fixture.</summary>\npublic sealed class Fixture { public int Value => 1; }\n");
+            await File.WriteAllTextAsync(Path.Combine(repoA, "src", "Fixture.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repoA, "src", "Fixture.cs"),
+                    "/// <summary>Provides a stable caller-facing fixture.</summary>\npublic sealed class Fixture { public int Value => 1; }\n");
             Directory.CreateDirectory(Path.Combine(repoA, ".hygiene"));
             await File.WriteAllTextAsync(Path.Combine(repoA, ".hygiene", "profile.json"), "{\"schemaVersion\":1,\"profile\":\"dotnet-11\",\"version\":3}");
-            await File.WriteAllTextAsync(Path.Combine(repoA, ".hygiene", "config.json"), "{\"schemaVersion\":1,\"disabledRules\":[\"docs.summary.language.german.review\"]}");
+            await File.WriteAllTextAsync(Path.Combine(repoA, ".hygiene", "config.json"),
+                    "{\"schemaVersion\":1,\"disabledRules\":[\"docs.summary.language.german.review\"]}");
             await PrepareAcceptedBaselineAsync(repoA);
             await CommitAllAsync(repoA, "cross repository audit fixture");
             await InitGitAsync(repoB, "main");
@@ -1354,7 +1485,8 @@ public sealed class CliProcessTests
             JsonElement item = nextJson.RootElement.GetProperty("items")[0];
             await Assert.That(item.GetProperty("sourcePath").GetString()).IsEqualTo("src/Fixture.cs");
             string judgmentPath = Path.Combine(repoB, "judgments.json");
-            await File.WriteAllTextAsync(judgmentPath, JsonSerializer.Serialize(new { auditId = nextJson.RootElement.GetProperty("auditId").GetString(), judgments = new[] { new { obligationId = item.GetProperty("obligationId").GetString(), outcome = "acceptable", rationale = (string?)null } } }));
+            await File.WriteAllTextAsync(judgmentPath,
+                    JsonSerializer.Serialize(new { auditId = nextJson.RootElement.GetProperty("auditId").GetString(), judgments = new[] { new { obligationId = item.GetProperty("obligationId").GetString(), outcome = "acceptable", rationale = (string?)null } } }));
             ProcessResult record = await RunCliInAsync(repoB, "audit", "record", "--run", report, "--file", judgmentPath);
             await Assert.That(record.ExitCode).IsEqualTo(0);
             ProcessResult finish = await RunCliInAsync(repoB, "audit", "finish", "--run", report, "--output", "json");
@@ -1405,7 +1537,11 @@ public sealed class CliProcessTests
     private static async Task<ProcessResult> RunCliInAsync(string workingDirectory, params string[] arguments)
         => await RunCliInAsync(workingDirectory, false, arguments);
 
-    private static async Task<ProcessResult> RunCliInAsync(string workingDirectory, bool hideGit, params string[] arguments)
+    private static async Task<ProcessResult> RunCliInAsync(
+        string workingDirectory,
+        bool hideGit,
+        params string[] arguments
+    )
     {
         ProcessStartInfo startInfo = new("dotnet")
         {
@@ -1437,7 +1573,11 @@ public sealed class CliProcessTests
         return new ProcessResult(process.ExitCode, await standardOutput, await standardError);
     }
 
-    private static async Task RunProcessAsync(string executable, string workingDirectory, params string[] args)
+    private static async Task RunProcessAsync(
+        string executable,
+        string workingDirectory,
+        params string[] args
+    )
     {
         ProcessStartInfo info = new(executable) { WorkingDirectory = workingDirectory, RedirectStandardError = true, UseShellExecute = false };
         foreach (string arg in args)
@@ -1509,11 +1649,29 @@ public sealed class CliProcessTests
 
     private static string[] AutoformatRuleIds() =>
     [
-        "canonicalize.csharp", "modernization.var-style", "modernization.expression-body", "modernization.collection-expression",
-        "modernization.primary-constructor", "modernization.switch-expression", "modernization.conditional", "modernization.object-initializer",
-        "modernization.readonly-field", "modernization.inline-declaration", "readability.visual-block", "readability.parameters",
-        "readability.long-line", "readability.comments", "format.csharp.sdk.whitespace", "sdk.IDE0005", "sdk.IDE0011", "sdk.IDE0036",
-        "sdk.IDE0040", "sdk.IDE0090", "sdk.IDE0034", "sdk.IDE0004", "sdk.IDE0037"
+        "canonicalize.csharp",
+            "modernization.var-style",
+            "modernization.expression-body",
+            "modernization.collection-expression",
+        "modernization.primary-constructor",
+            "modernization.switch-expression",
+            "modernization.conditional",
+            "modernization.object-initializer",
+        "modernization.readonly-field",
+            "modernization.inline-declaration",
+            "readability.visual-block",
+            "readability.parameters",
+        "readability.long-line",
+            "readability.comments",
+            "format.csharp.sdk.whitespace",
+            "sdk.IDE0005",
+            "sdk.IDE0011",
+            "sdk.IDE0036",
+        "sdk.IDE0040",
+            "sdk.IDE0090",
+            "sdk.IDE0034",
+            "sdk.IDE0004",
+            "sdk.IDE0037"
     ];
 
     private static string GetCliAssemblyPath()
@@ -1551,5 +1709,9 @@ public sealed class CliProcessTests
         Directory.Delete(path, false);
     }
 
-    private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
+    private sealed record ProcessResult(
+        int ExitCode,
+        string StandardOutput,
+        string StandardError
+    );
 }

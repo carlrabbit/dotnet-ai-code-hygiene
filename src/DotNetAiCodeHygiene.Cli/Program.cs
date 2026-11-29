@@ -1,8 +1,8 @@
 using System.CommandLine;
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiWorkbench.AgentSkills;
 
@@ -15,7 +15,11 @@ internal static class Program
     {
         RootCommand root = Build();
         ParseResult parsed = root.Parse(args);
-        if (parsed.Errors.Count > 0) { foreach (var error in parsed.Errors) { Console.Error.WriteLine(error.Message); } return 2; }
+        if (parsed.Errors.Count > 0)
+        {
+            foreach (var error in parsed.Errors) { Console.Error.WriteLine(error.Message); }
+            return 2;
+        }
         try { return await parsed.InvokeAsync(); }
         catch (ArgumentException e) { Console.Error.WriteLine(e.Message); return 2; }
         catch (ProductException e) { Console.Error.WriteLine(e.Message); return 3; }
@@ -24,41 +28,45 @@ internal static class Program
     }
     private static RootCommand Build()
     {
-        var root = new RootCommand("Deterministic .NET hygiene, formatting, and normalization tools.");
-        var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
+        RootCommand root = new("Deterministic .NET hygiene, formatting, and normalization tools.");
+        Option<string> output = new("--output") { DefaultValueFactory = _ => "text" };
         root.Options.Add(output);
-        var yoloAll = new Option<bool>("--yolo-all") { Description = "Start an explicitly authorized exhaustive read-only audit." };
-        var attestAudit = new Option<bool>("--attest-explicit-task") { Description = "Assert that the user explicitly tasked the calling agent with this exhaustive audit." };
-        var denyAudit = new Option<bool>("--deny-explicit-task") { Description = "Decline the exhaustive audit authorization question without scanning." };
-        var auditDirectory = new Option<string?>("--report-dir") { Description = "Local destination for this audit report." };
+        Option<bool> yoloAll = new("--yolo-all") { Description = "Start an explicitly authorized exhaustive read-only audit." };
+        Option<bool> attestAudit = new("--attest-explicit-task") { Description = "Assert that the user explicitly tasked the calling agent with this exhaustive audit." };
+        Option<bool> denyAudit = new("--deny-explicit-task") { Description = "Decline the exhaustive audit authorization question without scanning." };
+        Option<string?> auditDirectory = new("--report-dir") { Description = "Local destination for this audit report." };
         root.Options.Add(yoloAll); root.Options.Add(attestAudit); root.Options.Add(denyAudit); root.Options.Add(auditDirectory);
         root.SetAction(parse => Run(() => parse.GetValue(yoloAll)
-            ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? "text")
+            ? RunYolo(parse.GetValue(attestAudit),
+                parse.GetValue(denyAudit),
+                parse.GetValue(auditDirectory),
+                parse.GetValue(output) ?? "text")
             : parse.GetValue(attestAudit) || parse.GetValue(denyAudit) || parse.GetValue(auditDirectory) is not null
                 ? throw new ArgumentException("--attest-explicit-task, --deny-explicit-task, and --report-dir require --yolo-all.")
                 : RunAutonomous(parse.GetValue(output) ?? "text")));
-        var audit = new Command("audit", "Continue report-only collection for an exhaustive read-only audit.");
-        var auditRun = new Option<string>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
-        var auditNext = new Command("next", "Emit the next bounded semantic assessment work order."); auditNext.Options.Add(auditRun); auditNext.Options.Add(output);
+        Command audit = new("audit", "Continue report-only collection for an exhaustive read-only audit.");
+        Option<string> auditRun = new("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
+        Command auditNext = new("next", "Emit the next bounded semantic assessment work order."); auditNext.Options.Add(auditRun); auditNext.Options.Add(output);
         auditNext.SetAction(parse => Run(() =>
         {
             AuditNextWork work = new ReadOnlyAuditEngine().Next(parse.GetValue(auditRun)!);
             Console.WriteLine(JsonSerializer.Serialize(work, Json)); return 0;
         }));
-        var auditFile = new Option<string>("--file") { Required = true, Description = "JSON file containing caller-produced semantic judgments." };
-        var auditRecord = new Command("record", "Validate and record semantic judgments for this audit only."); auditRecord.Options.Add(auditRun); auditRecord.Options.Add(auditFile); auditRecord.Options.Add(output);
+        Option<string> auditFile = new("--file") { Required = true, Description = "JSON file containing caller-produced semantic judgments." };
+        Command auditRecord = new("record", "Validate and record semantic judgments for this audit only."); auditRecord.Options.Add(auditRun); auditRecord.Options.Add(auditFile); auditRecord.Options.Add(output);
         auditRecord.SetAction(parse => Run(() =>
         {
             int count = new ReadOnlyAuditEngine().Record(parse.GetValue(auditRun)!, parse.GetValue(auditFile)!);
             Console.WriteLine(parse.GetValue(output) == "json" ? JsonSerializer.Serialize(new { status = "recorded", judgmentCount = count }, Json) : $"Recorded {count} audit judgments."); return 0;
         }));
-        var auditFinish = new Command("finish", "Write or refresh the audit JSON and Markdown reports."); auditFinish.Options.Add(auditRun); auditFinish.Options.Add(output);
+        Command auditFinish = new("finish", "Write or refresh the audit JSON and Markdown reports."); auditFinish.Options.Add(auditRun); auditFinish.Options.Add(output);
         auditFinish.SetAction(parse => Run(() =>
         {
             string status = new ReadOnlyAuditEngine().Finish(parse.GetValue(auditRun)!);
             if (parse.GetValue(output) == "json")
             {
-                Console.WriteLine(JsonSerializer.Serialize(new { status, run = parse.GetValue(auditRun), reportJson = Path.Combine(parse.GetValue(auditRun)!, "report.json"), reportMarkdown = Path.Combine(parse.GetValue(auditRun)!, "report.md") }, Json));
+                Console.WriteLine(JsonSerializer.Serialize(new { status, run = parse.GetValue(auditRun), reportJson = Path.Combine(parse.GetValue(auditRun)!, "report.json"), reportMarkdown = Path.Combine(parse.GetValue(auditRun)!, "report.md") },
+                        Json));
             }
             else
             {
@@ -68,19 +76,20 @@ internal static class Program
             return status == "report-complete" ? 0 : 5;
         }));
         audit.Subcommands.Add(auditNext); audit.Subcommands.Add(auditRecord); audit.Subcommands.Add(auditFinish); root.Subcommands.Add(audit);
-        var baseline = new Command("baseline", "Review the project bootstrap baseline decision.");
-        var acceptBaseline = new Command("accept", "Record an external baseline approval.");
-        var approver = new Option<string>("--approver") { Description = "Name or identity of the authorized external approver." };
-        var reportHash = new Option<string>("--report-sha256") { Description = "SHA-256 of the exact baseline report reviewed by the authorized approver." };
-        var baselineOutput = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
+        Command baseline = new("baseline", "Review the project bootstrap baseline decision.");
+        Command acceptBaseline = new("accept", "Record an external baseline approval.");
+        Option<string> approver = new("--approver") { Description = "Name or identity of the authorized external approver." };
+        Option<string> reportHash = new("--report-sha256") { Description = "SHA-256 of the exact baseline report reviewed by the authorized approver." };
+        Option<string> baselineOutput = new("--output") { DefaultValueFactory = _ => "text" };
         acceptBaseline.Options.Add(approver); acceptBaseline.Options.Add(reportHash); acceptBaseline.Options.Add(baselineOutput);
         acceptBaseline.SetAction(parse => Run(() => AcceptBaseline(parse.GetValue(approver) ?? "", parse.GetValue(reportHash) ?? "", parse.GetValue(baselineOutput) ?? "text")));
         baseline.Subcommands.Add(acceptBaseline);
         root.Subcommands.Add(baseline);
         foreach (string name in new[] { "bootstrap", "update" })
         {
-            var profile = new Command(name, name == "bootstrap" ? "Install the supported dotnet-11 hygiene profile." : "Reconcile the installed hygiene profile.");
-            var profileOutput = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
+            Command profile = new(name,
+                    name == "bootstrap" ? "Install the supported dotnet-11 hygiene profile." : "Reconcile the installed hygiene profile.");
+            Option<string> profileOutput = new("--output") { DefaultValueFactory = _ => "text" };
             profile.Options.Add(profileOutput);
             profile.SetAction(parse => Run(() => name == "bootstrap"
                 ? RunAutonomousLifecycle(parse.GetValue(profileOutput) ?? "text", explicitBootstrap: true)
@@ -89,37 +98,47 @@ internal static class Program
         }
         foreach (string name in new[] { "format", "normalize" })
         {
-            var command = new Command(name, name == "format" ? "Apply the SDK whitespace formatter to selected eligible C# source." : "Apply the approved SDK style fixes and finish with SDK whitespace formatting.");
-            var pathsArg = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
+            Command command = new(name,
+                    name == "format" ? "Apply the SDK whitespace formatter to selected eligible C# source." : "Apply the approved SDK style fixes and finish with SDK whitespace formatting.");
+            Argument<string[]> pathsArg = new("paths") { Arity = ArgumentArity.ZeroOrMore };
             command.Arguments.Add(pathsArg); command.Options.Add(output);
             command.SetAction(parse => Run(() => RenderRewrite(new RewriteEngine(), name, parse.GetValue(pathsArg) ?? [], parse.GetValue(output) ?? "text")));
             root.Subcommands.Add(command);
         }
-        var agentHelp = new Command("help", "Show coding-agent workflow guidance."); var agent = new Option<bool>("--agent") { Description = "Show stable coding-agent guidance." }; agentHelp.Options.Add(agent);
-        agentHelp.SetAction(parse => Run(() => { if (!parse.GetValue(agent)) { Console.WriteLine(root.Description); return 0; } Console.WriteLine(AgentGuidance); return 0; })); root.Subcommands.Add(agentHelp);
-        var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
-        var changed = new Option<bool>("--changed");
-        var baseRef = new Option<string?>("--base") { Description = "Inspect current eligible C# changes relative to the merge base with this Git ref." };
-        var reviewAll = new Option<bool>("--review-all") { Description = "Explicitly request a bounded full-repository semantic review." };
-        var check = new Command("check", "Analyze selected C# source files and optionally inspect semantic review work."); check.Arguments.Add(paths); check.Options.Add(changed); check.Options.Add(baseRef); check.Options.Add(reviewAll); check.Options.Add(output);
-        check.SetAction(parse => Run(() => RenderCheck(new HygieneEngine(), parse.GetValue(paths) ?? [], parse.GetValue(changed), parse.GetValue(output) ?? "text", parse.GetValue(baseRef), parse.GetValue(reviewAll)))); root.Subcommands.Add(check);
-        var explainHandle = new Argument<string>("finding"); var explain = new Command("explain", "Explain a finding from the latest run."); explain.Arguments.Add(explainHandle); explain.Options.Add(output);
+        Command agentHelp = new("help", "Show coding-agent workflow guidance."); Option<bool> agent = new("--agent") { Description = "Show stable coding-agent guidance." }; agentHelp.Options.Add(agent);
+        agentHelp.SetAction(parse => Run(() =>
+        {
+            if (!parse.GetValue(agent)) { Console.WriteLine(root.Description); return 0; }
+            Console.WriteLine(AgentGuidance); return 0;
+        })); root.Subcommands.Add(agentHelp);
+        Argument<string[]> paths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
+        Option<bool> changed = new("--changed");
+        Option<string?> baseRef = new("--base") { Description = "Inspect current eligible C# changes relative to the merge base with this Git ref." };
+        Option<bool> reviewAll = new("--review-all") { Description = "Explicitly request a bounded full-repository semantic review." };
+        Command check = new("check", "Analyze selected C# source files and optionally inspect semantic review work."); check.Arguments.Add(paths); check.Options.Add(changed); check.Options.Add(baseRef); check.Options.Add(reviewAll); check.Options.Add(output);
+        check.SetAction(parse => Run(() => RenderCheck(new HygieneEngine(),
+                parse.GetValue(paths) ?? [],
+                parse.GetValue(changed),
+                parse.GetValue(output) ?? "text",
+                parse.GetValue(baseRef),
+                parse.GetValue(reviewAll)))); root.Subcommands.Add(check);
+        Argument<string> explainHandle = new("finding"); Command explain = new("explain", "Explain a finding from the latest run."); explain.Arguments.Add(explainHandle); explain.Options.Add(output);
         explain.SetAction(parse => Run(() => RenderFinding(new HygieneEngine().Explain(parse.GetValue(explainHandle)!), parse.GetValue(output) ?? "text"))); root.Subcommands.Add(explain);
-        var ignoreHandle = new Argument<string>("finding"); var reason = new Option<string>("--reason") { DefaultValueFactory = _ => "" }; var ignore = new Command("ignore", "Persist a reviewed finding exception."); ignore.Arguments.Add(ignoreHandle); ignore.Options.Add(reason);
+        Argument<string> ignoreHandle = new("finding"); Option<string> reason = new("--reason") { DefaultValueFactory = _ => "" }; Command ignore = new("ignore", "Persist a reviewed finding exception."); ignore.Arguments.Add(ignoreHandle); ignore.Options.Add(reason);
         ignore.SetAction(parse => Run(() => { var d = new HygieneEngine().Ignore(parse.GetValue(ignoreHandle)!, parse.GetValue(reason) ?? ""); Console.WriteLine($"Ignored {d.Id} ({d.RuleId})"); return 0; })); root.Subcommands.Add(ignore);
-        var unignoreId = new Argument<string>("ignore-id"); var unignore = new Command("unignore", "Remove a persisted ignore decision."); unignore.Arguments.Add(unignoreId);
+        Argument<string> unignoreId = new("ignore-id"); Command unignore = new("unignore", "Remove a persisted ignore decision."); unignore.Arguments.Add(unignoreId);
         unignore.SetAction(parse => Run(() => { new HygieneEngine().Unignore(parse.GetValue(unignoreId)!); Console.WriteLine($"Removed {parse.GetValue(unignoreId)}"); return 0; })); root.Subcommands.Add(unignore);
-        var ignorePaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore }; var ignores = new Command("ignores", "List persisted ignore decisions."); ignores.Arguments.Add(ignorePaths); ignores.Options.Add(output);
+        Argument<string[]> ignorePaths = new("paths") { Arity = ArgumentArity.ZeroOrMore }; Command ignores = new("ignores", "List persisted ignore decisions."); ignores.Arguments.Add(ignorePaths); ignores.Options.Add(output);
         ignores.SetAction(parse => Run(() => RenderIgnores(new HygieneEngine().ListIgnores(parse.GetValue(ignorePaths) ?? []), parse.GetValue(output) ?? "text"))); root.Subcommands.Add(ignores);
-        var rules = new Command("rules", "List and configure hygiene rules."); rules.Options.Add(output);
+        Command rules = new("rules", "List and configure hygiene rules."); rules.Options.Add(output);
         rules.SetAction(parse => Run(() => RenderRules(new HygieneEngine(), parse.GetValue(output) ?? "text")));
-        var enableId = new Argument<string>("rule-id"); var enable = new Command("enable", "Enable a rule."); enable.Arguments.Add(enableId); enable.SetAction(parse => Run(() => { new HygieneEngine().SetRule(parse.GetValue(enableId)!, true); return 0; })); rules.Subcommands.Add(enable);
-        var disableId = new Argument<string>("rule-id"); var disable = new Command("disable", "Disable a rule."); disable.Arguments.Add(disableId); disable.SetAction(parse => Run(() => { new HygieneEngine().SetRule(parse.GetValue(disableId)!, false); return 0; })); rules.Subcommands.Add(disable);
+        Argument<string> enableId = new("rule-id"); Command enable = new("enable", "Enable a rule."); enable.Arguments.Add(enableId); enable.SetAction(parse => Run(() => { new HygieneEngine().SetRule(parse.GetValue(enableId)!, true); return 0; })); rules.Subcommands.Add(enable);
+        Argument<string> disableId = new("rule-id"); Command disable = new("disable", "Disable a rule."); disable.Arguments.Add(disableId); disable.SetAction(parse => Run(() => { new HygieneEngine().SetRule(parse.GetValue(disableId)!, false); return 0; })); rules.Subcommands.Add(disable);
         root.Subcommands.Add(rules);
-        var review = new Command("review", "Accept sampled review work or expand/create a durable handoff.");
-        var acceptHandle = new Argument<string>("batch-handle"); var acceptItems = new Argument<string[]>("item-id") { Arity = ArgumentArity.ZeroOrMore };
-        var acceptAll = new Option<bool>("--all") { Description = "Accept every item in the current normal sample." };
-        var accept = new Command("accept", "Record explicit acceptance of current sampled review items.");
+        Command review = new("review", "Accept sampled review work or expand/create a durable handoff.");
+        Argument<string> acceptHandle = new("batch-handle"); Argument<string[]> acceptItems = new("item-id") { Arity = ArgumentArity.ZeroOrMore };
+        Option<bool> acceptAll = new("--all") { Description = "Accept every item in the current normal sample." };
+        Command accept = new("accept", "Record explicit acceptance of current sampled review items.");
         accept.Arguments.Add(acceptHandle); accept.Arguments.Add(acceptItems); accept.Options.Add(acceptAll); accept.Options.Add(output);
         accept.SetAction(parse => Run(() =>
         {
@@ -128,20 +147,22 @@ internal static class Program
             if (all && itemIds.Length > 0) { throw new ArgumentException("Use either item IDs or --all, not both."); }
             return RenderAcceptance(new HygieneEngine().AcceptReview(parse.GetValue(acceptHandle)!, itemIds, all), parse.GetValue(output) ?? "text");
         }));
-        var decideHandle = new Argument<string>("batch-handle");
-        var decideOccurrence = new Argument<string>("occurrence-id");
-        var verdict = new Option<string>("--verdict") { Required = true, Description = "Removed legacy verdict; retained syntax needs a source-owned suppression." };
-        var decide = new Command("decide", "Removed legacy command; use a source-owned modernization exception.");
+        Argument<string> decideHandle = new("batch-handle");
+        Argument<string> decideOccurrence = new("occurrence-id");
+        Option<string> verdict = new("--verdict") { Required = true, Description = "Removed legacy verdict; retained syntax needs a source-owned suppression." };
+        Command decide = new("decide", "Removed legacy command; use a source-owned modernization exception.");
         decide.Arguments.Add(decideHandle); decide.Arguments.Add(decideOccurrence); decide.Options.Add(verdict); decide.Options.Add(output);
         decide.SetAction(parse => Run(() => RenderModernizationDecision(new HygieneEngine().RecordModernizationDecision(
-            parse.GetValue(decideHandle)!, parse.GetValue(decideOccurrence)!, parse.GetValue(verdict)!), parse.GetValue(output) ?? "text")));
-        var expandHandle = new Argument<string>("batch-handle"); var expand = new Command("expand", "Expand one bounded page of the latest run's eligible review population.");
-        var expandOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based page offset; use the nextPageOffset from JSON output." };
+            parse.GetValue(decideHandle)!, parse.GetValue(decideOccurrence)!, parse.GetValue(verdict)!),
+                parse.GetValue(output) ?? "text")));
+        Argument<string> expandHandle = new("batch-handle"); Command expand = new("expand", "Expand one bounded page of the latest run's eligible review population.");
+        Option<int> expandOffset = new("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based page offset; use the nextPageOffset from JSON output." };
         expand.Arguments.Add(expandHandle); expand.Options.Add(expandOffset); expand.Options.Add(output);
-        expand.SetAction(parse => Run(() => RenderReview(new HygieneEngine().ExpandReview(parse.GetValue(expandHandle)!, parse.GetValue(expandOffset)), parse.GetValue(output) ?? "text")));
-        var handoffHandle = new Argument<string>("batch-handle"); var handoffFile = new Option<string?>("--file");
-        var handoffOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output." };
-        var handoff = new Command("handoff", "Create a durable, transport-neutral frontier-review request.");
+        expand.SetAction(parse => Run(() => RenderReview(new HygieneEngine().ExpandReview(parse.GetValue(expandHandle)!, parse.GetValue(expandOffset)),
+                parse.GetValue(output) ?? "text")));
+        Argument<string> handoffHandle = new("batch-handle"); Option<string?> handoffFile = new("--file");
+        Option<int> handoffOffset = new("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output." };
+        Command handoff = new("handoff", "Create a durable, transport-neutral frontier-review request.");
         handoff.Arguments.Add(handoffHandle); handoff.Options.Add(handoffFile); handoff.Options.Add(handoffOffset); handoff.Options.Add(output);
         handoff.SetAction(parse => Run(() =>
         {
@@ -167,7 +188,12 @@ internal static class Program
         catch (EnvironmentException e) { Console.Error.WriteLine(e.Message); return 4; }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }
-    private static int RunYolo(bool attest, bool deny, string? reportDirectory, string output)
+    private static int RunYolo(
+        bool attest,
+        bool deny,
+        string? reportDirectory,
+        string output
+    )
     {
         if (output is not ("text" or "json"))
         {
@@ -225,7 +251,8 @@ internal static class Program
         try
         {
             using JsonDocument approval = JsonDocument.Parse(File.ReadAllText(baselinePath));
-            if (GetString(approval.RootElement, "status") != "accepted" || !AcceptedBaselineRecordIsValid(repositoryRoot, approval.RootElement))
+            if (GetString(approval.RootElement, "status") != "accepted" ||
+                    !AcceptedBaselineRecordIsValid(repositoryRoot, approval.RootElement))
             {
                 const string reason = "The hygiene baseline is not a valid accepted baseline. Resolve it through the normal explicit bootstrap and approval workflow before auditing.";
                 if (output == "json")
@@ -257,7 +284,8 @@ internal static class Program
         string run = new ReadOnlyAuditEngine().Start(reportDirectory, ToolVersion);
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { status = "collecting", auditDirectory = run, authorization = "affirmative caller assertion; identity is not authenticated", next = $"dotnet hygiene audit next --run \"{run}\"" }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { status = "collecting", auditDirectory = run, authorization = "affirmative caller assertion; identity is not authenticated", next = $"dotnet hygiene audit next --run \"{run}\"" },
+                    Json));
         }
         else
         {
@@ -266,10 +294,45 @@ internal static class Program
 
         return 0;
     }
-    private sealed record FormatObservation(string Project, string Status, string Output, IReadOnlyList<string> ChangedPaths);
-    private sealed record WorkOrderItem(string RuleId, int RuleVersion, string BatchHandle, string ItemId, int Line, string Symbol, string Summary, string Declaration, IReadOnlyList<ReviewQuestion> Questions, ReviewEscalation Escalation, IReadOnlyList<ReviewOccurrence>? Occurrences = null, int? OccurrencePopulationCount = null, int? OccurrencesRemainingCount = null, string? ContextStatus = null, string? ObservedSignal = null, string? LegitimateCase = null, ReviewAnchor? PrimaryAnchor = null, IReadOnlyList<ReviewAnchor>? RelatedAnchors = null, IReadOnlyList<ReviewEvidenceExcerpt>? Evidence = null, IReadOnlyList<string>? MissingEvidence = null);
-    private sealed record WorkOrderFile(string Path, string CurrentContentSha256, IReadOnlyList<WorkOrderItem> Items);
-    private sealed record AutonomousUpdateResult(int ExitCode, object? RevalidatedLifecycle, string Message, bool Handoff = false);
+    private sealed record FormatObservation(
+        string Project,
+        string Status,
+        string Output,
+        IReadOnlyList<string> ChangedPaths
+    );
+    private sealed record WorkOrderItem(
+        string RuleId,
+        int RuleVersion,
+        string BatchHandle,
+        string ItemId,
+        int Line,
+        string Symbol,
+        string Summary,
+        string Declaration,
+        IReadOnlyList<ReviewQuestion> Questions,
+        ReviewEscalation Escalation,
+        IReadOnlyList<ReviewOccurrence>? Occurrences = null,
+        int? OccurrencePopulationCount = null,
+        int? OccurrencesRemainingCount = null,
+        string? ContextStatus = null,
+        string? ObservedSignal = null,
+        string? LegitimateCase = null,
+        ReviewAnchor? PrimaryAnchor = null,
+        IReadOnlyList<ReviewAnchor>? RelatedAnchors = null,
+        IReadOnlyList<ReviewEvidenceExcerpt>? Evidence = null,
+        IReadOnlyList<string>? MissingEvidence = null
+    );
+    private sealed record WorkOrderFile(
+        string Path,
+        string CurrentContentSha256,
+        IReadOnlyList<WorkOrderItem> Items
+    );
+    private sealed record AutonomousUpdateResult(
+        int ExitCode,
+        object? RevalidatedLifecycle,
+        string Message,
+        bool Handoff = false
+    );
     private static object? releaseUpdateState;
     private static string ToolVersion => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
@@ -287,7 +350,7 @@ internal static class Program
         try
         {
             Directory.CreateDirectory(stage);
-            var isolatedEnvironment = new Dictionary<string, string?> { ["NUGET_PACKAGES"] = cache, ["DOTNET_CLI_HOME"] = cliHome };
+            Dictionary<string, string?> isolatedEnvironment = new() { ["NUGET_PACKAGES"] = cache, ["DOTNET_CLI_HOME"] = cliHome };
             (int installCode, string installOut, string installErr) = RunProcess("dotnet", root, isolatedEnvironment, "tool", "install", packageId, "--tool-path", stage, "--verbosity", "quiet");
             if (installCode != 0)
             {
@@ -301,7 +364,8 @@ internal static class Program
                 using JsonDocument list = JsonDocument.Parse(installedList);
                 if (list.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
                 {
-                    stagedVersion = data.EnumerateArray().Where(item => item.TryGetProperty("packageId", out JsonElement id) && string.Equals(id.GetString(), packageId, StringComparison.OrdinalIgnoreCase))
+                    stagedVersion = data.EnumerateArray().Where(item => item.TryGetProperty("packageId", out JsonElement id) &&
+                            string.Equals(id.GetString(), packageId, StringComparison.OrdinalIgnoreCase))
                         .Select(item => item.GetProperty("version").GetString()).FirstOrDefault();
                 }
             }
@@ -317,7 +381,12 @@ internal static class Program
             }
 
             string dotnetHome = Environment.GetEnvironmentVariable("DOTNET_CLI_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            ToolInstallationScope scope = ToolInstallationScope.Resolve(invocationDirectory, packageId, current.ToString(), Environment.ProcessPath, typeof(Program).Assembly.Location, dotnetHome);
+            ToolInstallationScope scope = ToolInstallationScope.Resolve(invocationDirectory,
+                    packageId,
+                    current.ToString(),
+                    Environment.ProcessPath,
+                    typeof(Program).Assembly.Location,
+                    dotnetHome);
             if (!scope.IsResolved)
             {
                 releaseUpdateState = new { status = "update-available", currentVersion, latestStableVersion = candidate.ToString(), action = "A stable update is available, but the installation scope could not be identified safely. Run dotnet tool update DotNetAiCodeHygiene.Tool using the same scope and NuGet configuration used for installation, then restart and rerun dotnet hygiene." };
@@ -329,14 +398,17 @@ internal static class Program
             var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = current.ToString() };
             File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
             File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
-            var helper = new ProcessStartInfo("powershell.exe") { WorkingDirectory = invocationDirectory, UseShellExecute = false, CreateNoWindow = true };
+            ProcessStartInfo helper = new("powershell.exe") { WorkingDirectory = invocationDirectory, UseShellExecute = false, CreateNoWindow = true };
             helper.ArgumentList.Add("-NoProfile"); helper.ArgumentList.Add("-NonInteractive"); helper.ArgumentList.Add("-File"); helper.ArgumentList.Add(helperPath); helper.ArgumentList.Add(requestPath);
             using (Process? background = Process.Start(helper))
             {
                 if (background is null) { throw new EnvironmentException("Could not start the out-of-process release update helper."); }
             }
             handoffStarted = true;
-            return new(0, null, "A stable release is available. The updater will wait for this process to exit, update the tool, restart it, and revalidate the lifecycle.", Handoff: true);
+            return new(0,
+                    null,
+                    "A stable release is available. The updater will wait for this process to exit, update the tool, restart it, and revalidate the lifecycle.",
+                    Handoff: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or EnvironmentException or InvalidOperationException or JsonException or FormatException)
         {
@@ -401,7 +473,8 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         public void Verify()
         {
             if (GitLine(root, "rev-parse", "--verify", "HEAD") != head
-                || string.Join(Environment.NewLine, GitLines(root, "diff", "--cached", "--binary")) != index)
+                ||
+                    string.Join(Environment.NewLine, GitLines(root, "diff", "--cached", "--binary")) != index)
             { throw new ProductException("Git HEAD or index changed during autonomous hygiene. The run is incomplete; inspect and recover the worktree explicitly."); }
         }
 
@@ -422,8 +495,8 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
 
     private static int RunAutonomousLifecycle(string output, bool explicitBootstrap = false)
     {
-        var engine = new HygieneEngine();
-        using var transaction = new AutonomousGitCheckpoint(engine.Root);
+        HygieneEngine engine = new();
+        using AutonomousGitCheckpoint transaction = new(engine.Root);
         try { return RunAutonomousLifecycleCore(output, engine, transaction, explicitBootstrap); }
         catch (Exception error)
         {
@@ -432,7 +505,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         }
     }
 
-    private static int RunAutonomousLifecycleCore(string output, HygieneEngine engine, AutonomousGitCheckpoint transaction, bool explicitBootstrap)
+    private static int RunAutonomousLifecycleCore(
+        string output,
+        HygieneEngine engine,
+        AutonomousGitCheckpoint transaction,
+        bool explicitBootstrap
+    )
     {
         string marker = Path.Combine(engine.Root, ".hygiene", "profile.json");
         if (!File.Exists(marker))
@@ -440,7 +518,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             FormatObservation[] preFormat = AssessExistingFormat(engine.Root);
             if (preFormat.Any(item => item.Status == "assessment-unavailable"))
             {
-                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "bootstrap", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating pre-hygiene assessment, then rerun dotnet hygiene.", preHygieneFormatting = preFormat }, output, "Bootstrap stopped before changing repository policy because the original formatting assessment was unavailable.");
+                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "bootstrap", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating pre-hygiene assessment, then rerun dotnet hygiene.", preHygieneFormatting = preFormat },
+                        output,
+                        "Bootstrap stopped before changing repository policy because the original formatting assessment was unavailable.");
                 return 0;
             }
             ProfileResult profile = engine.Bootstrap(output);
@@ -456,7 +536,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             }
             RewriteResult normalized = new RewriteEngine().Rewrite("normalize", []);
             transaction.Verify();
-            RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
+            RewriteResult formatted = new("format",
+                    normalized.TargetCount,
+                    0,
+                    normalized.TargetCount,
+                    [],
+                    ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
             string baselineStatus = restrictedStyle.Any(item => item.Status == "failed") ? "incomplete" : "approval-required";
             string reportPath = SaveBaselineReport(engine.Root, preFormat, profile, restrictedStyle, normalized, formatted, baselineStatus);
@@ -475,7 +560,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'),
                 reportSha256 = FileSha256(reportPath)
             };
-            WriteLifecycle(report, output, "Baseline prepared; an authorized external approver must review and explicitly accept it before this repository is treated as initialized.");
+            WriteLifecycle(report,
+                    output,
+                    "Baseline prepared; an authorized external approver must review and explicitly accept it before this repository is treated as initialized.");
             return 0;
         }
 
@@ -506,7 +593,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             if (!AcceptedBaselineRecordIsValid(engine.Root, approval))
             {
                 if (explicitBootstrap) { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-adoption"); }
-                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The accepted baseline record is missing its policy snapshot. Reconcile the profile and prepare a new explicitly approved baseline." }, output, "The accepted baseline record is incomplete.");
+                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The accepted baseline record is missing its policy snapshot. Reconcile the profile and prepare a new explicitly approved baseline." },
+                        output,
+                        "The accepted baseline record is incomplete.");
                 return 0;
             }
         }
@@ -516,19 +605,23 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             if (approvalStatus == "approval-required" && !PendingBaselineIsCurrent(engine.Root, approval, out string staleReason))
             {
                 if (explicitBootstrap) { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-refresh"); }
-                var stale = new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The pending baseline report or repository snapshot changed before approval. Run dotnet hygiene bootstrap to prepare a fresh report, then have the approver inspect that report." , reason = staleReason };
+                var stale = new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The pending baseline report or repository snapshot changed before approval. Run dotnet hygiene bootstrap to prepare a fresh report, then have the approver inspect that report.", reason = staleReason };
                 WriteLifecycle(stale, output, "Pending baseline approval was invalidated because its report or snapshot is stale.");
                 return 0;
             }
             string pendingStatus = approvalStatus == "approval-required" ? "approval-required" : "incomplete";
             var approvalRequired = new { schemaVersion = 1, status = pendingStatus, lifecycle = "baseline", action = pendingStatus == "incomplete" ? "Resolve failed baseline validation, then rerun dotnet hygiene bootstrap." : "Review the exact baseline report and record the authorized external decision with dotnet hygiene baseline accept --approver <identity> --report-sha256 <sha256>.", reportPath = GetString(approval, "reportPath"), reportSha256 = GetString(approval, "reportSha256"), baselineSnapshotSha256 = GetString(approval, "baselineSnapshotSha256") };
-            WriteLifecycle(approvalRequired, output, pendingStatus == "incomplete" ? "Baseline validation is incomplete." : "The repository baseline still requires explicit authorized external approval.");
+            WriteLifecycle(approvalRequired,
+                    output,
+                    pendingStatus == "incomplete" ? "Baseline validation is incomplete." : "The repository baseline still requires explicit authorized external approval.");
             return 0;
         }
         FormatObservation[] priorFormatting = AssessExistingFormat(engine.Root);
         if (priorFormatting.Any(item => item.Status == "assessment-unavailable"))
         {
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating assessment, then rerun dotnet hygiene.", preHygieneFormatting = priorFormatting }, output, "Profile reconciliation stopped because the formatting assessment was unavailable.");
+            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating assessment, then rerun dotnet hygiene.", preHygieneFormatting = priorFormatting },
+                    output,
+                    "Profile reconciliation stopped because the formatting assessment was unavailable.");
             return 0;
         }
         ProfileResult reconciliation;
@@ -554,13 +647,20 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             }
             RewriteResult normalized = new RewriteEngine().Rewrite("normalize", []);
             transaction.Verify();
-            RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
+            RewriteResult formatted = new("format",
+                    normalized.TargetCount,
+                    0,
+                    normalized.TargetCount,
+                    [],
+                    ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
             string updateStatus = restrictedStyle.Any(item => item.Status == "failed") ? "incomplete" : "approval-required";
             string reportPath = SaveBaselineReport(engine.Root, priorFormatting, reconciliation, restrictedStyle, normalized, formatted, updateStatus);
             transaction.Verify();
             var updateReport = new { schemaVersion = 1, status = updateStatus, lifecycle = "profile-update", toolVersion = ToolVersion, changedPaths = reconciliation.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), preHygieneFormatting = priorFormatting, restrictedStyle, reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'), reportSha256 = FileSha256(reportPath) };
-            WriteLifecycle(updateReport, output, updateStatus == "incomplete" ? "Profile update validation is incomplete." : "Profile policy changed. Review the new baseline and obtain explicit authorized external approval before proceeding.");
+            WriteLifecycle(updateReport,
+                    output,
+                    updateStatus == "incomplete" ? "Profile update validation is incomplete." : "Profile policy changed. Review the new baseline and obtain explicit authorized external approval before proceeding.");
             return 0;
         }
         engine.RequireProfile();
@@ -575,7 +675,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         }
         RewriteResult normalizedGate = new RewriteEngine().Rewrite("normalize", []);
         transaction.Verify();
-        RewriteResult formattedGate = new("format", normalizedGate.TargetCount, 0, normalizedGate.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
+        RewriteResult formattedGate = new("format",
+                normalizedGate.TargetCount,
+                0,
+                normalizedGate.TargetCount,
+                [],
+                ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
         string[] changedPaths = normalizedGate.ChangedPaths.Concat(formattedGate.ChangedPaths).Distinct(StringComparer.Ordinal).ToArray();
         string[] changedSources = GitLines(engine.Root, "status", "--porcelain", "--", "*.cs");
@@ -610,7 +715,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         else
         {
             var incomplete = new { schemaVersion = 1, status = "incomplete", lifecycle = "gate", action = "Identify a comparison base for this feature branch (for example, dotnet hygiene check --base <trusted-ref>); no remote or branch was inferred.", gate = (string?)null };
-            WriteLifecycle(incomplete, output, "Cannot determine a safe source-change gate. Identify the intended comparison base or create a committed worktree baseline.");
+            WriteLifecycle(incomplete,
+                    output,
+                    "Cannot determine a safe source-change gate. Identify the intended comparison base or create a committed worktree baseline.");
             return 0;
         }
 
@@ -636,16 +743,25 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 deterministicFindings = check.Findings.Count == 0 ? "none" : "resolve findings and rerun dotnet hygiene"
             }
         };
-        WriteLifecycle(gateReport, output, status == "complete" ? $"Gate {gate} is complete." : $"Gate {gate} has work to resolve. Follow only the selected work order, then rerun dotnet hygiene.");
+        WriteLifecycle(gateReport,
+                output,
+                status == "complete" ? $"Gate {gate} is complete." : $"Gate {gate} has work to resolve. Follow only the selected work order, then rerun dotnet hygiene.");
         return 0;
     }
 
-    private static int PrepareExistingBaseline(string output, HygieneEngine engine, AutonomousGitCheckpoint transaction, string lifecycle)
+    private static int PrepareExistingBaseline(
+        string output,
+        HygieneEngine engine,
+        AutonomousGitCheckpoint transaction,
+        string lifecycle
+    )
     {
         FormatObservation[] preFormat = AssessExistingFormat(engine.Root);
         if (preFormat.Any(item => item.Status == "assessment-unavailable"))
         {
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Restore SDK project dependencies or provide the formatter required for baseline assessment, then rerun dotnet hygiene bootstrap.", preHygieneFormatting = preFormat }, output, "Baseline preparation stopped before mutation because formatting assessment was unavailable.");
+            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Restore SDK project dependencies or provide the formatter required for baseline assessment, then rerun dotnet hygiene bootstrap.", preHygieneFormatting = preFormat },
+                    output,
+                    "Baseline preparation stopped before mutation because formatting assessment was unavailable.");
             return 0;
         }
         ProfileResult profile = engine.UpdateProfile();
@@ -655,24 +771,37 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         if (restrictedStyle.Any(item => item.Status == "failed"))
         {
             transaction.Verify();
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle }, output, "Baseline preparation failed during restricted formatting.");
+            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle },
+                    output,
+                    "Baseline preparation failed during restricted formatting.");
             return 0;
         }
         RewriteResult normalized = new RewriteEngine().Rewrite("normalize", []);
         transaction.Verify();
-        RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
+        RewriteResult formatted = new("format",
+                normalized.TargetCount,
+                0,
+                normalized.TargetCount,
+                [],
+                ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
         string reportPath = SaveBaselineReport(engine.Root, preFormat, profile, restrictedStyle, normalized, formatted, "approval-required");
         transaction.Verify();
-        WriteLifecycle(new { schemaVersion = 1, status = "approval-required", lifecycle, toolVersion = ToolVersion, changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), preHygieneFormatting = preFormat, reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'), reportSha256 = FileSha256(reportPath) }, output, "Review the prepared baseline report and explicitly accept it before normal gate execution.");
+        WriteLifecycle(new { schemaVersion = 1, status = "approval-required", lifecycle, toolVersion = ToolVersion, changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), preHygieneFormatting = preFormat, reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'), reportSha256 = FileSha256(reportPath) },
+                output,
+                "Review the prepared baseline report and explicitly accept it before normal gate execution.");
         return 0;
     }
 
-    private static int AcceptBaseline(string approver, string reportSha256, string output)
+    private static int AcceptBaseline(
+        string approver,
+        string reportSha256,
+        string output
+    )
     {
         if (string.IsNullOrWhiteSpace(approver)) { throw new ArgumentException("--approver must identify the authorized external approver."); }
         if (string.IsNullOrWhiteSpace(reportSha256) || reportSha256.Length != 64 || !reportSha256.All(Uri.IsHexDigit)) { throw new ArgumentException("--report-sha256 must identify the exact 64-character SHA-256 of the reviewed baseline report."); }
-        var engine = new HygieneEngine();
+        HygieneEngine engine = new();
         engine.RequireProfile();
         string statePath = Path.Combine(engine.Root, ".hygiene", ".state", "baseline-approval.json");
         if (!File.Exists(statePath)) { throw new ProductException("No pending autonomous baseline approval was found."); }
@@ -690,14 +819,13 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         string temp = statePath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(state, Json), new System.Text.UTF8Encoding(false));
         File.Move(temp, statePath, true);
-        var response = new { schemaVersion = 1, status = "accepted", approver, reportPath = state.reportPath, reportSha256 = expectedReportHash };
+        var response = new { schemaVersion = 1, status = "accepted", approver, state.reportPath, reportSha256 = expectedReportHash };
         WriteLifecycle(response, output, $"Baseline acceptance recorded for {approver}.");
         return 0;
     }
 
     private static WorkOrderFile[] GroupWorkOrder(string root, IReadOnlyList<ReviewBatch> batches)
-    {
-        return batches.SelectMany(batch => batch.Items.Select(item => (batch, item)))
+=> batches.SelectMany(batch => batch.Items.Select(item => (batch, item)))
             .GroupBy(pair => pair.item.Path, StringComparer.Ordinal)
             .OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group =>
@@ -711,26 +839,41 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 foreach (var evidenceGroup in evidenceByPath)
                 {
                     string evidencePath = Path.GetFullPath(Path.Combine(root, evidenceGroup.Key.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!evidencePath.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(evidencePath))
+                    if (!evidencePath.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    !File.Exists(evidencePath))
                     { throw new ProductException($"Related source evidence is unavailable for '{evidenceGroup.Key}'; rerun dotnet hygiene."); }
                     string evidenceContent = File.ReadAllText(evidencePath);
                     string actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(evidenceContent)));
-                    if (evidenceGroup.Select(excerpt => excerpt.SourceSha256).Distinct(StringComparer.Ordinal).Count() != 1 || evidenceGroup.First().SourceSha256 != actualHash)
+                    if (evidenceGroup.Select(excerpt => excerpt.SourceSha256).Distinct(StringComparer.Ordinal).Count() != 1 ||
+                    evidenceGroup.First().SourceSha256 != actualHash)
                     { throw new ProductException($"Source context changed while preparing selected work for '{evidenceGroup.Key}'; rerun dotnet hygiene."); }
                 }
                 string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
                 WorkOrderItem[] items = group.Select(pair => new WorkOrderItem(
-                    pair.batch.RuleId, pair.batch.RuleVersion, pair.batch.Handle, pair.item.Id, pair.item.Line, pair.item.Symbol,
-                    pair.item.Summary, pair.item.Declaration, pair.batch.Questions, pair.batch.Escalation, pair.item.Occurrences,
-                    pair.item.OccurrencePopulationCount, pair.item.OccurrencesRemainingCount, pair.item.ContextStatus,
-                    pair.item.ObservedSignal, pair.item.LegitimateCase, pair.item.PrimaryAnchor, pair.item.RelatedAnchors,
-                    pair.item.Evidence, pair.item.MissingEvidence))
+                    pair.batch.RuleId,
+                pair.batch.RuleVersion,
+                pair.batch.Handle,
+                pair.item.Id,
+                pair.item.Line,
+                pair.item.Symbol,
+                    pair.item.Summary,
+                pair.item.Declaration,
+                pair.batch.Questions,
+                pair.batch.Escalation,
+                pair.item.Occurrences,
+                    pair.item.OccurrencePopulationCount,
+                pair.item.OccurrencesRemainingCount,
+                pair.item.ContextStatus,
+                    pair.item.ObservedSignal,
+                pair.item.LegitimateCase,
+                pair.item.PrimaryAnchor,
+                pair.item.RelatedAnchors,
+                    pair.item.Evidence,
+                pair.item.MissingEvidence))
                     .OrderBy(item => item.RuleId, StringComparer.Ordinal).ThenBy(item => item.ItemId, StringComparer.Ordinal).ToArray();
                 return new WorkOrderFile(group.Key, hash, items);
             })
             .ToArray();
-    }
-
     private static FormatObservation[] AssessExistingFormat(string root)
     {
         string[] projects = EnumerateProjects(root);
@@ -749,7 +892,15 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         .Where(SdkProjectDetection.IsSdkStyle)
         .Order(StringComparer.OrdinalIgnoreCase).ToArray();
 
-    private static string SaveBaselineReport(string root, FormatObservation[] preFormat, ProfileResult profile, FormatObservation[] restrictedStyle, RewriteResult normalized, RewriteResult formatted, string status)
+    private static string SaveBaselineReport(
+        string root,
+        FormatObservation[] preFormat,
+        ProfileResult profile,
+        FormatObservation[] restrictedStyle,
+        RewriteResult normalized,
+        RewriteResult formatted,
+        string status
+    )
     {
         string directory = Path.Combine(root, ".hygiene", "reports");
         Directory.CreateDirectory(directory);
@@ -778,18 +929,26 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         string reportSha256 = FileSha256(path);
         string approvalState = Path.Combine(root, ".hygiene", ".state", "baseline-approval.json");
         Directory.CreateDirectory(Path.GetDirectoryName(approvalState)!);
-        File.WriteAllText(approvalState, JsonSerializer.Serialize(new { schemaVersion = 1, status, reportPath = Path.GetRelativePath(root, path).Replace('\\', '/'), reportSha256, baselineSnapshotSha256 = baselineSnapshot, policySnapshotSha256 = policySnapshot }, Json), new System.Text.UTF8Encoding(false));
+        File.WriteAllText(approvalState,
+    JsonSerializer.Serialize(new { schemaVersion = 1, status, reportPath = Path.GetRelativePath(root, path).Replace('\\', '/'), reportSha256, baselineSnapshotSha256 = baselineSnapshot, policySnapshotSha256 = policySnapshot },
+                Json),
+    new System.Text.UTF8Encoding(false));
         return path;
     }
 
-    private static bool PendingBaselineIsCurrent(string root, JsonElement approval, out string reason)
+    private static bool PendingBaselineIsCurrent(
+        string root,
+        JsonElement approval,
+        out string reason
+    )
     {
         reason = "unknown stale baseline state";
         string? relative = GetString(approval, "reportPath");
         string? reportSha = GetString(approval, "reportSha256");
         string? baselineSha = GetString(approval, "baselineSnapshotSha256");
         string? policySha = GetString(approval, "policySnapshotSha256");
-        if (string.IsNullOrWhiteSpace(relative) || string.IsNullOrWhiteSpace(reportSha) || string.IsNullOrWhiteSpace(baselineSha) || string.IsNullOrWhiteSpace(policySha))
+        if (string.IsNullOrWhiteSpace(relative) || string.IsNullOrWhiteSpace(reportSha) || string.IsNullOrWhiteSpace(baselineSha) ||
+                string.IsNullOrWhiteSpace(policySha))
         { reason = "the pending approval record is missing its report or snapshot identity"; return false; }
         string reportPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         string rootPrefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -801,8 +960,10 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             using JsonDocument report = JsonDocument.Parse(File.ReadAllText(reportPath));
             if (GetString(report.RootElement, "status") != "approval-required"
-                || !string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"), baselineSha, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(GetString(report.RootElement, "policySnapshotSha256"), policySha, StringComparison.OrdinalIgnoreCase))
+                ||
+                    !string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"), baselineSha, StringComparison.OrdinalIgnoreCase)
+                ||
+    !string.Equals(GetString(report.RootElement, "policySnapshotSha256"), policySha, StringComparison.OrdinalIgnoreCase))
             { reason = "the pending report does not describe the approval record"; return false; }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -820,21 +981,30 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (GetString(approval, "schemaVersion") != "1"
             || string.IsNullOrWhiteSpace(GetString(approval, "approver"))
-            || string.IsNullOrWhiteSpace(GetString(approval, "policySnapshotSha256"))
-            || string.IsNullOrWhiteSpace(GetString(approval, "baselineSnapshotSha256"))) { return false; }
+            ||
+                string.IsNullOrWhiteSpace(GetString(approval, "policySnapshotSha256"))
+            ||
+    string.IsNullOrWhiteSpace(GetString(approval, "baselineSnapshotSha256"))) { return false; }
         string? relative = GetString(approval, "reportPath");
         string? reportSha = GetString(approval, "reportSha256");
         if (string.IsNullOrWhiteSpace(relative) || string.IsNullOrWhiteSpace(reportSha)) { return false; }
         string reportPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         string rootPrefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!reportPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(reportPath)
-            || !string.Equals(FileSha256(reportPath), reportSha, StringComparison.OrdinalIgnoreCase)) { return false; }
+            ||
+                !string.Equals(FileSha256(reportPath), reportSha, StringComparison.OrdinalIgnoreCase)) { return false; }
         try
         {
             using JsonDocument report = JsonDocument.Parse(File.ReadAllText(reportPath));
             return GetString(report.RootElement, "status") == "approval-required"
-                && string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"), GetString(approval, "baselineSnapshotSha256"), StringComparison.OrdinalIgnoreCase)
-                && string.Equals(GetString(report.RootElement, "policySnapshotSha256"), GetString(approval, "policySnapshotSha256"), StringComparison.OrdinalIgnoreCase);
+                &&
+    string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"),
+                    GetString(approval, "baselineSnapshotSha256"),
+                    StringComparison.OrdinalIgnoreCase)
+                &&
+    string.Equals(GetString(report.RootElement, "policySnapshotSha256"),
+                    GetString(approval, "policySnapshotSha256"),
+                    StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return false; }
     }
@@ -845,7 +1015,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
 
     private static string RepositorySnapshotSha256(string root, bool includeSources)
     {
-        var selected = new List<string>();
+        List<string> selected = new();
         foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -855,17 +1025,28 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             string name = segments[^1];
             bool source = includeSources && name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
             bool policy = name.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("global.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("NuGet.config", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("packages.lock.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("profile.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("config.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".sln", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".slnx", StringComparison.OrdinalIgnoreCase);
+                ||
+                    name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("global.json", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("NuGet.config", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("packages.lock.json", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("profile.json", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals("config.json", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals(".sln", StringComparison.OrdinalIgnoreCase)
+                ||
+    name.Equals(".slnx", StringComparison.OrdinalIgnoreCase);
             if (source || policy) { selected.Add(path); }
         }
         using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -891,7 +1072,11 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return HashText(contract.ToString());
     }
 
-    private static void WriteLifecycle<T>(T report, string output, string text)
+    private static void WriteLifecycle<T>(
+        T report,
+        string output,
+        string text
+    )
     {
         if (output == "json")
         {
@@ -971,7 +1156,8 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         string symbolic = GitLine(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
         if (symbolic.StartsWith("origin/", StringComparison.Ordinal)
-            && GitExit(root, "show-ref", "--verify", "--quiet", "refs/remotes/" + symbolic) == 0)
+            &&
+                GitExit(root, "show-ref", "--verify", "--quiet", "refs/remotes/" + symbolic) == 0)
         {
             return symbolic;
         }
@@ -984,11 +1170,26 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return "";
     }
 
-    private static (int ExitCode, string Stdout, string Stderr) RunProcess(string executable, string workingDirectory, params string[] args) => RunProcess(executable, workingDirectory, null, args);
+    private static (int ExitCode, string Stdout, string Stderr) RunProcess(
+        string executable,
+        string workingDirectory,
+        params string[] args
+    ) => RunProcess(executable, workingDirectory, null, args);
 
-    private static (int ExitCode, string Stdout, string Stderr) RunProcess(string executable, string workingDirectory, IReadOnlyDictionary<string, string?>? environment, params string[] args)
+    private static (int ExitCode, string Stdout, string Stderr) RunProcess(
+        string executable,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environment,
+        params string[] args
+    )
     {
-        var start = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo start = new(executable)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
         if (environment is not null) { foreach ((string key, string? value) in environment) { if (value is null) { start.Environment.Remove(key); } else { start.Environment[key] = value; } } }
         foreach (string arg in args) { start.ArgumentList.Add(arg); }
         using Process process = Process.Start(start) ?? throw new EnvironmentException($"Could not start '{executable}'.");
@@ -1001,16 +1202,25 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return (process.ExitCode, stdout, stderr);
     }
 
-    private static int RenderCheck(HygieneEngine engine, string[] paths, bool changed, string output, string? baseRef, bool reviewAll)
+    private static int RenderCheck(
+        HygieneEngine engine,
+        string[] paths,
+        bool changed,
+        string output,
+        string? baseRef,
+        bool reviewAll
+    )
     {
         CheckResult r = engine.Check(paths, changed, baseRef: baseRef, reviewAll: reviewAll);
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = r.SchemaVersion, r.RunId, findings = r.Findings.Select(PublicFinding), r.IgnoredCount, reviewBatches = r.ReviewBatches.Select(PublicBatch) }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = r.SchemaVersion, r.RunId, findings = r.Findings.Select(PublicFinding), r.IgnoredCount, reviewBatches = r.ReviewBatches.Select(PublicBatch) },
+                    Json));
         }
         else if (output == "text")
         {
-            Console.WriteLine($"Run {r.RunId}: {r.Findings.Count} finding(s), {r.IgnoredCount} ignored."); foreach (Finding f in r.Findings) { string classification = f.Classification == "review-candidate" ? " [review-candidate]" : ""; Console.WriteLine($"{f.Id} {f.RuleId}{classification} {f.Path}:{f.Line}:{f.Column} {f.Message} {f.Suggestion}"); }
+            Console.WriteLine($"Run {r.RunId}: {r.Findings.Count} finding(s), {r.IgnoredCount} ignored.");
+            foreach (Finding f in r.Findings) { string classification = f.Classification == "review-candidate" ? " [review-candidate]" : ""; Console.WriteLine($"{f.Id} {f.RuleId}{classification} {f.Path}:{f.Line}:{f.Column} {f.Message} {f.Suggestion}"); }
             foreach (ReviewBatch b in r.ReviewBatches)
             {
                 RenderBatchText(b);
@@ -1027,11 +1237,13 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths, migrationNotes = r.MigrationNotes ?? [] }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths, migrationNotes = r.MigrationNotes ?? [] },
+                    Json));
         }
         else if (output == "text")
         {
-            Console.WriteLine($"{r.Command}: {r.ChangedPaths.Count} profile file(s) reconciled, {r.FindingCount} finding(s)"); foreach (var f in r.Findings)
+            Console.WriteLine($"{r.Command}: {r.ChangedPaths.Count} profile file(s) reconciled, {r.FindingCount} finding(s)");
+            foreach (var f in r.Findings)
             {
                 Console.WriteLine($"{f.RuleId} {f.Path}: {f.Message} {f.Suggestion}");
             }
@@ -1055,7 +1267,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         The 17 focused architecture, behavior, test, summary-documentation and comment rules share at most ten independently judged rule-subject obligations per normal gate. Changed subjects have priority; at most two slots may go to genuinely context-affected subjects, and unrelated background work is not selected. Explicit paths and --review-all remain within the ten-slot limit. Each selected item includes its fixed question, source-backed signal, legitimate-case boundary, stable anchors and up to eight excerpts/24,000 UTF-8 bytes; missing or truncated context is explicit. Expansion and handoff can inspect larger populations in bounded pages. The nine modernization families retain their separate five-package budget. Modern syntax is preferred; retain an occurrence with a meaningful native pragma for an SDK-suppressible diagnostic or a narrow `// hygiene:retain modernization.<rule-id> -- <reason>` source comment for hygiene-only candidates. Previous local modernization verdicts are not approval and are not migrated. Each independent semantic question is judged on its own evidence; the CLI never decides semantic quality. Acceptance revalidates source identity; changed evidence becomes new work. Visual-block is a contextual review candidate, never an automatic formatting request. Review batches are opportunities, not findings or population certification.
         Output: --output text|json. Exit 0 means command execution succeeded; inspect the lifecycle or audit status. An incomplete audit report returns exit 5; exit 2 means invalid invocation, 3 authorization or unusable input/state/safety prerequisite, 4 missing required dependency. Normal review state is under .hygiene/.state; audit checkpoints are separate under .hygiene/audits. The CLI invokes no model/provider. The old bare hygiene command and former CLI shapes have no pre-1.0 compatibility guarantee.
         """;
-    private static int RenderRewrite(RewriteEngine engine, string command, string[] paths, string output)
+    private static int RenderRewrite(
+        RewriteEngine engine,
+        string command,
+        string[] paths,
+        string output
+    )
     {
         if (output is not ("text" or "json"))
         {
@@ -1083,12 +1300,14 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         RewriteResult r = engine.Rewrite(command, paths);
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.TargetCount, r.ChangedCount, r.UnchangedCount, r.ChangedPaths, r.SelectedRuleIds }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.TargetCount, r.ChangedCount, r.UnchangedCount, r.ChangedPaths, r.SelectedRuleIds },
+                    Json));
         }
         else if (output == "text")
         {
             Console.WriteLine($"{r.Command}: {r.ChangedCount} changed, {r.UnchangedCount} unchanged of {r.TargetCount} target(s)");
-            Console.WriteLine("Rules: " + string.Join(", ", r.SelectedRuleIds)); foreach (string path in r.ChangedPaths)
+            Console.WriteLine("Rules: " + string.Join(", ", r.SelectedRuleIds));
+            foreach (string path in r.ChangedPaths)
             {
                 Console.WriteLine($"  {path}");
             }
@@ -1124,7 +1343,8 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, acceptance.BatchHandle, acceptance.RuleId, acceptedItemIds = acceptance.ItemIds, acceptance.AcceptedCount }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, acceptance.BatchHandle, acceptance.RuleId, acceptedItemIds = acceptance.ItemIds, acceptance.AcceptedCount },
+                    Json));
         }
         else if (output == "text")
         {
@@ -1135,7 +1355,11 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     }
     private static int RenderModernizationDecision(ModernizationDecisionResult decision, string output)
     {
-        if (output == "json") { Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "recorded", decision.BatchHandle, decision.RuleId, decision.OccurrenceId, decision.Verdict }, Json)); }
+        if (output == "json")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "recorded", decision.BatchHandle, decision.RuleId, decision.OccurrenceId, decision.Verdict },
+                    Json));
+        }
         else if (output == "text") { Console.WriteLine($"Recorded {decision.Verdict} judgment for {decision.OccurrenceId} ({decision.RuleId})."); }
         else { throw new ArgumentException("--output must be text or json."); }
         return 0;
@@ -1156,7 +1380,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             foreach (string missing in item.MissingEvidence ?? []) { Console.WriteLine($"    Missing context: {missing}"); }
             foreach (ReviewOccurrence occurrence in item.Occurrences ?? [])
             {
-            Console.WriteLine($"    {occurrence.Id} {occurrence.Path}:{occurrence.Line} {occurrence.DiagnosticId}: {occurrence.PreviewTitle}");
+                Console.WriteLine($"    {occurrence.Id} {occurrence.Path}:{occurrence.Line} {occurrence.DiagnosticId}: {occurrence.PreviewTitle}");
             }
         }
 
@@ -1178,7 +1402,8 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, f.RuleId, f.RuleVersion, f.Classification, f.Path, f.Line, f.Column, f.Observation, f.Reason, f.Suggestion, f.Constraint }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, f.RuleId, f.RuleVersion, f.Classification, f.Path, f.Line, f.Column, f.Observation, f.Reason, f.Suggestion, f.Constraint },
+                    Json));
         }
         else if (output == "text")
         {
@@ -1193,8 +1418,17 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     }
     private static int RenderRules(HygieneEngine e, string output)
     {
-        var values = e.ListRules().Select(x => new { x.Rule.Id, x.Rule.Version, x.Rule.OutputKind, x.Rule.Classification, x.Rule.Purpose, x.Rule.Configurable, x.Enabled,
-            capabilities = new { check = x.Rule.Diagnose, format = x.Rule.FormatRemediate, normalize = x.Rule.NormalizeRemediate, editorConfig = x.Rule.EditorConfigProject, profile = x.Rule.ProfileRemediate } });
+        var values = e.ListRules().Select(x => new
+        {
+            x.Rule.Id,
+            x.Rule.Version,
+            x.Rule.OutputKind,
+            x.Rule.Classification,
+            x.Rule.Purpose,
+            x.Rule.Configurable,
+            x.Enabled,
+            capabilities = new { check = x.Rule.Diagnose, format = x.Rule.FormatRemediate, normalize = x.Rule.NormalizeRemediate, editorConfig = x.Rule.EditorConfigProject, profile = x.Rule.ProfileRemediate }
+        });
         if (output == "json")
         {
             Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, rules = values }, Json));
@@ -1203,7 +1437,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             foreach (var r in values)
             {
-                Console.WriteLine($"{r.Id} v{r.Version} [{string.Join(",", new[] { r.capabilities.check ? "check" : null, r.capabilities.format ? "format" : null, r.capabilities.normalize ? "normalize" : null, r.capabilities.editorConfig ? "editorconfig" : null, r.capabilities.profile ? "profile" : null }.Where(x => x is not null))}; {(r.Configurable ? "configurable" : "mandatory")}; {(r.Enabled ? "enabled" : "disabled")}] {r.Purpose}");
+                Console.WriteLine($"{r.Id} v{r.Version} [{string.Join(",",
+    new[] { r.capabilities.check ? "check" : null,
+                        r.capabilities.format ? "format" : null,
+                        r.capabilities.normalize ? "normalize" : null,
+                        r.capabilities.editorConfig ? "editorconfig" : null,
+                        r.capabilities.profile ? "profile" : null }.Where(x => x is not null))}; {(r.Configurable ? "configurable" : "mandatory")}; {(r.Enabled ? "enabled" : "disabled")}] {r.Purpose}");
             }
         }
         else

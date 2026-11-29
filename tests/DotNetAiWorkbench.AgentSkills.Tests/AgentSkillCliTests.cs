@@ -11,7 +11,7 @@ public sealed class AgentSkillCliTests
     {
         foreach (ToolUnderTest tool in ToolUnderTest.All)
         {
-            using var area = new TempArea();
+            using TempArea area = new();
             ProcessOutcome show = await RunToolAsync(tool.CliAssemblyPath, area.Path, "skill", "show");
 
             await Assert.That(show.ExitCode).IsEqualTo(0);
@@ -24,7 +24,7 @@ public sealed class AgentSkillCliTests
     [Test]
     public async Task SyncFromRelativeRootInstallsAllThreeSkillsIdempotentlyWithExactParity()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         foreach (ToolUnderTest tool in ToolUnderTest.All)
         {
             ProcessOutcome first = await RunToolAsync(tool.CliAssemblyPath, area.Path, "skill", "sync", "--target", Path.Combine(".agents", "skills"));
@@ -49,7 +49,7 @@ public sealed class AgentSkillCliTests
     [Test]
     public async Task ConflictAndForceAreExplicitAndScopedThroughTheCliProcess()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         string root = Path.Combine(area.Path, "skills");
         ToolUnderTest autoformat = ToolUnderTest.All[0], hygiene = ToolUnderTest.All[1];
         await RunToolAsync(autoformat.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
@@ -76,7 +76,7 @@ public sealed class AgentSkillCliTests
     [Test]
     public async Task SkillCommandsNeverMutateAGitRepositoryOrCreateProductState()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         await RunProcessAsync("git", area.Path, "init", "-q");
         string sample = Path.Combine(area.Path, "Sample.cs");
         await File.WriteAllTextAsync(sample, "class   Sample{}\n");
@@ -109,7 +109,7 @@ public sealed class AgentSkillCliTests
     [Test]
     public async Task EveryToolListsSkillCommandsAndKeepsItsExistingRouting()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         foreach (ToolUnderTest tool in ToolUnderTest.All)
         {
             ProcessOutcome help = await RunToolAsync(tool.CliAssemblyPath, area.Path, "--help");
@@ -126,22 +126,36 @@ public sealed class AgentSkillCliTests
         await Assert.That(Encoding.UTF8.GetString(version.Stdout).Trim()).IsEqualTo("0.1.0");
     }
 
-    private static async Task<ProcessOutcome> RunToolAsync(string cliAssemblyPath, string workingDirectory, params string[] arguments)
+    private static async Task<ProcessOutcome> RunToolAsync(
+        string cliAssemblyPath,
+        string workingDirectory,
+        params string[] arguments
+    )
     {
         string[] full = [cliAssemblyPath, .. arguments];
         return await RunProcessAsync("dotnet", workingDirectory, full);
     }
 
-    private static async Task<ProcessOutcome> RunProcessAsync(string fileName, string workingDirectory, params string[] arguments)
+    private static async Task<ProcessOutcome> RunProcessAsync(
+        string fileName,
+        string workingDirectory,
+        params string[] arguments
+    )
     {
-        var info = new ProcessStartInfo(fileName) { WorkingDirectory = workingDirectory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        ProcessStartInfo info = new(fileName)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
         foreach (string argument in arguments)
         {
             info.ArgumentList.Add(argument);
         }
 
         using Process process = Process.Start(info) ?? throw new InvalidOperationException($"Could not start '{fileName}'.");
-        using var stdout = new MemoryStream();
+        using MemoryStream stdout = new();
         Task copy = process.StandardOutput.BaseStream.CopyToAsync(stdout);
         Task<string> stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
@@ -151,7 +165,11 @@ public sealed class AgentSkillCliTests
 }
 
 /// <summary>The three executables under test, with the canonical source file each embeds.</summary>
-internal sealed record ToolUnderTest(string SkillName, string CliAssemblyPath, string CanonicalSkillPath)
+internal sealed record ToolUnderTest(
+    string SkillName,
+    string CliAssemblyPath,
+    string CanonicalSkillPath
+)
 {
     public static IReadOnlyList<ToolUnderTest> All { get; } =
     [
@@ -169,4 +187,8 @@ internal sealed record ToolUnderTest(string SkillName, string CliAssemblyPath, s
 }
 
 /// <summary>The observable result of a child process.</summary>
-internal sealed record ProcessOutcome(int ExitCode, byte[] Stdout, string Stderr);
+internal sealed record ProcessOutcome(
+    int ExitCode,
+    byte[] Stdout,
+    string Stderr
+);

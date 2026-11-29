@@ -1,23 +1,53 @@
 using System.Security.Cryptography;
-using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.MSBuild;
-using Microsoft.CodeAnalysis.Text;
-using Microsoft.Build.Locator;
-using System.Xml.Linq;
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace DotNetAiCodeHygiene.Core;
 
-public sealed record Rule(string Id, int Version, string OutputKind, string Classification, string Purpose, bool Configurable = true,
-    bool Diagnose = true, bool FormatRemediate = false, bool NormalizeRemediate = false, bool EditorConfigProject = false, bool ProfileRemediate = false);
-public sealed record Finding(string Id, string Handle, string RuleId, int RuleVersion, string Classification, string Path, int Line, int Column, string? Symbol, string Message, string Suggestion, string Observation, string Reason, string Constraint, string Anchor, string Fingerprint, string? Discriminator = null);
+public sealed record Rule(
+    string Id,
+    int Version,
+    string OutputKind,
+    string Classification,
+    string Purpose,
+    bool Configurable = true,
+    bool Diagnose = true,
+    bool FormatRemediate = false,
+    bool NormalizeRemediate = false,
+    bool EditorConfigProject = false,
+    bool ProfileRemediate = false
+);
+public sealed record Finding(
+    string Id,
+    string Handle,
+    string RuleId,
+    int RuleVersion,
+    string Classification,
+    string Path,
+    int Line,
+    int Column,
+    string? Symbol,
+    string Message,
+    string Suggestion,
+    string Observation,
+    string Reason,
+    string Constraint,
+    string Anchor,
+    string Fingerprint,
+    string? Discriminator = null
+);
 public sealed record ReviewQuestion(string Id, string Text);
-public sealed record ReviewItem(string Id, string Path, int Line, int Column, string Symbol, string Summary, string Declaration,
+public sealed record ReviewItem(
+    string Id,
+    string Path,
+    int Line,
+    int Column,
+    string Symbol,
+    string Summary,
+    string Declaration,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<ReviewOccurrence>? Occurrences = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -31,31 +61,125 @@ public sealed record ReviewItem(string Id, string Path, int Line, int Column, st
     ReviewAnchor? PrimaryAnchor = null,
     IReadOnlyList<ReviewAnchor>? RelatedAnchors = null,
     IReadOnlyList<ReviewEvidenceExcerpt>? Evidence = null,
-    IReadOnlyList<string>? MissingEvidence = null);
-public sealed record ReviewAnchor(string Project, string Path, int Line, int Column, string Symbol, string Relation);
-public sealed record ReviewEvidenceExcerpt(string Project, string Path, int StartLine, int EndLine, string Symbol, string Text, string SourceSha256);
-public sealed record ReviewOccurrence(string Id, string DiagnosticId, string Path, int Line, int Column, string Owner,
-    string OriginalSyntax, string Context, string PreviewTitle, string Preview, string Question,
+    IReadOnlyList<string>? MissingEvidence = null
+);
+public sealed record ReviewAnchor(
+    string Project,
+    string Path,
+    int Line,
+    int Column,
+    string Symbol,
+    string Relation
+);
+public sealed record ReviewEvidenceExcerpt(
+    string Project,
+    string Path,
+    int StartLine,
+    int EndLine,
+    string Symbol,
+    string Text,
+    string SourceSha256
+);
+public sealed record ReviewOccurrence(
+    string Id,
+    string DiagnosticId,
+    string Path,
+    int Line,
+    int Column,
+    string Owner,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string Preview,
+    string Question,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? SourceExceptionReason = null)
+    string? SourceExceptionReason = null
+)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     internal Microsoft.CodeAnalysis.Text.TextSpan? CandidateSpan { get; init; }
 }
-public sealed record ModernizationDecisionResult(string BatchHandle, string RuleId, string OccurrenceId, string Verdict);
-public sealed record ReviewEscalation(string Condition, string Command, string ReviewerClass);
+public sealed record ModernizationDecisionResult(
+    string BatchHandle,
+    string RuleId,
+    string OccurrenceId,
+    string Verdict
+);
+public sealed record ReviewEscalation(
+    string Condition,
+    string Command,
+    string ReviewerClass
+);
 public sealed record ReviewSource(string Path, string Content);
-public sealed record ReviewAcceptance(string BatchHandle, string RuleId, IReadOnlyList<string> ItemIds)
+public sealed record ReviewAcceptance(
+    string BatchHandle,
+    string RuleId,
+    IReadOnlyList<string> ItemIds
+)
 {
     public int AcceptedCount => ItemIds.Count;
 }
-public sealed record ReviewBatch(string Id, string Handle, string RuleId, int RuleVersion, string Mode, string ReviewerClass, int PopulationCount, int SampleCount, IReadOnlyList<ReviewQuestion> Questions, ReviewEscalation Escalation, IReadOnlyList<ReviewItem> Items, string PopulationFingerprint, IReadOnlyList<ReviewItem>? PopulationItems = null, IReadOnlyList<ReviewSource>? SourceContents = null, int PageOffset = 0, int? NextPageOffset = null);
+public sealed record ReviewBatch(
+    string Id,
+    string Handle,
+    string RuleId,
+    int RuleVersion,
+    string Mode,
+    string ReviewerClass,
+    int PopulationCount,
+    int SampleCount,
+    IReadOnlyList<ReviewQuestion> Questions,
+    ReviewEscalation Escalation,
+    IReadOnlyList<ReviewItem> Items,
+    string PopulationFingerprint,
+    IReadOnlyList<ReviewItem>? PopulationItems = null,
+    IReadOnlyList<ReviewSource>? SourceContents = null,
+    int PageOffset = 0,
+    int? NextPageOffset = null
+);
 public sealed record ReviewRequestSource(string RunId, string BatchHandle);
 public sealed record ReviewRequestRule(string Id, int Version);
-public sealed record SemanticReviewRequest(int SchemaVersion, string Kind, string HandoffId, string CreatedAtUtc, ReviewRequestSource Source, ReviewRequestRule Rule, string Mode, string ReviewerClass, int PopulationCount, IReadOnlyList<ReviewQuestion> Questions, IReadOnlyList<ReviewItem> Items, IReadOnlyList<ReviewSource> Sources, int PageOffset = 0, int? NextPageOffset = null);
-public sealed record CheckResult(int SchemaVersion, string RunId, IReadOnlyList<Finding> Findings, int IgnoredCount, IReadOnlyList<ReviewBatch> ReviewBatches);
-public sealed record IgnoreDecision(string Id, string RuleId, int RuleVersion, string Path, string Anchor, string Fingerprint, string Reason, DateTimeOffset CreatedAt, string? Discriminator = null);
-public sealed record IgnoreView(string Id, string RuleId, string Path, string State, string Reason);
+public sealed record SemanticReviewRequest(
+    int SchemaVersion,
+    string Kind,
+    string HandoffId,
+    string CreatedAtUtc,
+    ReviewRequestSource Source,
+    ReviewRequestRule Rule,
+    string Mode,
+    string ReviewerClass,
+    int PopulationCount,
+    IReadOnlyList<ReviewQuestion> Questions,
+    IReadOnlyList<ReviewItem> Items,
+    IReadOnlyList<ReviewSource> Sources,
+    int PageOffset = 0,
+    int? NextPageOffset = null
+);
+public sealed record CheckResult(
+    int SchemaVersion,
+    string RunId,
+    IReadOnlyList<Finding> Findings,
+    int IgnoredCount,
+    IReadOnlyList<ReviewBatch> ReviewBatches
+);
+public sealed record IgnoreDecision(
+    string Id,
+    string RuleId,
+    int RuleVersion,
+    string Path,
+    string Anchor,
+    string Fingerprint,
+    string Reason,
+    DateTimeOffset CreatedAt,
+    string? Discriminator = null
+);
+public sealed record IgnoreView(
+    string Id,
+    string RuleId,
+    string Path,
+    string State,
+    string Reason
+);
 public sealed class ProductException(string message) : Exception(message);
 public sealed class EnvironmentException(string message) : Exception(message);
 
@@ -72,7 +196,11 @@ public sealed class HygieneEngine
 
     internal HygieneEngine(string? cwd, Action? beforeAtomicReplace) : this(cwd, beforeAtomicReplace, null) { }
 
-    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace, IReadOnlyList<IRuleModule>? modules)
+    internal HygieneEngine(
+        string? cwd,
+        Action? beforeAtomicReplace,
+        IReadOnlyList<IRuleModule>? modules
+    )
     {
         this.beforeAtomicReplace = beforeAtomicReplace;
         ruleRunner = new RuleModuleRunner(modules ?? RuleCatalog.Modules);
@@ -96,7 +224,12 @@ public sealed class HygieneEngine
         catch (Exception e) when (e is JsonException or IOException) { throw new ProductException($"Invalid state file '{Path.GetRelativePath(root, path)}'."); }
     }
     private static string? Snapshot(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
-    private void WriteAtomic(string path, string content, string? expected = null, bool verifyExpected = false)
+    private void WriteAtomic(
+        string path,
+        string content,
+        string? expected = null,
+        bool verifyExpected = false
+    )
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string? original = verifyExpected ? expected : Snapshot(path);
@@ -146,7 +279,9 @@ public sealed class HygieneEngine
             {
                 throw new ProductException(".hygiene/config.json disables retired M0017 semantic rule IDs. Preserve a copy of the file, remove only the retired IDs, then rerun; no configuration bytes were changed.");
             }
-            if (value.SchemaVersion != 1 || value.DisabledRules is null || value.DisabledRules.Any(id => !Rules.Any(r => r.Id == id && (r.Configurable || fixedMechanical.Contains(id, StringComparer.Ordinal)))) || value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
+            if (value.SchemaVersion != 1 || value.DisabledRules is null ||
+                value.DisabledRules.Any(id => !Rules.Any(r => r.Id == id && (r.Configurable || fixedMechanical.Contains(id, StringComparer.Ordinal)))) ||
+    value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
             {
                 throw new ProductException("Invalid or unsupported .hygiene/config.json.");
             }
@@ -157,7 +292,13 @@ public sealed class HygieneEngine
     private DecisionFile ReadDecisions()
     {
         DecisionFile value = Read(DecisionsPath, new DecisionFile(1, []));
-        if (value.SchemaVersion != 1 || value.Decisions is null || value.Decisions.Any(d => d is null || string.IsNullOrEmpty(d.Id) || d.Id.Length < 3 || !d.Id.StartsWith("I-", StringComparison.Ordinal) || !Rules.Any(r => r.Id == d.RuleId && r.Configurable) || d.RuleVersion < 1 || string.IsNullOrEmpty(d.Fingerprint) || d.Fingerprint.Length != 64) || value.Decisions.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() != value.Decisions.Length)
+        if (value.SchemaVersion != 1 || value.Decisions is null ||
+    value.Decisions.Any(d => d is null || string.IsNullOrEmpty(d.Id) || d.Id.Length < 3 || !d.Id.StartsWith("I-", StringComparison.Ordinal) ||
+                !Rules.Any(r => r.Id == d.RuleId && r.Configurable) ||
+    d.RuleVersion < 1 ||
+    string.IsNullOrEmpty(d.Fingerprint) ||
+    d.Fingerprint.Length != 64) ||
+    value.Decisions.Select(d => d.Id).Distinct(StringComparer.Ordinal).Count() != value.Decisions.Length)
         {
             throw new ProductException("Invalid or unsupported .hygiene/decisions.json.");
         }
@@ -165,7 +306,20 @@ public sealed class HygieneEngine
         return value;
     }
     private sealed record Config(int SchemaVersion, string[] DisabledRules);
-    private sealed record RunSnapshot(int SchemaVersion, string RunId, Finding[] Findings, int IgnoredCount, ReviewBatch[]? ReviewBatches = null, string[]? TargetPaths = null, bool ChangedScope = false, string[]? InputPaths = null, ReviewTicketAssociation[]? ReviewTickets = null, string? BaseRef = null, bool ReviewAll = false, string? GateIdentity = null);
+    private sealed record RunSnapshot(
+        int SchemaVersion,
+        string RunId,
+        Finding[] Findings,
+        int IgnoredCount,
+        ReviewBatch[]? ReviewBatches = null,
+        string[]? TargetPaths = null,
+        bool ChangedScope = false,
+        string[]? InputPaths = null,
+        ReviewTicketAssociation[]? ReviewTickets = null,
+        string? BaseRef = null,
+        bool ReviewAll = false,
+        string? GateIdentity = null
+    );
     private sealed record DecisionFile(int SchemaVersion, IgnoreDecision[] Decisions);
 
     public void SetRule(string id, bool enabled)
@@ -186,11 +340,19 @@ public sealed class HygieneEngine
 
     internal string[] ResolveTargets(string[] paths, bool changed)
     {
-        using var session = new RepositorySession(root);
+        using RepositorySession session = new(root);
         return session.ResolveTargets(paths, changed);
     }
 
-    public CheckResult Check(string[] paths, bool changed, bool applyIgnores = true, bool includeDisabled = false, bool publishLatest = true, string? baseRef = null, bool reviewAll = false) =>
+    public CheckResult Check(
+        string[] paths,
+        bool changed,
+        bool applyIgnores = true,
+        bool includeDisabled = false,
+        bool publishLatest = true,
+        string? baseRef = null,
+        bool reviewAll = false
+    ) =>
         CheckCore(paths, changed, applyIgnores, includeDisabled, publishLatest, baseRef: baseRef, reviewAll: reviewAll);
 
     /// <summary>Runs the complete enabled rule population without publishing normal review state.</summary>
@@ -198,15 +360,36 @@ public sealed class HygieneEngine
     {
         int documents = 0;
         int projects = 0;
-        CheckResult result = CheckCore([], false, false, false, false, reviewAll: true, exhaustiveAudit: true,
+        CheckResult result = CheckCore([],
+                false,
+                false,
+                false,
+                false,
+                reviewAll: true,
+                exhaustiveAudit: true,
             auditScopeSink: (documentCount, projectCount) => { documents = documentCount; projects = projectCount; });
         return (result, documents, projects);
     }
 
-    private CheckResult CheckCore(string[] paths, bool changed, bool applyIgnores, bool includeDisabled, bool publishLatest, List<ReviewTicketAssociation>? ticketSink = null, string? baseRef = null, bool reviewAll = false, Action<string>? gateIdentitySink = null, bool exhaustiveAudit = false, Action<int, int>? auditScopeSink = null, string? expandRuleId = null, int expandPageOffset = 0, bool createReviewTickets = true)
+    private CheckResult CheckCore(
+        string[] paths,
+        bool changed,
+        bool applyIgnores,
+        bool includeDisabled,
+        bool publishLatest,
+        List<ReviewTicketAssociation>? ticketSink = null,
+        string? baseRef = null,
+        bool reviewAll = false,
+        Action<string>? gateIdentitySink = null,
+        bool exhaustiveAudit = false,
+        Action<int, int>? auditScopeSink = null,
+        string? expandRuleId = null,
+        int expandPageOffset = 0,
+        bool createReviewTickets = true
+    )
     {
         RequireProfile();
-        using var session = new RepositorySession(root);
+        using RepositorySession session = new(root);
         if (reviewAll && (baseRef is not null || changed || paths.Length > 0)) { throw new ArgumentException("--review-all is incompatible with --base, --changed, and explicit paths."); }
         string[] targets = session.ResolveTargets(paths, changed, baseRef);
         string[] changedPaths = session.ChangedPaths(changed, baseRef);
@@ -221,20 +404,32 @@ public sealed class HygieneEngine
         try { head = session.HeadId(); }
         catch (EnvironmentException) when (!changed && baseRef is null) { head = "NO-GIT-HEAD"; }
         if (!changed && baseRef is null && head == "UNBORN") { head = "NO-GIT-HEAD"; }
-        string gateData = string.Join("\n", new[] { root, mode, resolvedBase, head }.Concat(targets.Select(path => session.Relative(path) + "\0" + GateLocalReviewStore.Fingerprint(File.ReadAllText(path))).Order(StringComparer.Ordinal)));
+        string gateData = string.Join("\n",
+                new[] { root, mode, resolvedBase, head }.Concat(targets.Select(path => session.Relative(path) + "\0" + GateLocalReviewStore.Fingerprint(File.ReadAllText(path))).Order(StringComparer.Ordinal)));
         string gateId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(gateData)));
         Dictionary<string, (Project Project, Document Document)> projectsByTarget = session.AssignTargets(targets, paths);
         string[] disabled = includeDisabled ? [] : Disabled;
         IgnoreDecision[] decisions = ReadDecisions().Decisions;
         Document[] reportingDocuments = projectsByTarget.Values.Select(value => value.Document).DistinctBy(document => document.Id).ToArray();
         auditScopeSink?.Invoke(reportingDocuments.Length, session.Projects.Count);
-        var ruleContext = new RuleContext(session, reportingDocuments,
-            new GateSelectionContext(gateId, exhaustiveAudit ? "exhaustive" : mode, changedPaths.ToHashSet(StringComparer.Ordinal), changedLines, expandRuleId, expandPageOffset), exhaustiveAudit);
+        RuleContext ruleContext = new(session,
+    reportingDocuments,
+            new GateSelectionContext(gateId,
+                exhaustiveAudit ? "exhaustive" : mode,
+                changedPaths.ToHashSet(StringComparer.Ordinal),
+                changedLines,
+                expandRuleId,
+                expandPageOffset),
+    exhaustiveAudit);
         IReadOnlyList<RuleModuleExecution> executions = SharedModernizationBudget.SelectExecutions(
             ruleRunner.Run(ruleContext, disabled.ToHashSet(StringComparer.Ordinal)), ruleContext);
         executions = GeneralSemanticBudget.SelectExecutions(executions, ruleContext);
-        string completeGateIdentity = GateLocalReviewStore.GateIdentity(gateId, inspectionMode, resolvedBase, head,
-            targets.Select(session.Relative), executions.Where(execution => RuleCatalog.SemanticReviewModules.Any(module => module.Descriptor.Id == execution.Descriptor.Id))
+        string completeGateIdentity = GateLocalReviewStore.GateIdentity(gateId,
+                inspectionMode,
+                resolvedBase,
+                head,
+            targets.Select(session.Relative),
+                executions.Where(execution => RuleCatalog.SemanticReviewModules.Any(module => module.Descriptor.Id == execution.Descriptor.Id))
                 .Select(execution => (execution.Descriptor.Id, execution.Descriptor.Version, (IEnumerable<ReviewSubject>)execution.Result.ReviewSubjects)));
         gateIdentitySink?.Invoke(completeGateIdentity);
         var candidates = executions.SelectMany(execution => execution.Result.Findings).ToList();
@@ -242,11 +437,13 @@ public sealed class HygieneEngine
         string run = "R-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(5))[..8];
         for (int i = 0; i < active.Length; i++) { string id = "F-" + (i + 1); active[i] = active[i] with { Id = id, Handle = run + "/" + id }; }
         int ignored = candidates.Count - active.Length;
-        SemanticReviewMaterialization review = RuleCatalog.SemanticReviewRunner.BuildBatches(run, executions,
-            createTickets: createReviewTickets && !exhaustiveAudit, includeSourceContents: exhaustiveAudit || expandRuleId is not null);
+        SemanticReviewMaterialization review = RuleCatalog.SemanticReviewRunner.BuildBatches(run,
+                executions,
+            createTickets: createReviewTickets && !exhaustiveAudit,
+                includeSourceContents: exhaustiveAudit || expandRuleId is not null);
         ticketSink?.AddRange(review.Tickets);
         ReviewBatch[] batches = review.Batches;
-        var result = new CheckResult(2, run, active, ignored, batches);
+        CheckResult result = new(2, run, active, ignored, batches);
         if (publishLatest)
         {
             string[] storedTargets = targets.Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).ToArray();
@@ -258,13 +455,38 @@ public sealed class HygieneEngine
                 PopulationItems = batch.PopulationItems?.Select(item => item with { Evidence = null }).ToArray(),
                 SourceContents = null
             }).ToArray();
-            string latest = JsonSerializer.Serialize(new RunSnapshot(2, run, active, ignored, storedBatches, storedTargets, changed || baseRef is not null, storedInputs, review.Tickets, baseRef, reviewAll, completeGateIdentity), json);
+            string latest = JsonSerializer.Serialize(new RunSnapshot(2,
+                    run,
+                    active,
+                    ignored,
+                    storedBatches,
+                    storedTargets,
+                    changed || baseRef is not null,
+                    storedInputs,
+                    review.Tickets,
+                    baseRef,
+                    reviewAll,
+                    completeGateIdentity),
+    json);
             WriteAtomic(LatestPath, latest);
         }
         return result;
     }
 
-    internal static ReviewBatchMaterialization BuildReviewBatch(string run, Rule rule, int batchNumber, IReadOnlyList<ReviewSubject> subjects, IReadOnlyList<ReviewSubject> selectedSubjects, Dictionary<string, string> sourceContents, IReadOnlyList<ReviewQuestion> questions, string escalationCondition, string escalatedReviewerClass, string reviewerClass, bool createTickets = true, bool includeSourceContents = false)
+    internal static ReviewBatchMaterialization BuildReviewBatch(
+        string run,
+        Rule rule,
+        int batchNumber,
+        IReadOnlyList<ReviewSubject> subjects,
+        IReadOnlyList<ReviewSubject> selectedSubjects,
+        Dictionary<string, string> sourceContents,
+        IReadOnlyList<ReviewQuestion> questions,
+        string escalationCondition,
+        string escalatedReviewerClass,
+        string reviewerClass,
+        bool createTickets = true,
+        bool includeSourceContents = false
+    )
     {
         var ordered = subjects.GroupBy(s => s.Identity, StringComparer.Ordinal).Select(g => g.First())
             .OrderBy(s => s.Item.Path, StringComparer.Ordinal).ThenBy(s => s.Item.Line).ThenBy(s => s.Identity, StringComparer.Ordinal)
@@ -273,15 +495,32 @@ public sealed class HygieneEngine
         string populationData = string.Join("\n", ordered.Select(s => s.Identity + "\0" + s.ContentFingerprint));
         string population = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rule.Id + "\0" + rule.Version + "\0" + populationData)));
         string? question = questions.Count == 1 ? questions[0].Text : null;
-        ReviewItem CreateItem((ReviewSubject Subject, string Identity, string Content, ReviewItem Item, string ContentFingerprint) s, int index, bool selected)
+        ReviewItem CreateItem(
+            (ReviewSubject Subject, string Identity, string Content, ReviewItem Item, string ContentFingerprint) s,
+            int index,
+            bool selected
+        )
         {
             string project = s.Identity.Split('\0', 2)[0];
             ReviewAnchor primary = s.Subject.PrimaryAnchor ?? new ReviewAnchor(project, s.Item.Path, s.Item.Line, s.Item.Column, s.Item.Symbol, "primary");
             ReviewAnchor[] related = s.Subject.RelatedAnchors?.ToArray() ?? [];
-            ReviewItem item = s.Item with { Id = "RI-" + (index + 1), Question = question, LegitimateCase = s.Subject.LegitimateCase,
-                ObservedSignal = s.Subject.ObservedSignal, PrimaryAnchor = primary, RelatedAnchors = related };
+            ReviewItem item = s.Item with
+            {
+                Id = "RI-" + (index + 1),
+                Question = question,
+                LegitimateCase = s.Subject.LegitimateCase,
+                ObservedSignal = s.Subject.ObservedSignal,
+                PrimaryAnchor = primary,
+                RelatedAnchors = related
+            };
             if (!selected) { return item; }
-            return ReviewEvidenceBuilder.Build(item, primary, related, sourceContents, question, s.Subject.LegitimateCase, s.Subject.ObservedSignal,
+            return ReviewEvidenceBuilder.Build(item,
+                    primary,
+                    related,
+                    sourceContents,
+                    question,
+                    s.Subject.LegitimateCase,
+                    s.Subject.ObservedSignal,
                 s.Subject.EvidenceLimitation).Item;
         }
         ReviewItem[] all = ordered.Select((s, i) => CreateItem(s, i, false)).ToArray();
@@ -300,9 +539,23 @@ public sealed class HygieneEngine
             ? sourceContents.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new ReviewSource(pair.Key, pair.Value)).ToArray()
             : [];
         string batchId = "B-" + batchNumber;
-        var batch = new ReviewBatch(batchId, run + "/" + batchId, rule.Id, rule.Version, "sample", reviewerClass, ordered.Length, sample.Length, questions,
-            new ReviewEscalation(escalationCondition, "dotnet hygiene review expand " + run + "/" + batchId, escalatedReviewerClass), sample, population, all, sources);
-        var tickets = createTickets ? selectedSubjects.Select(s => new ReviewTicketAssociation(batchId, ids[s.Identity], s.GateTicket ?? throw new ProductException("A selected review subject has no current gate ticket."))).ToArray() : [];
+        ReviewBatch batch = new(batchId,
+                run + "/" + batchId,
+                rule.Id,
+                rule.Version,
+                "sample",
+                reviewerClass,
+                ordered.Length,
+                sample.Length,
+                questions,
+            new ReviewEscalation(escalationCondition, "dotnet hygiene review expand " + run + "/" + batchId, escalatedReviewerClass),
+                sample,
+                population,
+                all,
+                sources);
+        var tickets = createTickets ? selectedSubjects.Select(s => new ReviewTicketAssociation(batchId,
+                ids[s.Identity],
+                s.GateTicket ?? throw new ProductException("A selected review subject has no current gate ticket."))).ToArray() : [];
         return new(batch, tickets);
     }
 
@@ -311,7 +564,9 @@ public sealed class HygieneEngine
         const int pageSize = 50;
         if (pageOffset < 0 || pageOffset % pageSize != 0) { throw new ProductException($"Expansion offset must be a nonnegative multiple of {pageSize}."); }
         RunSnapshot snapshot = Read(LatestPath, new RunSnapshot(0, "", [], 0));
-        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.ReviewBatches is null || snapshot.TargetPaths is null || string.IsNullOrWhiteSpace(snapshot.GateIdentity))
+        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.ReviewBatches is null ||
+                snapshot.TargetPaths is null ||
+    string.IsNullOrWhiteSpace(snapshot.GateIdentity))
         {
             throw new ProductException("Review batch is unavailable; run check again.");
         }
@@ -335,7 +590,20 @@ public sealed class HygieneEngine
         CheckResult fresh;
         string[] revalidationPaths = snapshot.ChangedScope ? [] : snapshot.InputPaths ?? snapshot.TargetPaths;
         string? freshGateIdentity = null;
-        try { fresh = CheckCore(revalidationPaths, snapshot.ChangedScope && snapshot.BaseRef is null, true, false, false, baseRef: snapshot.BaseRef, reviewAll: snapshot.ReviewAll, gateIdentitySink: value => freshGateIdentity = value, expandRuleId: stored.RuleId, expandPageOffset: pageOffset, createReviewTickets: false); }
+        try
+        {
+            fresh = CheckCore(revalidationPaths,
+                    snapshot.ChangedScope && snapshot.BaseRef is null,
+                    true,
+                    false,
+                    false,
+                    baseRef: snapshot.BaseRef,
+                    reviewAll: snapshot.ReviewAll,
+                    gateIdentitySink: value => freshGateIdentity = value,
+                    expandRuleId: stored.RuleId,
+                    expandPageOffset: pageOffset,
+                    createReviewTickets: false);
+        }
         catch (ProductException e) { throw new ProductException("Review population cannot be revalidated; rerun hygiene check. " + e.Message); }
         if (!StringComparer.Ordinal.Equals(snapshot.GateIdentity, freshGateIdentity)) { throw new ProductException("Review gate changed; rerun hygiene check."); }
         ReviewBatch current = fresh.ReviewBatches.SingleOrDefault(b => b.RuleId == stored.RuleId) ?? throw new ProductException("Review population changed; rerun hygiene check.");
@@ -359,7 +627,11 @@ public sealed class HygieneEngine
         };
     }
 
-    public string CreateReviewHandoff(string handle, string? filePath = null, int pageOffset = 0)
+    public string CreateReviewHandoff(
+        string handle,
+        string? filePath = null,
+        int pageOffset = 0
+    )
     {
         ReviewBatch expanded = ExpandReview(handle, pageOffset);
         string[] sourceHandle = expanded.Handle.Split('/');
@@ -368,9 +640,20 @@ public sealed class HygieneEngine
         string batchToken = expanded.Id.Replace("-", "", StringComparison.Ordinal);
         if (expanded.PageOffset > 0) { batchToken += "P" + expanded.PageOffset.ToString(System.Globalization.CultureInfo.InvariantCulture); }
         string handoffId = "HR-" + Regex.Replace(runToken, "[^A-Za-z0-9]", "", RegexOptions.CultureInvariant).ToUpperInvariant() + "-" + Regex.Replace(batchToken, "[^A-Za-z0-9]", "", RegexOptions.CultureInvariant).ToUpperInvariant();
-        var request = new SemanticReviewRequest(2, "semantic-review-request", handoffId, DateTimeOffset.UtcNow.ToString("O"),
-            new ReviewRequestSource(runId, expanded.Handle), new ReviewRequestRule(expanded.RuleId, expanded.RuleVersion), "expanded", expanded.ReviewerClass,
-            expanded.PopulationCount, expanded.Questions, expanded.Items, expanded.SourceContents ?? [], expanded.PageOffset, expanded.NextPageOffset);
+        SemanticReviewRequest request = new(2,
+                "semantic-review-request",
+                handoffId,
+                DateTimeOffset.UtcNow.ToString("O"),
+            new ReviewRequestSource(runId, expanded.Handle),
+                new ReviewRequestRule(expanded.RuleId, expanded.RuleVersion),
+                "expanded",
+                expanded.ReviewerClass,
+            expanded.PopulationCount,
+                expanded.Questions,
+                expanded.Items,
+                expanded.SourceContents ?? [],
+                expanded.PageOffset,
+                expanded.NextPageOffset);
         string destination = Path.GetFullPath(string.IsNullOrWhiteSpace(filePath)
             ? Path.Combine(root, ".hygiene", "reviews", handoffId, "request.json")
             : Path.IsPathRooted(filePath) ? filePath : Path.Combine(root, filePath));
@@ -378,11 +661,17 @@ public sealed class HygieneEngine
         return destination;
     }
 
-    public ReviewAcceptance AcceptReview(string handle, string[] itemIds, bool acceptAll = false)
+    public ReviewAcceptance AcceptReview(
+        string handle,
+        string[] itemIds,
+        bool acceptAll = false
+    )
     {
         string? initialLatest = Snapshot(LatestPath);
         RunSnapshot snapshot = Read(LatestPath, new RunSnapshot(0, "", [], 0));
-        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.ReviewBatches is null || snapshot.TargetPaths is null || string.IsNullOrWhiteSpace(snapshot.GateIdentity))
+        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.ReviewBatches is null ||
+                snapshot.TargetPaths is null ||
+    string.IsNullOrWhiteSpace(snapshot.GateIdentity))
         { throw new ProductException("Review batch is unavailable; run check again."); }
         string batchId = ResolveBatchId(handle, snapshot);
         ReviewBatch stored = snapshot.ReviewBatches.SingleOrDefault(b => b.Id == batchId) ?? throw new ProductException($"Review batch '{handle}' was not found in the latest run.");
@@ -395,7 +684,7 @@ public sealed class HygieneEngine
         if (itemIds.Distinct(StringComparer.Ordinal).Count() != itemIds.Length) { throw new ProductException("Review acceptance contains a duplicate item ID; rerun hygiene check."); }
         var storedItems = stored.Items.ToDictionary(item => item.Id, StringComparer.Ordinal);
         ReviewTicketAssociation[] tickets = snapshot.ReviewTickets ?? [];
-        var associations = new List<ReviewTicketAssociation>(itemIds.Length);
+        List<ReviewTicketAssociation> associations = new(itemIds.Length);
         foreach (string id in itemIds)
         {
             if (!storedItems.ContainsKey(id)) { throw new ProductException($"Review item '{id}' was not in the current normal sample; rerun hygiene check."); }
@@ -406,8 +695,19 @@ public sealed class HygieneEngine
         string[] revalidationPaths = snapshot.ChangedScope ? [] : snapshot.InputPaths ?? snapshot.TargetPaths;
         CheckResult fresh;
         string? freshGateIdentity = null;
-        var freshTickets = new List<ReviewTicketAssociation>();
-        try { fresh = CheckCore(revalidationPaths, snapshot.ChangedScope && snapshot.BaseRef is null, true, false, false, freshTickets, snapshot.BaseRef, snapshot.ReviewAll, value => freshGateIdentity = value); }
+        List<ReviewTicketAssociation> freshTickets = new();
+        try
+        {
+            fresh = CheckCore(revalidationPaths,
+                    snapshot.ChangedScope && snapshot.BaseRef is null,
+                    true,
+                    false,
+                    false,
+                    freshTickets,
+                    snapshot.BaseRef,
+                    snapshot.ReviewAll,
+                    value => freshGateIdentity = value);
+        }
         catch (ProductException) { throw new ProductException("Review population cannot be revalidated; rerun hygiene check."); }
         if (!StringComparer.Ordinal.Equals(snapshot.GateIdentity, freshGateIdentity)) { throw new ProductException("Review gate changed; rerun hygiene check."); }
         ReviewBatch current = fresh.ReviewBatches.SingleOrDefault(b => b.RuleId == stored.RuleId)
@@ -420,11 +720,12 @@ public sealed class HygieneEngine
         }
         if (associations.Count == 0) { return new(stored.Handle, stored.RuleId, []); }
 
-        var gateReviews = new GateLocalReviewStore(root, beforeAtomicReplace);
+        GateLocalReviewStore gateReviews = new(root, beforeAtomicReplace);
         foreach (ReviewTicketAssociation association in associations)
         {
             GateTicket ticket = association.GateTicket;
-            if (ticket.RuleId != stored.RuleId || ticket.RuleVersion != stored.RuleVersion || !freshTickets.Contains(association) || !gateReviews.AcceptTicket(ticket))
+            if (ticket.RuleId != stored.RuleId || ticket.RuleVersion != stored.RuleVersion || !freshTickets.Contains(association) ||
+                    !gateReviews.AcceptTicket(ticket))
             { throw new ProductException("A sampled review ticket is stale, incompatible, or already accepted; rerun hygiene check."); }
         }
         if (!StringComparer.Ordinal.Equals(Snapshot(LatestPath), initialLatest)) { throw new ProductException("Latest review run changed concurrently; rerun hygiene check."); }
@@ -432,7 +733,11 @@ public sealed class HygieneEngine
         return new(stored.Handle, stored.RuleId, itemIds);
     }
 
-    public ModernizationDecisionResult RecordModernizationDecision(string handle, string occurrenceId, string verdict)
+    public ModernizationDecisionResult RecordModernizationDecision(
+        string handle,
+        string occurrenceId,
+        string verdict
+    )
     {
         throw new ProductException("Modernization verdicts are no longer durable acceptance. Apply the preferred idiomatic change, add a justified source-local suppression to retain legacy syntax, or leave uncertain work outstanding.");
     }
@@ -481,9 +786,16 @@ public sealed class HygieneEngine
     }
     /// <inheritdoc/>
     internal static bool IsControl(StatementSyntax s) => s is IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or ForEachVariableStatementSyntax or WhileStatementSyntax or DoStatementSyntax or TryStatementSyntax or UsingStatementSyntax or LockStatementSyntax;
-    private static bool Same(IgnoreDecision d, Finding f) => d.RuleId == f.RuleId && d.RuleVersion == f.RuleVersion && d.Path == f.Path && d.Anchor == f.Anchor && d.Fingerprint == f.Fingerprint && d.Discriminator == f.Discriminator;
+    private static bool Same(IgnoreDecision d, Finding f) => d.RuleId == f.RuleId && d.RuleVersion == f.RuleVersion && d.Path == f.Path && d.Anchor == f.Anchor &&
+            d.Fingerprint == f.Fingerprint &&
+    d.Discriminator == f.Discriminator;
     /// <inheritdoc/>
-    internal static string NextDiscriminator(Dictionary<string, int> counts, Rule rule, string anchor, string evidence)
+    internal static string NextDiscriminator(
+        Dictionary<string, int> counts,
+        Rule rule,
+        string anchor,
+        string evidence
+    )
     {
         string key = rule.Id + "\0" + anchor + "\0" + evidence;
         counts.TryGetValue(key, out int occurrence);
@@ -516,23 +828,60 @@ public sealed class HygieneEngine
         }
     }
     /// <inheritdoc/>
-    internal static Finding Make(Rule r, string path, SyntaxTree tree, int offset, string? symbol, string msg, string suggestion, string observation, string constraint, string anchor, string evidence, string? discriminator = null)
+    internal static Finding Make(
+        Rule r,
+        string path,
+        SyntaxTree tree,
+        int offset,
+        string? symbol,
+        string msg,
+        string suggestion,
+        string observation,
+        string constraint,
+        string anchor,
+        string evidence,
+        string? discriminator = null
+    )
     {
         var pos = tree.GetLineSpan(new Microsoft.CodeAnalysis.Text.TextSpan(offset, 0)).StartLinePosition;
         string fp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)));
-        return new Finding("", "", r.Id, r.Version, r.Classification, path, pos.Line + 1, pos.Character + 1, symbol, msg, suggestion, observation, msg, constraint, anchor, fp, discriminator);
+        return new Finding("",
+                "",
+                r.Id,
+                r.Version,
+                r.Classification,
+                path,
+                pos.Line + 1,
+                pos.Character + 1,
+                symbol,
+                msg,
+                suggestion,
+                observation,
+                msg,
+                constraint,
+                anchor,
+                fp,
+                discriminator);
     }
 
     public Finding Explain(string handle)
     {
         RunSnapshot snapshot = Read(LatestPath, new RunSnapshot(0, "", [], 0));
-        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.Findings is null || snapshot.IgnoredCount < 0 || snapshot.Findings.Any(f => f is null || string.IsNullOrEmpty(f.Id) || string.IsNullOrEmpty(f.RuleId)) || snapshot.Findings.Select(f => f.Id).Distinct(StringComparer.Ordinal).Count() != snapshot.Findings.Length)
+        if (snapshot.SchemaVersion != 2 || string.IsNullOrWhiteSpace(snapshot.RunId) || snapshot.Findings is null ||
+                snapshot.IgnoredCount < 0 ||
+    snapshot.Findings.Any(f => f is null || string.IsNullOrEmpty(f.Id) || string.IsNullOrEmpty(f.RuleId)) ||
+    snapshot.Findings.Select(f => f.Id).Distinct(StringComparer.Ordinal).Count() != snapshot.Findings.Length)
         {
             throw new ProductException("Latest run state is unavailable or malformed; run check again.");
         }
 
         string id = handle;
-        if (handle.Contains('/')) { string[] parts = handle.Split('/'); if (parts.Length != 2 || parts[0] != snapshot.RunId) { throw new ProductException("Finding handle does not refer to the latest available run."); } id = parts[1]; }
+        if (handle.Contains('/'))
+        {
+            string[] parts = handle.Split('/');
+            if (parts.Length != 2 || parts[0] != snapshot.RunId) { throw new ProductException("Finding handle does not refer to the latest available run."); }
+            id = parts[1];
+        }
         return snapshot.Findings.SingleOrDefault(f => f.Id == id) ?? throw new ProductException($"Finding '{handle}' was not found in the latest run.");
     }
     public IgnoreDecision Ignore(string handle, string reason)
@@ -544,7 +893,16 @@ public sealed class HygieneEngine
         }
 
         CheckResult fresh = CheckCore([reference.Path], false, false, true, false);
-        Finding? current = fresh.Findings.FirstOrDefault(f => Same(new IgnoreDecision("", reference.RuleId, reference.RuleVersion, reference.Path, reference.Anchor, reference.Fingerprint, "", default, reference.Discriminator), f));
+        Finding? current = fresh.Findings.FirstOrDefault(f => Same(new IgnoreDecision("",
+                reference.RuleId,
+                reference.RuleVersion,
+                reference.Path,
+                reference.Anchor,
+                reference.Fingerprint,
+                "",
+                default,
+                reference.Discriminator),
+    f));
         if (current is null)
         {
             throw new ProductException("Finding is stale; run check again before ignoring it.");
@@ -552,8 +910,19 @@ public sealed class HygieneEngine
 
         string? original = Snapshot(DecisionsPath);
         DecisionFile file = ReadDecisions();
-        IgnoreDecision decision = new("I-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)), current.RuleId, current.RuleVersion, current.Path, current.Anchor, current.Fingerprint, reason, DateTimeOffset.UtcNow, current.Discriminator);
-        WriteAtomic(DecisionsPath, JsonSerializer.Serialize(new DecisionFile(1, file.Decisions.Append(decision).ToArray()), json), original, true);
+        IgnoreDecision decision = new("I-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)),
+                current.RuleId,
+                current.RuleVersion,
+                current.Path,
+                current.Anchor,
+                current.Fingerprint,
+                reason,
+                DateTimeOffset.UtcNow,
+                current.Discriminator);
+        WriteAtomic(DecisionsPath,
+                JsonSerializer.Serialize(new DecisionFile(1, file.Decisions.Append(decision).ToArray()), json),
+                original,
+                true);
         return decision;
     }
     public void Unignore(string id)

@@ -2,17 +2,29 @@ using System.Text.Json;
 
 namespace DotNetAiCodeHygiene.Cli;
 
-internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolPath, string? ShimPath)
+internal sealed record ToolInstallationScope(
+    string? ManifestPath,
+    string? ToolPath,
+    string? ShimPath
+)
 {
     internal bool IsResolved => ManifestPath is not null || ToolPath is not null;
 
-    internal static ToolInstallationScope Resolve(string repositoryRoot, string packageId, string version, string? invocationPath, string? assemblyPath, string? dotnetHome)
+    internal static ToolInstallationScope Resolve(
+        string repositoryRoot,
+        string packageId,
+        string version,
+        string? invocationPath,
+        string? assemblyPath,
+        string? dotnetHome
+    )
     {
         if (!string.IsNullOrWhiteSpace(invocationPath))
         {
             string invoked = Path.GetFullPath(invocationPath);
             if (Path.GetFileName(invoked).StartsWith("dotnet-hygiene", StringComparison.OrdinalIgnoreCase)
-                && !IsToolResolverCachePath(invoked))
+                &&
+                    !IsToolResolverCachePath(invoked))
             {
                 // The executing apphost is the installation identity. Never scan PATH
                 // for a same-named shim: PATH may contain a different installation.
@@ -30,7 +42,11 @@ internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolP
         return FindManifest(repositoryRoot, packageId, version);
     }
 
-    private static ToolInstallationScope FindManifest(string repositoryRoot, string packageId, string version)
+    private static ToolInstallationScope FindManifest(
+        string repositoryRoot,
+        string packageId,
+        string version
+    )
     {
         foreach (string directory in Ancestors(Path.GetFullPath(repositoryRoot)))
         {
@@ -44,7 +60,8 @@ internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolP
                 {
                     if (!string.Equals(tool.Name, packageId, StringComparison.OrdinalIgnoreCase)) { continue; }
                     if (!tool.Value.TryGetProperty("version", out JsonElement toolVersion)
-                        || !string.Equals(toolVersion.GetString(), version, StringComparison.OrdinalIgnoreCase)) { return new(null, null, null); }
+                        ||
+                            !string.Equals(toolVersion.GetString(), version, StringComparison.OrdinalIgnoreCase)) { return new(null, null, null); }
                     return new(Path.GetFullPath(manifest), null, null);
                 }
             }
@@ -53,7 +70,12 @@ internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolP
         return new(null, null, null);
     }
 
-    private static bool ResolverCacheMatches(string cacheDirectory, string packageId, string version, string assemblyPath)
+    private static bool ResolverCacheMatches(
+        string cacheDirectory,
+        string packageId,
+        string version,
+        string assemblyPath
+    )
     {
         if (!Directory.Exists(cacheDirectory)) { return false; }
         try
@@ -64,9 +86,12 @@ internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolP
                 foreach (JsonElement tool in document.RootElement.EnumerateArray())
                 {
                     if (tool.TryGetProperty("Version", out JsonElement cachedVersion)
-                        && string.Equals(cachedVersion.GetString(), version, StringComparison.OrdinalIgnoreCase)
-                        && tool.TryGetProperty("PathToExecutable", out JsonElement executable)
-                        && string.Equals(Path.GetFullPath(executable.GetString() ?? string.Empty), assemblyPath, StringComparison.OrdinalIgnoreCase)) { return true; }
+                        &&
+                            string.Equals(cachedVersion.GetString(), version, StringComparison.OrdinalIgnoreCase)
+                        &&
+    tool.TryGetProperty("PathToExecutable", out JsonElement executable)
+                        &&
+    string.Equals(Path.GetFullPath(executable.GetString() ?? string.Empty), assemblyPath, StringComparison.OrdinalIgnoreCase)) { return true; }
                 }
             }
         }
@@ -80,7 +105,8 @@ internal sealed record ToolInstallationScope(string? ManifestPath, string? ToolP
         for (DirectoryInfo? current = new(directory); current is not null; current = current.Parent)
         {
             if (string.Equals(current.Name, "toolResolverCache", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(current.Parent?.Name, ".dotnet", StringComparison.OrdinalIgnoreCase)) { return true; }
+                &&
+                    string.Equals(current.Parent?.Name, ".dotnet", StringComparison.OrdinalIgnoreCase)) { return true; }
         }
         return false;
     }

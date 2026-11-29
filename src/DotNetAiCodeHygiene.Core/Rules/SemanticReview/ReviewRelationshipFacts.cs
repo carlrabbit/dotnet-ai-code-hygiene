@@ -6,7 +6,11 @@ namespace DotNetAiCodeHygiene.Core;
 /// <summary>Small selected-work Roslyn queries for rule-owned relationship evidence.</summary>
 internal static class ReviewRelationshipFacts
 {
-    internal static ReviewAnchor[] Declarations(RuleContext context, ISymbol? symbol, string relation)
+    internal static ReviewAnchor[] Declarations(
+        RuleContext context,
+        ISymbol? symbol,
+        string relation
+    )
     {
         if (symbol is null) { return []; }
         var syntaxAnchors = symbol.DeclaringSyntaxReferences.Select(reference =>
@@ -19,7 +23,13 @@ internal static class ReviewRelationshipFacts
         return syntaxAnchors.Concat(locationAnchors).Distinct().ToArray();
     }
 
-    internal static ReviewAnchor Anchor(RuleContext context, SyntaxTree tree, Microsoft.CodeAnalysis.Text.TextSpan span, ISymbol? symbol, string relation)
+    internal static ReviewAnchor Anchor(
+        RuleContext context,
+        SyntaxTree tree,
+        Microsoft.CodeAnalysis.Text.TextSpan span,
+        ISymbol? symbol,
+        string relation
+    )
     {
         string fullPath = tree.FilePath;
         string path = context.Session.Relative(fullPath);
@@ -27,13 +37,17 @@ internal static class ReviewRelationshipFacts
             .FirstOrDefault(candidate => string.Equals(candidate.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
         string project = document is null ? Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "" : context.ProjectIdentity(document);
         Microsoft.CodeAnalysis.Text.LinePosition position = tree.GetLineSpan(span).StartLinePosition;
-        return new(project, path, position.Line + 1, position.Character + 1,
-            symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "unresolved symbol", relation);
+        return new(project,
+                path,
+                position.Line + 1,
+                position.Character + 1,
+            symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "unresolved symbol",
+                relation);
     }
 
     internal static ReviewAnchor[] InterfaceImplementations(RuleContext context, INamedTypeSymbol abstraction)
     {
-        var anchors = new List<ReviewAnchor>();
+        List<ReviewAnchor> anchors = new();
         foreach (Project project in context.Session.Projects)
         {
             Compilation compilation = context.Session.GetCompilation(project);
@@ -57,7 +71,7 @@ internal static class ReviewRelationshipFacts
 
     internal static ReviewAnchor[] TypeConsumers(RuleContext context, INamedTypeSymbol abstraction)
     {
-        var anchors = new List<ReviewAnchor>();
+        List<ReviewAnchor> anchors = new();
         foreach (Project project in context.Session.Projects)
         {
             Compilation compilation = context.Session.GetCompilation(project);
@@ -92,7 +106,7 @@ internal static class ReviewRelationshipFacts
 
     internal static ReviewAnchor[] Callers(RuleContext context, IMethodSymbol target)
     {
-        var anchors = new List<ReviewAnchor>();
+        List<ReviewAnchor> anchors = new();
         foreach (Project project in context.Session.Projects)
         {
             Compilation compilation = context.Session.GetCompilation(project);
@@ -119,8 +133,10 @@ internal static class ReviewRelationshipFacts
         return anchors.Distinct().ToArray();
     }
 
-    internal static ReviewAnchor[] RelatedSymbols(RuleContext context, IEnumerable<ISymbol?> symbols, string relation)
-    {
-        return symbols.Where(symbol => symbol is not null).SelectMany(symbol => Declarations(context, symbol, relation)).Distinct().ToArray();
-    }
+    internal static ReviewAnchor[] RelatedSymbols(
+        RuleContext context,
+        IEnumerable<ISymbol?> symbols,
+        string relation
+    )
+=> symbols.Where(symbol => symbol is not null).SelectMany(symbol => Declarations(context, symbol, relation)).Distinct().ToArray();
 }

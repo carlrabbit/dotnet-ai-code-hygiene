@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using DotNetAiWorkbench.AgentSkills;
 
 namespace DotNetAiWorkbench.AgentSkills.Tests;
 
@@ -25,7 +24,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task SyncCreatesIdempotentlyAndUpdatesOwnedContentWithoutTouchingSiblings()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition alphaV1 = Skill("alpha-skill", "Version one body.");
         AgentSkillDefinition beta = Skill("beta-skill", "Sibling body.");
 
@@ -50,7 +49,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task ByteIdenticalUnownedSkillIsAdoptedWithoutRewritingItsContent()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Adopted body.");
         string directory = Directory.CreateDirectory(Path.Combine(area.Path, "alpha-skill")).FullName;
         File.WriteAllBytes(Path.Combine(directory, "SKILL.md"), skill.Content.ToArray());
@@ -66,7 +65,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task ModifiedOrUnownedContentConflictsAndForceReplacesOnlyTheNamedSkillFiles()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition alpha = Skill("alpha-skill", "Managed body.");
         AgentSkillDefinition beta = Skill("beta-skill", "Sibling body.");
         AgentSkillSync.Sync(alpha, area.Path, force: false);
@@ -86,7 +85,7 @@ public sealed class AgentSkillMechanismTests
         await Assert.That(ReadBase64(alphaSkill)).IsEqualTo(Convert.ToBase64String(alpha.Content.ToArray()));
         await Assert.That(File.ReadAllText(betaSkill)).IsEqualTo(betaBefore);
 
-        using var unownedArea = new TempArea();
+        using TempArea unownedArea = new();
         string unowned = Path.Combine(unownedArea.Path, "alpha-skill");
         Directory.CreateDirectory(unowned);
         File.WriteAllText(Path.Combine(unowned, "notes.txt"), "Someone else's notes.");
@@ -97,7 +96,8 @@ public sealed class AgentSkillMechanismTests
         AgentSkillSync.Sync(alpha, unownedArea.Path, force: true);
         await Assert.That(File.ReadAllText(Path.Combine(unowned, "notes.txt"))).IsEqualTo("Someone else's notes.");
 
-        File.WriteAllText(Path.Combine(unowned, ".workbench-skill.json"), "{\"schemaVersion\": 1, \"owner\": \"other-tool\", \"skill\": \"alpha-skill\", \"skillSha256\": \"" + new string('0', 64) + "\"}\n");
+        File.WriteAllText(Path.Combine(unowned, ".workbench-skill.json"),
+                "{\"schemaVersion\": 1, \"owner\": \"other-tool\", \"skill\": \"alpha-skill\", \"skillSha256\": \"" + new string('0', 64) + "\"}\n");
         AgentSkillException foreignOwner = ExpectSkillFailure(() => AgentSkillSync.Sync(alpha, unownedArea.Path, force: false));
         await Assert.That(foreignOwner.ExitCode).IsEqualTo(AgentSkillExitCodes.Conflict);
     }
@@ -105,7 +105,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task InvalidAndCollidingTargetsFailWithoutChangingAnything()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Body.");
         string fileRoot = Path.Combine(area.Path, "not-a-directory");
         File.WriteAllText(fileRoot, "occupied");
@@ -127,8 +127,8 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task RedirectedSkillDirectoryIsRejectedWithoutWritingThroughTheLink()
     {
-        using var area = new TempArea();
-        using var outside = new TempArea();
+        using TempArea area = new();
+        using TempArea outside = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Body.");
         string outsideSkill = Path.Combine(outside.Path, "SKILL.md");
         File.WriteAllText(outsideSkill, "outside content");
@@ -152,8 +152,8 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task RedirectedSkillFileIsRejectedWithoutWritingThroughTheLink()
     {
-        using var area = new TempArea();
-        using var outside = new TempArea();
+        using TempArea area = new();
+        using TempArea outside = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Body.");
         string outsideFile = Path.Combine(outside.Path, "target.md");
         File.WriteAllText(outsideFile, "outside content");
@@ -170,7 +170,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task InterruptedStagingLeftoversAreRecoveredOnlyForTheToolsOwnNames()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Body.");
         string directory = Path.Combine(area.Path, "alpha-skill");
         Directory.CreateDirectory(directory);
@@ -185,7 +185,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task CrlfEncodedSkillsValidateAndInstallTheirExactBytes()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         string lfText = "---\nname: alpha-skill\ndescription: Use when testing the alpha skill.\n---\n\n# Alpha\n";
         byte[] crlf = Encoding.UTF8.GetBytes(lfText.Replace("\n", "\r\n", StringComparison.Ordinal));
         AgentSkillDefinition skill = AgentSkillDefinition.Create("tool-a", "alpha-skill", crlf);
@@ -213,7 +213,7 @@ public sealed class AgentSkillMechanismTests
     [Test]
     public async Task UnreadableManagedFilesFailAsConflictsWithoutChangingAnything()
     {
-        using var area = new TempArea();
+        using TempArea area = new();
         AgentSkillDefinition skill = Skill("alpha-skill", "Managed body.");
         AgentSkillSync.Sync(skill, area.Path, force: false);
         string directory = Path.Combine(area.Path, "alpha-skill");
@@ -239,8 +239,14 @@ public sealed class AgentSkillMechanismTests
         await Assert.That(File.ReadAllText(manifestFile)).IsEqualTo(manifestBefore);
     }
 
-    private static AgentSkillDefinition Skill(string name, string body, string owner = "tool-a") =>
-        AgentSkillDefinition.Create(owner, name, Encoding.UTF8.GetBytes($"---\nname: {name}\ndescription: Use when testing the {name} skill.\n---\n\n{body}\n"));
+    private static AgentSkillDefinition Skill(
+        string name,
+        string body,
+        string owner = "tool-a"
+    ) =>
+        AgentSkillDefinition.Create(owner,
+            name,
+            Encoding.UTF8.GetBytes($"---\nname: {name}\ndescription: Use when testing the {name} skill.\n---\n\n{body}\n"));
 
     private static string ReadBase64(string path) => Convert.ToBase64String(File.ReadAllBytes(path));
 
@@ -262,7 +268,13 @@ public sealed class AgentSkillMechanismTests
 
     private static void CreateJunction(string link, string target)
     {
-        using Process process = Process.Start(new ProcessStartInfo("cmd.exe") { ArgumentList = { "/d", "/c", "mklink", "/J", link, target }, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })
+        using Process process = Process.Start(new ProcessStartInfo("cmd.exe")
+        {
+            ArgumentList = { "/d", "/c", "mklink", "/J", link, target },
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })
             ?? throw new InvalidOperationException("Could not start mklink.");
         process.WaitForExit();
         if (process.ExitCode != 0)

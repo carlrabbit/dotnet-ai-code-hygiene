@@ -13,12 +13,19 @@ internal static class CollectionExpressionCandidatePopulation
     internal const string Question = "Would a collection expression make this construction clearer in its file context? Keep the existing form when it communicates intent better or language/runtime constraints matter; mark uncertain when context is insufficient.";
     private static readonly string[] DiagnosticIds = ["IDE0300", "IDE0301", "IDE0302", "IDE0303", "IDE0304", "IDE0305"];
 
-    internal static IReadOnlyList<CollectionExpressionFileGroup> Build(Project project, Compilation compilation, CancellationToken cancellationToken, bool exhaustive = false, string? onlyPath = null)
+    internal static IReadOnlyList<CollectionExpressionFileGroup> Build(
+        Project project,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        bool exhaustive = false,
+        string? onlyPath = null
+    )
     {
         ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(compilation, project.AnalyzerOptions, DiagnosticIds);
-        var byFile = new Dictionary<DocumentId, List<(Document Document, Diagnostic Diagnostic, ExpressionSyntax Expression)>>();
+        Dictionary<DocumentId, List<(Document Document, Diagnostic Diagnostic, ExpressionSyntax Expression)>> byFile = new();
         foreach (Diagnostic diagnostic in diagnostics.Where(candidate => DiagnosticIds.Contains(candidate.Id, StringComparer.Ordinal)
-            && candidate.Location.SourceTree is not null && CandidatePathFilter.Matches(candidate, onlyPath)).OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal)
+            && candidate.Location.SourceTree is not null &&
+                CandidatePathFilter.Matches(candidate, onlyPath)).OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal)
             .ThenBy(candidate => candidate.Location.SourceSpan.Start))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -37,12 +44,12 @@ internal static class CollectionExpressionCandidatePopulation
             candidates.Add((document, diagnostic, expression));
         }
 
-        var groups = new List<CollectionExpressionFileGroup>();
+        List<CollectionExpressionFileGroup> groups = new();
         foreach ((DocumentId documentId, List<(Document Document, Diagnostic Diagnostic, ExpressionSyntax Expression)> candidates) in byFile)
         {
-            var occurrences = new List<CollectionExpressionOccurrence>();
-            var duplicateOrdinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            var seenEquivalentFixes = new HashSet<string>(StringComparer.Ordinal);
+            List<CollectionExpressionOccurrence> occurrences = new();
+            Dictionary<string, int> duplicateOrdinals = new(StringComparer.Ordinal);
+            HashSet<string> seenEquivalentFixes = new(StringComparer.Ordinal);
             foreach ((Document document, Diagnostic diagnostic, ExpressionSyntax expression) in candidates.OrderBy(candidate => candidate.Expression.SpanStart))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -63,16 +70,26 @@ internal static class CollectionExpressionCandidatePopulation
                     ?? expression.Ancestors().FirstOrDefault(node => node is TypeDeclarationSyntax)
                     ?? expression.Parent!;
                 FileLinePositionSpan lineSpan = expression.GetLocation().GetLineSpan();
-                occurrences.Add(new CollectionExpressionOccurrence(id, diagnostic.Id, path, lineSpan.StartLinePosition.Line + 1,
-                    expression.SpanStart, expression.Span.Length,
-                    source, contextNode.ToString(), preview.Title, preview.Text, Question));
+                occurrences.Add(new CollectionExpressionOccurrence(id,
+                        diagnostic.Id,
+                        path,
+                        lineSpan.StartLinePosition.Line + 1,
+                    expression.SpanStart,
+                        expression.Span.Length,
+                    source,
+                        contextNode.ToString(),
+                        preview.Title,
+                        preview.Text,
+                        Question));
             }
 
             if (occurrences.Count == 0) { continue; }
             CollectionExpressionOccurrence[] bounded = exhaustive ? occurrences.ToArray() : occurrences.Take(MaximumOccurrencesPerFile).ToArray();
             Document file = project.GetDocument(documentId)!;
             groups.Add(new CollectionExpressionFileGroup(Path.GetRelativePath(Path.GetDirectoryName(project.FilePath!)!, file.FilePath!),
-                occurrences.Count, bounded, occurrences.Count - bounded.Length));
+                occurrences.Count,
+                    bounded,
+                    occurrences.Count - bounded.Length));
         }
         return groups.OrderBy(group => group.Path, StringComparer.Ordinal).ToArray();
     }
@@ -80,8 +97,23 @@ internal static class CollectionExpressionCandidatePopulation
     private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
 }
 
-internal sealed record CollectionExpressionFileGroup(string Path, int TotalEligibleOccurrences,
-    IReadOnlyList<CollectionExpressionOccurrence> Occurrences, int RemainingOccurrences);
+internal sealed record CollectionExpressionFileGroup(
+    string Path,
+    int TotalEligibleOccurrences,
+    IReadOnlyList<CollectionExpressionOccurrence> Occurrences,
+    int RemainingOccurrences
+);
 
-internal sealed record CollectionExpressionOccurrence(string Id, string DiagnosticId, string Path, int Line, int CandidateStart, int CandidateLength,
-    string OriginalSyntax, string Context, string PreviewTitle, string PreviewDocument, string Question);
+internal sealed record CollectionExpressionOccurrence(
+    string Id,
+    string DiagnosticId,
+    string Path,
+    int Line,
+    int CandidateStart,
+    int CandidateLength,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string PreviewDocument,
+    string Question
+);

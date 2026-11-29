@@ -40,7 +40,11 @@ internal static class AgentSkillFiles
     /// <param name="action">The operation that failed, such as read or inspect.</param>
     /// <param name="exception">The underlying filesystem exception.</param>
     /// <returns>A conflict-class skill exception for the caller to throw.</returns>
-    public static AgentSkillException Unreadable(string path, string action, Exception exception) =>
+    public static AgentSkillException Unreadable(
+        string path,
+        string action,
+        Exception exception
+    ) =>
         new($"Could not {action} '{path}': {exception.Message} Nothing was changed.", AgentSkillExitCodes.Conflict);
 
     /// <summary>Reads a managed file, reporting access failures as skill errors.</summary>
@@ -101,7 +105,11 @@ internal static class AgentSkillFiles
     /// <param name="directory">The existing skill directory that owns the file.</param>
     /// <param name="fileName">The managed file name.</param>
     /// <param name="content">The complete bytes to publish.</param>
-    public static void WriteAtomically(string directory, string fileName, ReadOnlySpan<byte> content)
+    public static void WriteAtomically(
+        string directory,
+        string fileName,
+        ReadOnlySpan<byte> content
+    )
     {
         string destination = Path.Combine(directory, fileName);
         string staging = Path.Combine(directory, StagingName(fileName));

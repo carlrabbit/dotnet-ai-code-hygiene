@@ -1,6 +1,6 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
@@ -14,8 +14,30 @@ internal static class RoslynCodeStyleAnalyzers
     private const string AssemblyName = "Microsoft.CodeAnalysis.CSharp.CodeStyle.dll";
     private const string CSharpFixAssembly = "Microsoft.CodeAnalysis.CSharp.CodeStyle.Fixes.dll";
     private static readonly ImmutableHashSet<string> SupportedFixDiagnostics =
-        ["IDE0005", "RemoveUnnecessaryImportsFixable", "IDE0007", "IDE0008", "IDE0021", "IDE0022", "IDE0023", "IDE0024", "IDE0025", "IDE0026", "IDE0027",
-            "IDE0300", "IDE0301", "IDE0302", "IDE0303", "IDE0304", "IDE0305", "IDE0066", "IDE0045", "IDE0046", "IDE0017", "IDE0290", "IDE0044", "IDE0018"];
+        ["IDE0005",
+            "RemoveUnnecessaryImportsFixable",
+            "IDE0007",
+            "IDE0008",
+            "IDE0021",
+            "IDE0022",
+            "IDE0023",
+            "IDE0024",
+            "IDE0025",
+            "IDE0026",
+            "IDE0027",
+            "IDE0300",
+            "IDE0301",
+            "IDE0302",
+            "IDE0303",
+            "IDE0304",
+            "IDE0305",
+            "IDE0066",
+            "IDE0045",
+            "IDE0046",
+            "IDE0017",
+            "IDE0290",
+            "IDE0044",
+            "IDE0018"];
     private static readonly (string Assembly, string Type)[] SupportedFixerTypes =
     [
         (CSharpFixAssembly, "Microsoft.CodeAnalysis.CSharp.RemoveUnnecessaryImports.CSharpRemoveUnnecessaryImportsCodeFixProvider"),
@@ -56,14 +78,15 @@ internal static class RoslynCodeStyleAnalyzers
     internal static ImmutableArray<Diagnostic> Analyze(
         Compilation compilation,
         AnalyzerOptions analyzerOptions,
-        params string[] diagnosticIds) => compilation.WithAnalyzers(ForDiagnostics(diagnosticIds), analyzerOptions)
+        params string[] diagnosticIds
+    ) => compilation.WithAnalyzers(ForDiagnostics(diagnosticIds), analyzerOptions)
             .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
 
     private static ImmutableArray<DiagnosticAnalyzer> LoadAnalyzers()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "RoslynAnalyzers", AssemblyName);
         if (!File.Exists(path)) { throw new ProductException($"The Roslyn code-style analyzer assembly is missing at '{path}'. Reinstall the hygiene tool package."); }
-        var reference = new AnalyzerFileReference(path, new RuntimeAnalyzerAssemblyLoader(Path.GetDirectoryName(path)!));
+        AnalyzerFileReference reference = new(path, new RuntimeAnalyzerAssemblyLoader(Path.GetDirectoryName(path)!));
         List<string> loadFailures = [];
         reference.AnalyzerLoadFailed += (_, args) => loadFailures.Add(args.Message);
         ImmutableArray<DiagnosticAnalyzer> analyzers = reference.GetAnalyzers(LanguageNames.CSharp).ToImmutableArray();
@@ -75,10 +98,14 @@ internal static class RoslynCodeStyleAnalyzers
         return analyzers;
     }
 
-    internal static async Task<RoslynCodeFixPreview?> PreviewCodeFixAsync(Document document, Diagnostic diagnostic, CancellationToken cancellationToken)
+    internal static async Task<RoslynCodeFixPreview?> PreviewCodeFixAsync(
+        Document document,
+        Diagnostic diagnostic,
+        CancellationToken cancellationToken
+    )
     {
-        var actions = new List<CodeAction>();
-        var context = new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), cancellationToken);
+        List<CodeAction> actions = new();
+        CodeFixContext context = new(document, diagnostic, (action, _) => actions.Add(action), cancellationToken);
         if (!CodeFixProviders.Value.TryGetValue(diagnostic.Id, out CodeFixProvider? provider))
         {
             throw new ProductException($"The pinned Roslyn code-style package does not expose a code fix for diagnostic '{diagnostic.Id}'.");
@@ -100,9 +127,9 @@ internal static class RoslynCodeStyleAnalyzers
     private static ImmutableDictionary<string, CodeFixProvider> LoadCodeFixProviders()
     {
         string folder = Path.Combine(AppContext.BaseDirectory, "RoslynAnalyzers");
-        var loader = new RuntimeAnalyzerAssemblyLoader(folder);
-        var providers = new Dictionary<string, CodeFixProvider>(StringComparer.Ordinal);
-        var assemblies = new Dictionary<string, Assembly>(StringComparer.Ordinal);
+        RuntimeAnalyzerAssemblyLoader loader = new(folder);
+        Dictionary<string, CodeFixProvider> providers = new(StringComparer.Ordinal);
+        Dictionary<string, Assembly> assemblies = new(StringComparer.Ordinal);
         foreach ((string assemblyName, string typeName) in SupportedFixerTypes)
         {
             string path = Path.Combine(folder, assemblyName);
@@ -154,4 +181,8 @@ internal static class RoslynCodeStyleAnalyzers
     }
 }
 
-internal sealed record RoslynCodeFixPreview(string Title, Document ChangedDocument, string Text);
+internal sealed record RoslynCodeFixPreview(
+    string Title,
+    Document ChangedDocument,
+    string Text
+);

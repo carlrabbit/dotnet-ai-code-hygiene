@@ -1,4 +1,5 @@
 namespace Fixture;
+
 public class Outer
 {
     public record Inner(int Value);

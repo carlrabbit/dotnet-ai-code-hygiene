@@ -12,15 +12,28 @@ internal static class CSharpCanonicalizer
 
     internal static readonly string[] Rules =
     [
-        "modernization.var-style", "modernization.expression-body", "modernization.collection-expression",
-        "modernization.primary-constructor", "modernization.switch-expression", "modernization.conditional",
-        "modernization.object-initializer", "modernization.readonly-field", "modernization.inline-declaration",
-        "readability.visual-block", "readability.parameters", "readability.long-line", "readability.comments"
+        "modernization.var-style",
+            "modernization.expression-body",
+            "modernization.collection-expression",
+        "modernization.primary-constructor",
+            "modernization.switch-expression",
+            "modernization.conditional",
+        "modernization.object-initializer",
+            "modernization.readonly-field",
+            "modernization.inline-declaration",
+        "readability.visual-block",
+            "readability.parameters",
+            "readability.long-line",
+            "readability.comments"
     ];
 
-    internal static string Normalize(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
+    internal static string Normalize(
+        string source,
+        CSharpParseOptions? parseOptions,
+        out IReadOnlyList<string> notices
+    )
     {
-        var messages = new List<string>();
+        List<string> messages = new();
         parseOptions ??= new CSharpParseOptions(LanguageVersion.Default);
         var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
         SyntaxNode root = tree.GetRoot();
@@ -71,11 +84,13 @@ internal static class CSharpCanonicalizer
         var available = retained.GroupBy(item => item.Text, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => new Queue<string>(group.Select(item => item.Indentation)), StringComparer.Ordinal);
         SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();
-        var changes = new List<(int Start, int Length, string Text)>();
+        List<(int Start, int Length, string Text)> changes = new();
         foreach (SyntaxTrivia trivia in root.DescendantTrivia(descendIntoTrivia: true).Where(IsCommentTrivia))
         {
             if (trivia.Token.Parent is null || !Retained(trivia.Token.Parent, "readability.comments")
-                || !available.TryGetValue(trivia.ToFullString(), out Queue<string>? indentations) || indentations.Count == 0)
+                ||
+                    !available.TryGetValue(trivia.ToFullString(), out Queue<string>? indentations) ||
+    indentations.Count == 0)
             {
                 continue;
             }
@@ -98,8 +113,10 @@ internal static class CSharpCanonicalizer
     }
 
     private static bool IsCommentTrivia(SyntaxTrivia trivia) => trivia.IsKind(SyntaxKind.SingleLineCommentTrivia)
-        || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) || trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
-        || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia);
+        || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) ||
+            trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+        ||
+    trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia);
 
     private static void ValidateRetains(SyntaxNode root, List<string> notices)
     {
@@ -111,7 +128,9 @@ internal static class CSharpCanonicalizer
                 continue;
             }
 
-            Match match = Regex.Match(text, @"^\s*//\s*autoformat:retain\s+(?<id>[a-z0-9.-]+)\s+--\s+(?<reason>\S.*\S|\S)\s*$", RegexOptions.CultureInvariant);
+            Match match = Regex.Match(text,
+                    @"^\s*//\s*autoformat:retain\s+(?<id>[a-z0-9.-]+)\s+--\s+(?<reason>\S.*\S|\S)\s*$",
+                    RegexOptions.CultureInvariant);
             if (!match.Success || !Rules.Contains(match.Groups["id"].Value, StringComparer.Ordinal))
             {
                 notices.Add($"Invalid autoformat:retain annotation at line {trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1}: {text.Trim()}");
@@ -146,7 +165,9 @@ internal static class CSharpCanonicalizer
     }
 
     private static bool HasRetain(SyntaxNode owner, string id) => owner.GetLeadingTrivia().Where(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia))
-            .Select(t => Regex.Match(t.ToString(), @"^\s*//\s*autoformat:retain\s+(?<id>[a-z0-9.-]+)\s+--\s+(?<reason>\S.*\S|\S)\s*$", RegexOptions.CultureInvariant))
+            .Select(t => Regex.Match(t.ToString(),
+            @"^\s*//\s*autoformat:retain\s+(?<id>[a-z0-9.-]+)\s+--\s+(?<reason>\S.*\S|\S)\s*$",
+            RegexOptions.CultureInvariant))
             .Any(match => match.Success && match.Groups["id"].Value == id);
 
     private static bool IsRetainOwner(SyntaxNode node) => node is StatementSyntax or BaseMethodDeclarationSyntax
@@ -185,7 +206,9 @@ internal static class CSharpCanonicalizer
         {
             node = (ArrayCreationExpressionSyntax)base.VisitArrayCreationExpression(node)!;
             if (!supportsCSharp12 || !IsSupportedArrayCreation(node) || HasComments(node) || HasUntargetedVar(node)
-                || !HasSupportedCollectionTarget(node) || Retained(node, "modernization.collection-expression"))
+                ||
+                    !HasSupportedCollectionTarget(node) ||
+    Retained(node, "modernization.collection-expression"))
             {
                 return node;
             }
@@ -197,7 +220,9 @@ internal static class CSharpCanonicalizer
         {
             node = (ImplicitArrayCreationExpressionSyntax)base.VisitImplicitArrayCreationExpression(node)!;
             if (!supportsCSharp12 || !IsSupportedArrayInitializer(node.Initializer) || HasComments(node) || HasUntargetedVar(node)
-                || !HasSupportedCollectionTarget(node) || Retained(node, "modernization.collection-expression"))
+                ||
+                    !HasSupportedCollectionTarget(node) ||
+    Retained(node, "modernization.collection-expression"))
             {
                 return node;
             }
@@ -210,8 +235,13 @@ internal static class CSharpCanonicalizer
             node = (ObjectCreationExpressionSyntax)base.VisitObjectCreationExpression(node)!;
             TypeSyntax? target = GetDirectTargetType(node);
             if (supportsCSharp12 && node.Initializer is { Expressions.Count: > 0 } init && IsCollectionInitializer(init)
-                && !HasComments(node) && !HasUntargetedVar(node) && IsSupportedCollectionTarget(target)
-                && !Retained(node, "modernization.collection-expression") && IsKnownListType(node.Type))
+                &&
+                    !HasComments(node) &&
+    !HasUntargetedVar(node) &&
+    IsSupportedCollectionTarget(target)
+                &&
+    !Retained(node, "modernization.collection-expression") &&
+    IsKnownListType(node.Type))
             {
                 return SyntaxFactory.ParseExpression("[" + string.Join(", ", init.Expressions.Select(e => e.ToString())) + "]").WithTriviaFrom(node);
             }
@@ -224,8 +254,13 @@ internal static class CSharpCanonicalizer
             node = (ImplicitObjectCreationExpressionSyntax)base.VisitImplicitObjectCreationExpression(node)!;
             TypeSyntax? target = GetDirectTargetType(node);
             if (supportsCSharp12 && target is not null && IsKnownListType(target)
-                && node.Initializer is { Expressions.Count: > 0 } init && IsCollectionInitializer(init) && !HasComments(node)
-                && !HasUntargetedVar(node) && !Retained(node, "modernization.collection-expression"))
+                &&
+                    node.Initializer is { Expressions.Count: > 0 } init &&
+    IsCollectionInitializer(init) &&
+    !HasComments(node)
+                &&
+    !HasUntargetedVar(node) &&
+    !Retained(node, "modernization.collection-expression"))
             {
                 return SyntaxFactory.ParseExpression("[" + string.Join(", ", init.Expressions.Select(e => e.ToString())) + "]").WithTriviaFrom(node);
             }
@@ -237,15 +272,18 @@ internal static class CSharpCanonicalizer
 
         private static bool IsSupportedArrayCreation(ArrayCreationExpressionSyntax node) =>
             node.Type.RankSpecifiers.Count > 0 && node.Type.RankSpecifiers.All(rank => rank.Sizes.Count == 1)
-            && IsSupportedArrayInitializer(node.Initializer);
+            &&
+                IsSupportedArrayInitializer(node.Initializer);
 
         private static bool IsSupportedArrayInitializer(InitializerExpressionSyntax? initializer) =>
             initializer is { Expressions.Count: > 0 } && initializer.IsKind(SyntaxKind.ArrayInitializerExpression)
-            && initializer.Expressions.All(expression => expression is not InitializerExpressionSyntax);
+            &&
+                initializer.Expressions.All(expression => expression is not InitializerExpressionSyntax);
 
         private static bool IsCollectionInitializer(InitializerExpressionSyntax initializer) =>
             initializer.IsKind(SyntaxKind.CollectionInitializerExpression) && initializer.Expressions.Count > 0
-            && initializer.Expressions.All(expression => expression is not InitializerExpressionSyntax);
+            &&
+                initializer.Expressions.All(expression => expression is not InitializerExpressionSyntax);
 
         private static bool HasSupportedCollectionTarget(ExpressionSyntax node) => IsSupportedCollectionTarget(GetDirectTargetType(node));
 
@@ -267,7 +305,9 @@ internal static class CSharpCanonicalizer
         private static TypeSyntax? GetDirectTargetType(ExpressionSyntax node)
         {
             if (node.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax variable }
-                && variable.Parent is VariableDeclarationSyntax declaration && !declaration.Type.IsVar)
+                &&
+                    variable.Parent is VariableDeclarationSyntax declaration &&
+    !declaration.Type.IsVar)
             {
                 return declaration.Type;
             }
@@ -318,14 +358,12 @@ internal static class CSharpCanonicalizer
         };
 
         private static bool IsKnownListType(TypeSyntax type)
-        {
-            return TryGetSimpleTypeName(type) is GenericNameSyntax genericName && genericName.Identifier.ValueText == "List";
-        }
-
+=> TryGetSimpleTypeName(type) is GenericNameSyntax genericName && genericName.Identifier.ValueText == "List";
         public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
         {
             node = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
-            if (Retained(node, "modernization.expression-body") || node.ExpressionBody is not null || node.Body is null || node.Body.Statements.Count != 1)
+            if (Retained(node, "modernization.expression-body") || node.ExpressionBody is not null || node.Body is null ||
+                    node.Body.Statements.Count != 1)
             {
                 return node;
             }
@@ -342,7 +380,8 @@ internal static class CSharpCanonicalizer
         public override SyntaxNode? VisitPropertyDeclaration(PropertyDeclarationSyntax node)
         {
             node = (PropertyDeclarationSyntax)base.VisitPropertyDeclaration(node)!;
-            if (Retained(node, "modernization.expression-body") || node.ExpressionBody is not null || node.AccessorList?.Accessors.Count != 1)
+            if (Retained(node, "modernization.expression-body") || node.ExpressionBody is not null ||
+                    node.AccessorList?.Accessors.Count != 1)
             {
                 return node;
             }
@@ -353,7 +392,8 @@ internal static class CSharpCanonicalizer
                 return node;
             }
 
-            ExpressionSyntax? expression = accessor.Body?.Statements.Count == 1 && accessor.Body.Statements[0] is ReturnStatementSyntax { Expression: not null } ret ? ret.Expression : null;
+            ExpressionSyntax? expression = accessor.Body?.Statements.Count == 1 &&
+                    accessor.Body.Statements[0] is ReturnStatementSyntax { Expression: not null } ret ? ret.Expression : null;
             if (expression is null || accessor.Keyword.IsKind(SyntaxKind.SetKeyword))
             {
                 return node;
@@ -372,13 +412,16 @@ internal static class CSharpCanonicalizer
 
             StatementSyntax yesStatement = Unwrap(node.Statement);
             StatementSyntax noStatement = Unwrap(node.Else.Statement);
-            if (yesStatement is ReturnStatementSyntax { Expression: not null } yes && noStatement is ReturnStatementSyntax { Expression: not null } no)
+            if (yesStatement is ReturnStatementSyntax { Expression: not null } yes &&
+                    noStatement is ReturnStatementSyntax { Expression: not null } no)
             {
                 return SyntaxFactory.ReturnStatement(SyntaxFactory.ConditionalExpression(node.Condition, yes.Expression, no.Expression)).WithTriviaFrom(node);
             }
 
-            if (yesStatement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax yesAssign } && noStatement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax noAssign }
-                && yesAssign.Left.ToString() == noAssign.Left.ToString())
+            if (yesStatement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax yesAssign } &&
+                    noStatement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax noAssign }
+                &&
+    yesAssign.Left.ToString() == noAssign.Left.ToString())
             {
                 return SyntaxFactory.ExpressionStatement(yesAssign.WithRight(SyntaxFactory.ConditionalExpression(node.Condition, yesAssign.Right, noAssign.Right))).WithTriviaFrom(node);
             }
@@ -396,7 +439,7 @@ internal static class CSharpCanonicalizer
                 return node;
             }
 
-            var arms = new List<string>();
+            List<string> arms = new();
             string? assignmentTarget = null;
             bool? returns = null;
             foreach (SwitchSectionSyntax section in node.Sections)
@@ -413,9 +456,12 @@ internal static class CSharpCanonicalizer
                     value = r.Expression.ToString();
                 }
                 else if (section.Statements.Count == 2
-                    && section.Statements[0] is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
-                    && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
-                    && section.Statements[1] is BreakStatementSyntax)
+                    &&
+                        section.Statements[0] is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
+                    &&
+    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                    &&
+    section.Statements[1] is BreakStatementSyntax)
                 {
                     if (returns == true)
                     {
@@ -463,17 +509,29 @@ internal static class CSharpCanonicalizer
             for (int i = 0; i + 1 < statements.Count; i++)
             {
                 if (statements[i] is LocalDeclarationStatementSyntax declaration && declaration.Declaration.Variables.Count == 1
-                    && declaration.Declaration.Variables[0].Initializer?.Value is ObjectCreationExpressionSyntax creation
-                    && creation.Initializer is null && statements[i + 1] is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
-                    && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) && assignment.Left is MemberAccessExpressionSyntax access
-                    && access.Expression.ToString() == declaration.Declaration.Variables[0].Identifier.ValueText
-                    && assignment.Right.DescendantNodesAndSelf().All(n => n is not InvocationExpressionSyntax)
-                    && !HasComments(declaration) && !HasComments(statements[i + 1]) && !Retained(declaration, "modernization.object-initializer"))
+                    &&
+                        declaration.Declaration.Variables[0].Initializer?.Value is ObjectCreationExpressionSyntax creation
+                    &&
+    creation.Initializer is null &&
+    statements[i + 1] is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment }
+                    &&
+    assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
+    assignment.Left is MemberAccessExpressionSyntax access
+                    &&
+    access.Expression.ToString() == declaration.Declaration.Variables[0].Identifier.ValueText
+                    &&
+    assignment.Right.DescendantNodesAndSelf().All(n => n is not InvocationExpressionSyntax)
+                    &&
+    !HasComments(declaration) &&
+    !HasComments(statements[i + 1]) &&
+    !Retained(declaration, "modernization.object-initializer"))
                 {
                     var initializer = SyntaxFactory.InitializerExpression(SyntaxKind.ObjectInitializerExpression,
                         SyntaxFactory.SeparatedList<ExpressionSyntax>([SyntaxFactory.AssignmentExpression(SyntaxKind.SimpleAssignmentExpression, SyntaxFactory.IdentifierName(access.Name.Identifier), assignment.Right)]));
                     var updatedCreation = creation.WithInitializer(initializer);
-                    statements = statements.Replace(declaration, declaration.WithDeclaration(declaration.Declaration.WithVariables(declaration.Declaration.Variables.Replace(declaration.Declaration.Variables[0], declaration.Declaration.Variables[0].WithInitializer(declaration.Declaration.Variables[0].Initializer!.WithValue(updatedCreation))))));
+                    statements = statements.Replace(declaration,
+    declaration.WithDeclaration(declaration.Declaration.WithVariables(declaration.Declaration.Variables.Replace(declaration.Declaration.Variables[0],
+                            declaration.Declaration.Variables[0].WithInitializer(declaration.Declaration.Variables[0].Initializer!.WithValue(updatedCreation))))));
                     statements = statements.RemoveAt(i + 1); i--;
                 }
             }
@@ -483,7 +541,8 @@ internal static class CSharpCanonicalizer
         public override SyntaxNode? VisitFieldDeclaration(FieldDeclarationSyntax node)
         {
             node = (FieldDeclarationSyntax)base.VisitFieldDeclaration(node)!;
-            if (Retained(node, "modernization.readonly-field") || node.Modifiers.Any(SyntaxKind.ReadOnlyKeyword) || node.Modifiers.Any(SyntaxKind.ConstKeyword))
+            if (Retained(node, "modernization.readonly-field") || node.Modifiers.Any(SyntaxKind.ReadOnlyKeyword) ||
+                    node.Modifiers.Any(SyntaxKind.ConstKeyword))
             {
                 return node;
             }
@@ -491,7 +550,8 @@ internal static class CSharpCanonicalizer
             SyntaxNode? root = node.SyntaxTree.GetRoot();
             string name = node.Declaration.Variables.Count == 1 ? node.Declaration.Variables[0].Identifier.ValueText : "";
             AssignmentExpressionSyntax[] writes = root.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => LeftName(a.Left) == name).ToArray();
-            if (name.Length > 0 && writes.Length > 0 && writes.All(a => a.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is not null))
+            if (name.Length > 0 && writes.Length > 0 &&
+                    writes.All(a => a.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is not null))
             {
                 return node.WithModifiers(node.Modifiers.Add(SyntaxFactory.Token(SyntaxKind.ReadOnlyKeyword).WithTrailingTrivia(SyntaxFactory.Space)));
             }
@@ -522,10 +582,11 @@ internal static class CSharpCanonicalizer
                 return type;
             }
 
-            var assignments = new List<(string Name, string Value)>();
+            List<(string Name, string Value)> assignments = new();
             foreach (StatementSyntax statement in ctor.Body.Statements)
             {
-                if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment } || !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+                if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment } ||
+                        !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
                 {
                     return type;
                 }
@@ -574,8 +635,10 @@ internal static class CSharpCanonicalizer
 
         private static bool HasProtectedTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
             .Any(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia)
-                || t.IsKind(SyntaxKind.DisabledTextTrivia)
-                || t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
+                ||
+                t.IsKind(SyntaxKind.DisabledTextTrivia)
+                ||
+    t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
 
         private static bool HasUntargetedVar(SyntaxNode node) => node.Ancestors().OfType<VariableDeclarationSyntax>().Any(v => v.Type.IsVar);
         private static string LeftName(ExpressionSyntax expression) => expression is MemberAccessExpressionSyntax member ? member.Name.Identifier.ValueText : expression is IdentifierNameSyntax identifier ? identifier.Identifier.ValueText : "";
@@ -592,16 +655,14 @@ internal static class CSharpCanonicalizer
                 LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.NumericLiteralExpression) => NumericType(literal.Token.Value),
                 _ => null
             };
-            return element is null ? null : SyntaxFactory.ArrayType(element, SyntaxFactory.SingletonList(SyntaxFactory.ArrayRankSpecifier(SyntaxFactory.SingletonSeparatedList<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression()))));
+            return element is null ? null : SyntaxFactory.ArrayType(element,
+                    SyntaxFactory.SingletonList(SyntaxFactory.ArrayRankSpecifier(SyntaxFactory.SingletonSeparatedList<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression()))));
         }
 
         private static ArrayTypeSyntax ArrayTypeWithoutSizes(ArrayTypeSyntax source)
-        {
-            return source.WithRankSpecifiers(SyntaxFactory.List(source.RankSpecifiers.Select(rank =>
+=> source.WithRankSpecifiers(SyntaxFactory.List(source.RankSpecifiers.Select(rank =>
                 rank.WithSizes(SyntaxFactory.SeparatedList<ExpressionSyntax>(
-                    Enumerable.Repeat<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression(), rank.Sizes.Count))))));
-        }
-        private static TypeSyntax? InferCollectionType(CollectionExpressionSyntax collection)
+                    Enumerable.Repeat<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression(), rank.Sizes.Count)))))); private static TypeSyntax? InferCollectionType(CollectionExpressionSyntax collection)
         {
             if (collection.Elements.Count == 0 || collection.Elements[0] is not ExpressionElementSyntax first)
             {
@@ -614,14 +675,18 @@ internal static class CSharpCanonicalizer
                 LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.NumericLiteralExpression) => NumericType(literal.Token.Value),
                 _ => null
             };
-            return element is null ? null : SyntaxFactory.ArrayType(element, SyntaxFactory.SingletonList(SyntaxFactory.ArrayRankSpecifier(SyntaxFactory.SingletonSeparatedList<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression()))));
+            return element is null ? null : SyntaxFactory.ArrayType(element,
+                    SyntaxFactory.SingletonList(SyntaxFactory.ArrayRankSpecifier(SyntaxFactory.SingletonSeparatedList<ExpressionSyntax>(SyntaxFactory.OmittedArraySizeExpression()))));
         }
 
         private static TypeSyntax? NumericType(object? value) => value switch
         {
-            int => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.IntKeyword)), long => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.LongKeyword)),
-            double => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DoubleKeyword)), float => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.FloatKeyword)),
-            decimal => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DecimalKeyword)), _ => null
+            int => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.IntKeyword)),
+            long => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.LongKeyword)),
+            double => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DoubleKeyword)),
+            float => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.FloatKeyword)),
+            decimal => SyntaxFactory.PredefinedType(SyntaxFactory.Token(SyntaxKind.DecimalKeyword)),
+            _ => null
         };
     }
 
@@ -668,7 +733,7 @@ internal static class CSharpCanonicalizer
                 int allowedEndings = Math.Max(0, 2 - previousTrailing.Count(item => item.IsKind(SyntaxKind.EndOfLineTrivia)));
                 int currentEndings = 0;
                 bool atLeadingWhitespace = true;
-                var limitedLeading = new List<SyntaxTrivia>();
+                List<SyntaxTrivia> limitedLeading = new();
                 foreach (SyntaxTrivia item in currentLeading)
                 {
                     if (atLeadingWhitespace && (item.IsKind(SyntaxKind.EndOfLineTrivia) || item.IsKind(SyntaxKind.WhitespaceTrivia)))
@@ -701,7 +766,8 @@ internal static class CSharpCanonicalizer
         {
             node = (ParameterListSyntax)base.VisitParameterList(node)!;
             if ((node.Parameters.Count < 3 && node.Parameters.ToString().Length < 100)
-                || HasProtectedTrivia(node) || Retained(node, "readability.parameters"))
+                || HasProtectedTrivia(node) ||
+                    Retained(node, "readability.parameters"))
             {
                 return node;
             }
@@ -787,7 +853,10 @@ internal static class CSharpCanonicalizer
         public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
         {
             node = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
-            if ((!node.IsKind(SyntaxKind.LogicalAndExpression) && !node.IsKind(SyntaxKind.LogicalOrExpression)) || node.Span.Length < 120 || HasProtectedTrivia(node) || Retained(node, "readability.long-line"))
+            if ((!node.IsKind(SyntaxKind.LogicalAndExpression) && !node.IsKind(SyntaxKind.LogicalOrExpression)) ||
+                    node.Span.Length < 120 ||
+    HasProtectedTrivia(node) ||
+    Retained(node, "readability.long-line"))
             {
                 return node;
             }
@@ -813,7 +882,8 @@ internal static class CSharpCanonicalizer
                     continue;
                 }
 
-                if (statements[i + 1].DescendantNodesAndSelf().OfType<ArgumentSyntax>().FirstOrDefault(a => a.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword) && a.Expression is IdentifierNameSyntax id && id.Identifier.ValueText == variable.Identifier.ValueText) is not ArgumentSyntax argument)
+                if (statements[i + 1].DescendantNodesAndSelf().OfType<ArgumentSyntax>().FirstOrDefault(a => a.RefOrOutKeyword.IsKind(SyntaxKind.OutKeyword) && a.Expression is IdentifierNameSyntax id &&
+                        id.Identifier.ValueText == variable.Identifier.ValueText) is not ArgumentSyntax argument)
                 {
                     continue;
                 }
@@ -825,21 +895,26 @@ internal static class CSharpCanonicalizer
 
                 TypeSyntax type = local.Declaration.Type.WithoutTrivia().WithTrailingTrivia(SyntaxFactory.Space);
                 var declaration = SyntaxFactory.DeclarationExpression(type, SyntaxFactory.SingleVariableDesignation(variable.Identifier.WithoutTrivia()));
-                statements = statements.Replace(statements[i + 1], statements[i + 1].ReplaceNode(argument, argument.WithExpression(declaration.WithTriviaFrom(argument.Expression))));
+                statements = statements.Replace(statements[i + 1],
+                        statements[i + 1].ReplaceNode(argument, argument.WithExpression(declaration.WithTriviaFrom(argument.Expression))));
                 statements = statements.RemoveAt(i); i--;
             }
             for (int i = 1; i < statements.Count; i++)
             {
                 bool previousFlow = IsFlow(statements[i - 1]); bool currentFlow = IsFlow(statements[i]);
-                if (previousFlow == currentFlow || (statements[i] is LocalFunctionStatementSyntax) || HasBlankBoundary(statements[i - 1], statements[i]))
+                if (previousFlow == currentFlow || (statements[i] is LocalFunctionStatementSyntax) ||
+                        HasBlankBoundary(statements[i - 1], statements[i]))
                 {
                     continue;
                 }
 
                 if ((currentFlow || previousFlow)
                     && !Retained(statements[i], "readability.visual-block")
-                    && !Retained(statements[i - 1], "readability.visual-block")
-                    && !HasDirectiveTrivia(statements[i]) && !HasDirectiveTrivia(statements[i - 1]))
+                    &&
+                        !Retained(statements[i - 1], "readability.visual-block")
+                    &&
+    !HasDirectiveTrivia(statements[i]) &&
+    !HasDirectiveTrivia(statements[i - 1]))
                 {
                     StatementSyntax statement = statements[i];
                     statement = statement.WithLeadingTrivia(SyntaxFactory.TriviaList(SyntaxFactory.EndOfLine(newline)).AddRange(statement.GetLeadingTrivia()));
@@ -858,8 +933,10 @@ internal static class CSharpCanonicalizer
 
         private static bool HasProtectedTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
             .Any(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia)
-                || t.IsKind(SyntaxKind.DisabledTextTrivia)
-                || t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
+                ||
+                t.IsKind(SyntaxKind.DisabledTextTrivia)
+                ||
+    t.HasStructure && t.GetStructure() is DocumentationCommentTriviaSyntax or DirectiveTriviaSyntax);
 
         private static bool HasDirectiveTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
             .Any(t => t.IsKind(SyntaxKind.DisabledTextTrivia)

@@ -24,7 +24,9 @@ internal static class TraceRepository
             try
             {
                 TraceConfig? config = JsonSerializer.Deserialize<TraceConfig>(File.ReadAllText(configFile), TraceJson.Options);
-                if (config is null || config.SchemaVersion != 1 || config.Storage is null || config.Storage.Provider is not ("sqlite" or "jsonl") || string.IsNullOrWhiteSpace(config.Storage.Path))
+                if (config is null || config.SchemaVersion != 1 || config.Storage is null ||
+                        config.Storage.Provider is not ("sqlite" or "jsonl") ||
+    string.IsNullOrWhiteSpace(config.Storage.Path))
                 {
                     throw new TraceException(".agenttrace.json must use schemaVersion 1 and storage provider 'jsonl' or 'sqlite' with a path.");
                 }
@@ -86,7 +88,8 @@ internal static class TraceRepository
         }
 
         DirectoryInfo? directory = new(Environment.CurrentDirectory);
-        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) && !File.Exists(Path.Combine(directory.FullName, ".git")))
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) &&
+                !File.Exists(Path.Combine(directory.FullName, ".git")))
         {
             directory = directory.Parent;
         }
@@ -113,7 +116,7 @@ internal sealed class JsonlTraceStore : ITraceStore
 
     public IReadOnlyList<StoredEvent> ReadAll()
     {
-        var all = new List<StoredEvent>();
+        List<StoredEvent> all = new();
         foreach (string file in Directory.EnumerateFiles(Location, "*.jsonl"))
         {
             string text;
@@ -157,7 +160,12 @@ internal sealed class JsonlTraceStore : ITraceStore
     {
         // TraceService holds this session's cross-process lock across repair and append.
         byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJson.Options) + "\n");
-        using var stream = new FileStream(FileFor(item.Session), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite, 4096, FileOptions.WriteThrough);
+        using FileStream stream = new(FileFor(item.Session),
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.ReadWrite,
+                4096,
+                FileOptions.WriteThrough);
         bool recoveredTail = RecoverUnterminatedTail(stream);
         stream.Position = stream.Length;
         stream.Write(data);
@@ -285,9 +293,9 @@ internal sealed class SqliteTraceStore : ITraceStore
     private static void ValidateExistingDatabase(string path)
     {
         string connectionString = new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 5 }.ToString();
-        using var connection = new SqliteConnection(connectionString);
+        using SqliteConnection connection = new(connectionString);
         connection.Open();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
         {
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
@@ -308,7 +316,8 @@ internal sealed class SqliteTraceStore : ITraceStore
             throw new TraceException("Configured SQLite file is not an AgentTrace database; choose a new path to avoid altering unrelated data.");
         }
 
-        if (!ColumnsMatch(connection, "trace_meta", ["schema_version"]) || !ColumnsMatch(connection, "trace_events", ["sequence", "session_key", "payload"]))
+        if (!ColumnsMatch(connection, "trace_meta", ["schema_version"]) ||
+                !ColumnsMatch(connection, "trace_events", ["sequence", "session_key", "payload"]))
         {
             throw new TraceException("Configured SQLite file has incompatible AgentTrace table definitions; choose a new path to avoid altering unrelated data.");
         }
@@ -322,12 +331,16 @@ internal sealed class SqliteTraceStore : ITraceStore
         }
     }
 
-    private static bool ColumnsMatch(SqliteConnection connection, string table, string[] expected)
+    private static bool ColumnsMatch(
+        SqliteConnection connection,
+        string table,
+        string[] expected
+    )
     {
         using var command = connection.CreateCommand();
         command.CommandText = $"PRAGMA table_info({table})";
         using var reader = command.ExecuteReader();
-        var columns = new List<string>();
+        List<string> columns = new();
         while (reader.Read())
         {
             columns.Add(reader.GetString(1));
@@ -338,7 +351,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     private SqliteConnection Connect()
     {
-        var connection = new SqliteConnection(_connectionString);
+        SqliteConnection connection = new(_connectionString);
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;";
@@ -380,7 +393,7 @@ internal sealed class SqliteTraceStore : ITraceStore
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT sequence, payload FROM trace_events ORDER BY sequence";
         using var reader = command.ExecuteReader();
-        var events = new List<StoredEvent>();
+        List<StoredEvent> events = new();
         while (reader.Read())
         {
             TraceEvent item = JsonSerializer.Deserialize<TraceEvent>(reader.GetString(1), TraceJson.Options) ?? throw new TraceException("Invalid SQLite trace record.");

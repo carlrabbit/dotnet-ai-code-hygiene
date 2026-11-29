@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
@@ -39,7 +38,7 @@ internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var findings = new List<Finding>();
+        List<Finding> findings = new();
         foreach (Document document in context.ReportingDocuments)
         {
             DocumentationSubjectFact subjects = context.DocumentationSubjects(document);
@@ -48,8 +47,13 @@ internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
             foreach (MemberDeclarationSyntax declaration in subjects.CoveredDeclarations)
             {
                 ISymbol symbol = model.GetDeclaredSymbol(declaration)!;
-                findings.AddRange(DocumentationRuleEvaluation.EvaluateXml(declaration, symbol, model, compilation,
-                    context.RelativePath(document), context.Tree(document), Descriptor));
+                findings.AddRange(DocumentationRuleEvaluation.EvaluateXml(declaration,
+                        symbol,
+                        model,
+                        compilation,
+                    context.RelativePath(document),
+                        context.Tree(document),
+                        Descriptor));
             }
         }
         return RuleModuleResult.FindingsOnly(findings);

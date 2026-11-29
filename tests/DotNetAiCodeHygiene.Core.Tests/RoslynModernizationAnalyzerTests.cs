@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text.Json;
-using DotNetAiCodeHygiene.Core;
 using Microsoft.CodeAnalysis;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
@@ -47,7 +46,8 @@ public sealed class RoslynModernizationAnalyzerTests
         {
             string projectPath = Path.Combine(repository, "Sample.csproj");
             string sourcePath = Path.Combine(repository, "Sample.cs");
-            await File.WriteAllTextAsync(projectPath, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(projectPath,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(sourcePath, "public class Sample { public void Run() { var inferred = 1; int explicitValue = 2; } }\n");
 
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
@@ -100,7 +100,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             Compilation compilation = session.GetCompilation(project);
             IReadOnlyList<VarStyleFileGroup> first = VarStyleCandidatePopulation.Build(project, compilation, CancellationToken.None);
@@ -134,7 +134,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_expression_bodied_methods = when_on_single_line:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<ExpressionBodyTypeGroup> groups = ExpressionBodyCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -165,7 +165,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ndotnet_style_prefer_collection_expression = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<CollectionExpressionFileGroup> groups = CollectionExpressionCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -175,10 +175,13 @@ public sealed class RoslynModernizationAnalyzerTests
             await Assert.That(group.TotalEligibleOccurrences).IsEqualTo(2);
             await Assert.That(group.Occurrences).Count().IsEqualTo(2);
             await Assert.That(group.Occurrences.Any(candidate => candidate.OriginalSyntax.Contains("new int[]", StringComparison.Ordinal)
-                && candidate.Context.Contains("int[] Run()", StringComparison.Ordinal)
-                && candidate.PreviewDocument.Contains("[1, 2]", StringComparison.Ordinal))).IsTrue();
+                &&
+                    candidate.Context.Contains("int[] Run()", StringComparison.Ordinal)
+                &&
+    candidate.PreviewDocument.Contains("[1, 2]", StringComparison.Ordinal))).IsTrue();
             await Assert.That(group.Occurrences.Any(candidate => candidate.DiagnosticId == "IDE0301"
-                && candidate.PreviewDocument.Contains("[]", StringComparison.Ordinal))).IsTrue();
+                &&
+                    candidate.PreviewDocument.Contains("[]", StringComparison.Ordinal))).IsTrue();
         }
         finally { if (Directory.Exists(repository)) { Directory.Delete(repository, recursive: true); } }
     }
@@ -197,7 +200,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_prefer_switch_expression = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<SwitchExpressionMemberGroup> groups = SwitchExpressionCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -226,7 +229,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_prefer_conditional_expression = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<ConditionalMemberGroup> groups = ConditionalCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -255,7 +258,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ndotnet_style_object_initializer = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<ObjectInitializerMemberGroup> groups = ObjectInitializerCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -286,7 +289,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_prefer_primary_constructors = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<PrimaryConstructorTypeGroup> groups = PrimaryConstructorCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -315,7 +318,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ndotnet_style_readonly_field = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<ReadonlyFieldTypeGroup> groups = ReadonlyFieldCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -344,7 +347,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_inlined_variable_declaration = true:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             IReadOnlyList<InlineDeclarationMemberGroup> groups = InlineDeclarationCandidatePopulation.Build(
                 project, session.GetCompilation(project), CancellationToken.None);
@@ -380,7 +383,7 @@ public sealed class RoslynModernizationAnalyzerTests
                 await Assert.That(git.ExitCode).IsEqualTo(0);
             }
 
-            var engine = new HygieneEngine(repository);
+            HygieneEngine engine = new(repository);
             engine.Bootstrap();
             CheckResult result = engine.Check(["Sample.cs"], changed: false, applyIgnores: false, publishLatest: false);
 
@@ -423,7 +426,7 @@ public sealed class RoslynModernizationAnalyzerTests
                 await Assert.That(git.ExitCode).IsEqualTo(0);
             }
 
-            var engine = new HygieneEngine(repository);
+            HygieneEngine engine = new(repository);
             engine.Bootstrap();
             CheckResult checkedResult = engine.Check(["Sample.cs"], changed: false, applyIgnores: false);
             ReviewBatch batch = checkedResult.ReviewBatches.Single(item => item.RuleId == "modernization.var-style");
@@ -472,7 +475,7 @@ public sealed class RoslynModernizationAnalyzerTests
                 await Assert.That(git.ExitCode).IsEqualTo(0);
             }
 
-            var engine = new HygieneEngine(repository);
+            HygieneEngine engine = new(repository);
             engine.Bootstrap();
             ReviewBatch normal = engine.Check(["Sample.cs"], changed: false, applyIgnores: false, publishLatest: false)
                 .ReviewBatches.Single(batch => batch.RuleId == "modernization.var-style");
@@ -518,7 +521,7 @@ public sealed class RoslynModernizationAnalyzerTests
             }
 
             new HygieneEngine(repository).Bootstrap();
-            var audit = new ReadOnlyAuditEngine(repository);
+            ReadOnlyAuditEngine audit = new(repository);
             string reportDirectory = audit.Start(Path.Combine(repository, "audit-report"));
             AuditNextWork work = audit.Next(reportDirectory);
             AuditWorkItem[] occurrences = work.Items.Where(item => item.RuleId == "modernization.expression-body").ToArray();
@@ -543,7 +546,7 @@ public sealed class RoslynModernizationAnalyzerTests
             await File.WriteAllTextAsync(Path.Combine(repository, ".editorconfig"),
                 "root = true\n[*.cs]\ncsharp_style_var_for_built_in_types = true:warning\ncsharp_style_var_when_type_is_apparent = true:warning\ncsharp_style_var_elsewhere = true:warning\ncsharp_style_expression_bodied_methods = never:warning\ndotnet_style_prefer_collection_expression = false:warning\ncsharp_style_prefer_primary_constructors = false:warning\ncsharp_style_prefer_switch_expression = false:warning\ndotnet_style_prefer_conditional_expression_over_assignment = false:warning\ndotnet_style_prefer_conditional_expression_over_return = false:warning\ndotnet_style_object_initializer = false:warning\ndotnet_style_readonly_field = false:warning\ncsharp_style_inlined_variable_declaration = false:warning\n");
 
-            using var session = new RepositorySession(repository);
+            using RepositorySession session = new(repository);
             Project project = session.Projects.Single();
             Compilation compilation = session.GetCompilation(project);
             await Assert.That(VarStyleCandidatePopulation.Build(project, compilation, CancellationToken.None)).Count().IsEqualTo(0);

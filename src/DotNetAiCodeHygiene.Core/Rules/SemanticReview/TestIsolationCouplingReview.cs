@@ -6,18 +6,24 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class TestIsolationCouplingReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "tests.isolation.coupling";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed tests where new doubles or setup abstractions intersect production seams.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId,
+            2,
+            "review-batch",
+            "review-batch",
+            "Review changed tests where new doubles or setup abstractions intersect production seams.",
+            true);
     private static readonly HashSet<string> DoubleNameFragments = new(StringComparer.OrdinalIgnoreCase) { "Mock", "Fake", "Stub", "Spy" };
     public Rule Descriptor => RuleDescriptor;
     public int BatchNumber => 33;
-    public IReadOnlyList<ReviewQuestion> Questions { get; } = [new("Q1", "Does this test introduce brittle implementation coupling or unnecessary production abstractions solely to make testing possible?")];
+    public IReadOnlyList<ReviewQuestion> Questions { get; } = [new("Q1",
+            "Does this test introduce brittle implementation coupling or unnecessary production abstractions solely to make testing possible?")];
     public string EscalationCondition => "Escalate to frontier when the intended seam or observable contract cannot be established; a double alone is not evidence of a problem.";
     public string EscalatedReviewerClass => "frontier";
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        List<ReviewSubject> subjects = new();
+        Dictionary<string, string> sources = new(StringComparer.Ordinal);
         foreach (Document document in context.ReportingDocuments)
         {
             if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
@@ -26,7 +32,8 @@ internal sealed class TestIsolationCouplingReviewRuleModule : ISemanticReviewRul
             string path = context.RelativePath(document), source = context.Text(document).ToString();
             foreach (MethodDeclarationSyntax method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
-                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol || !TestAssertionEffectivenessReviewRuleModule.IsTest(symbol)) { continue; }
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol ||
+                        !TestAssertionEffectivenessReviewRuleModule.IsTest(symbol)) { continue; }
                 ITypeSymbol[] created = method.DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
                     .Select(creation => model.GetTypeInfo(creation).Type).Where(type => type is not null).Cast<ITypeSymbol>().ToArray();
                 ITypeSymbol[] declared = method.DescendantNodes().OfType<VariableDeclarationSyntax>()
@@ -43,17 +50,30 @@ internal sealed class TestIsolationCouplingReviewRuleModule : ISemanticReviewRul
                 string methodName = symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 string observed = "Mechanically observed test double/fixture type(s): " + string.Join(", ", doubleTypes.Order(StringComparer.Ordinal))
                     + "; setup-related call(s): " + string.Join(", ", setupCalls.Order(StringComparer.Ordinal));
-                var item = new ReviewItem("", path, lines.StartLinePosition.Line + 1, lines.StartLinePosition.Character + 1, methodName, observed, symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
+                ReviewItem item = new("",
+                        path,
+                        lines.StartLinePosition.Line + 1,
+                        lines.StartLinePosition.Character + 1,
+                        methodName,
+                        observed,
+                        symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
                 string identity = context.ProjectIdentity(document) + "\0" + path + "\0test-double:" + methodName;
                 ITypeSymbol[] captured = doubleSymbols;
-                subjects.Add(new ReviewSubject(identity, method.WithoutLeadingTrivia().ToFullString() + "\0" + observed, item,
+                subjects.Add(new ReviewSubject(identity,
+    method.WithoutLeadingTrivia().ToFullString() + "\0" + observed,
+    item,
                     DirectChange: context.HasChangedLine(path, lines.StartLinePosition.Line + 1, lines.EndLinePosition.Line + 1),
                     ObservedSignal: observed,
                     LegitimateCase: "A fake at a real external side-effect boundary or straightforward setup helper can be appropriate; a double alone is not a defect.",
-                    PrimaryAnchor: new ReviewAnchor(context.ProjectIdentity(document), path, lines.StartLinePosition.Line + 1, lines.StartLinePosition.Character + 1, methodName, "changed-test-double-or-setup"),
+                    PrimaryAnchor: new ReviewAnchor(context.ProjectIdentity(document),
+                        path,
+                        lines.StartLinePosition.Line + 1,
+                        lines.StartLinePosition.Character + 1,
+                        methodName,
+                        "changed-test-double-or-setup"),
                     Enrich: (_, subject) =>
                     {
-                        var seams = new List<ISymbol?>();
+                        List<ISymbol?> seams = new();
                         foreach (ITypeSymbol type in captured)
                         {
                             if (type is INamedTypeSymbol named)
@@ -67,9 +87,13 @@ internal sealed class TestIsolationCouplingReviewRuleModule : ISemanticReviewRul
                             }
                         }
                         ReviewAnchor[] seamAnchors = ReviewRelationshipFacts.RelatedSymbols(context, seams, "compiler-resolved-production-seam-for-test-double");
-                        return subject with { RelatedAnchors = seamAnchors, ObservedSignal = observed + "; production seam relationship: " +
+                        return subject with
+                        {
+                            RelatedAnchors = seamAnchors,
+                            ObservedSignal = observed + "; production seam relationship: " +
                             (seamAnchors.Length == 0 ? "not resolved from the test double/setup; no seam is inferred" : "compiler-resolved source declarations included"),
-                            EvidenceLimitation = seamAnchors.Length == 0 ? "The changed test double/setup has no compiler-resolved production seam in loaded source; no seam is inferred." : null };
+                            EvidenceLimitation = seamAnchors.Length == 0 ? "The changed test double/setup has no compiler-resolved production seam in loaded source; no seam is inferred." : null
+                        };
                     }));
                 sources.TryAdd(path, source);
             }

@@ -7,10 +7,21 @@ namespace DotNetAiCodeHygiene.Core;
 
 internal static class DocumentationRuleEvaluation
 {
-    private sealed record SymbolScope(HashSet<string> Parameters, HashSet<string> TypeParameters, HashSet<string> InScopeTypeParameters);
+    private sealed record SymbolScope(
+        HashSet<string> Parameters,
+        HashSet<string> TypeParameters,
+        HashSet<string> InScopeTypeParameters
+    );
 
-    internal static IReadOnlyList<Finding> EvaluateXml(MemberDeclarationSyntax member, ISymbol symbol, SemanticModel model,
-        Compilation compilation, string path, SyntaxTree tree, Rule rule)
+    internal static IReadOnlyList<Finding> EvaluateXml(
+        MemberDeclarationSyntax member,
+        ISymbol symbol,
+        SemanticModel model,
+        Compilation compilation,
+        string path,
+        SyntaxTree tree,
+        Rule rule
+    )
     {
         DocumentationCommentTriviaSyntax? documentation = DocumentationSubjects.Documentation(member);
         if (documentation is null)
@@ -19,8 +30,8 @@ internal static class DocumentationRuleEvaluation
         }
 
         SymbolScope scope = GetScope(member, symbol);
-        var findings = new List<Finding>();
-        var counts = new HashSet<string>(StringComparer.Ordinal);
+        List<Finding> findings = new();
+        HashSet<string> counts = new(StringComparer.Ordinal);
         string anchor = symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString();
 
         foreach (XmlElementSyntax element in documentation.DescendantNodes().OfType<XmlElementSyntax>())
@@ -113,8 +124,16 @@ internal static class DocumentationRuleEvaluation
 
             if (issue is not null)
             {
-                findings.Add(HygieneEngine.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), issue,
-                    DocumentationXmlConsistencyRuleModule.XmlSuggestion, issue, DocumentationXmlConsistencyRuleModule.XmlConstraint, anchor,
+                findings.Add(HygieneEngine.Make(rule,
+                        path,
+                        tree,
+                        element.SpanStart,
+                        symbol.ToDisplayString(),
+                        issue,
+                    DocumentationXmlConsistencyRuleModule.XmlSuggestion,
+                        issue,
+                        DocumentationXmlConsistencyRuleModule.XmlConstraint,
+                        anchor,
                     tag + ":" + element.ToFullString()));
             }
         }
@@ -133,15 +152,29 @@ internal static class DocumentationRuleEvaluation
             if (!valid)
             {
                 string message = DocumentationXmlConsistencyRuleModule.InvalidReference(tag);
-                findings.Add(HygieneEngine.Make(rule, path, tree, reference.SpanStart, symbol.ToDisplayString(), message,
-                    DocumentationXmlConsistencyRuleModule.ReferenceSuggestion, DocumentationXmlConsistencyRuleModule.ReferenceObservation(name),
-                    DocumentationXmlConsistencyRuleModule.ReferenceConstraint, anchor, tag + ":" + reference.ToFullString()));
+                findings.Add(HygieneEngine.Make(rule,
+                        path,
+                        tree,
+                        reference.SpanStart,
+                        symbol.ToDisplayString(),
+                        message,
+                    DocumentationXmlConsistencyRuleModule.ReferenceSuggestion,
+                        DocumentationXmlConsistencyRuleModule.ReferenceObservation(name),
+                    DocumentationXmlConsistencyRuleModule.ReferenceConstraint,
+                        anchor,
+                        tag + ":" + reference.ToFullString()));
             }
         }
         return findings;
     }
 
-    internal static IReadOnlyList<Finding> EvaluateSentences(MemberDeclarationSyntax member, ISymbol symbol, string path, SyntaxTree tree, Rule rule)
+    internal static IReadOnlyList<Finding> EvaluateSentences(
+        MemberDeclarationSyntax member,
+        ISymbol symbol,
+        string path,
+        SyntaxTree tree,
+        Rule rule
+    )
     {
         DocumentationCommentTriviaSyntax? documentation = DocumentationSubjects.Documentation(member);
         if (documentation is null)
@@ -149,7 +182,7 @@ internal static class DocumentationRuleEvaluation
             return [];
         }
 
-        var findings = new List<Finding>();
+        List<Finding> findings = new();
         string anchor = symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString();
         foreach (XmlElementSyntax element in documentation.DescendantNodes().OfType<XmlElementSyntax>())
         {
@@ -166,9 +199,17 @@ internal static class DocumentationRuleEvaluation
             }
 
             string message = DocumentationSentenceRuleModule.Message(tag);
-            findings.Add(HygieneEngine.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), message,
-                DocumentationSentenceRuleModule.Suggestion, prose,
-                DocumentationSentenceRuleModule.Constraint, anchor, tag + ":" + element.ToFullString()));
+            findings.Add(HygieneEngine.Make(rule,
+                    path,
+                    tree,
+                    element.SpanStart,
+                    symbol.ToDisplayString(),
+                    message,
+                DocumentationSentenceRuleModule.Suggestion,
+                    prose,
+                DocumentationSentenceRuleModule.Constraint,
+                    anchor,
+                    tag + ":" + element.ToFullString()));
         }
         return findings;
     }

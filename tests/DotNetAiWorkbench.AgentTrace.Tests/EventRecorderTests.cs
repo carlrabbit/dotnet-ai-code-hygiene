@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using DotNetAiWorkbench.AgentTrace;
 
 namespace DotNetAiWorkbench.AgentTrace.Tests;
 
@@ -11,7 +10,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task RecordsExactCommandsAndReportedFailuresWithoutExecutingThem()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         await Assert.That((await repo.Cli("--help")).Stdout).Contains("command");
         await Assert.That((await repo.Cli("--help")).Stdout).DoesNotContain("run --");
         await Assert.That((await repo.Cli("--version")).Stdout.Trim()).IsEqualTo("0.1.0");
@@ -22,7 +21,18 @@ public sealed class EventRecorderTests
         ProcessResult start = await repo.Cli("command", "start", "--session", "PR-45", "--actor", "agent-a", "--command", command);
         await Assert.That(start.ExitCode).IsEqualTo(0);
         await Assert.That(File.Exists(Path.Combine(repo.Path, "should-not-exist.txt"))).IsFalse();
-        ProcessResult end = await repo.Cli("command", "end", "--session", "PR-45", "--actor", "agent-a", "--command", command, "--exit-code", "7", "--status", "failed");
+        ProcessResult end = await repo.Cli("command",
+                "end",
+                "--session",
+                "PR-45",
+                "--actor",
+                "agent-a",
+                "--command",
+                command,
+                "--exit-code",
+                "7",
+                "--status",
+                "failed");
         await Assert.That(end.ExitCode).IsEqualTo(0);
 
         using JsonDocument export = JsonDocument.Parse((await repo.Cli("export", "--session", "PR-45")).Stdout);
@@ -43,7 +53,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task CallerKeysAndLifecycleAreAppendOnlyAndNeverGateRecording()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         await repo.Cli("start", "--session", "shared");
         await repo.Cli("start", "--session", "shared");
         await repo.Cli("pause", "--session", "shared", "--actor", "a");
@@ -68,7 +78,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task IdenticalOverlappingCommandsUseFifoAndDiscloseAmbiguity()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         const string command = "pwsh -NoProfile -Command 'Start-Sleep 1'";
         await repo.Cli("command", "start", "--session", "fifo", "--actor", "agent", "--command", command);
         await repo.Cli("command", "start", "--session", "fifo", "--actor", "agent", "--command", command);
@@ -95,8 +105,30 @@ public sealed class EventRecorderTests
 
         await repo.Cli("operation", "start", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call");
         await repo.Cli("operation", "start", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call");
-        await repo.Cli("operation", "end", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call", "--status", "complete");
-        await repo.Cli("operation", "end", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call", "--status", "complete");
+        await repo.Cli("operation",
+                "end",
+                "--session",
+                "fifo",
+                "--actor",
+                "agent",
+                "--kind",
+                "mcp",
+                "--name",
+                "tool.call",
+                "--status",
+                "complete");
+        await repo.Cli("operation",
+                "end",
+                "--session",
+                "fifo",
+                "--actor",
+                "agent",
+                "--kind",
+                "mcp",
+                "--name",
+                "tool.call",
+                "--status",
+                "complete");
         using JsonDocument operationExport = JsonDocument.Parse((await repo.Cli("export", "--session", "fifo")).Stdout);
         await Assert.That(operationExport.RootElement.GetProperty("derived").GetProperty("operations").EnumerateArray().All(pair => pair.GetProperty("ambiguous").GetBoolean())).IsTrue();
     }
@@ -104,11 +136,29 @@ public sealed class EventRecorderTests
     [Test]
     public async Task DistinctCommandContentCorrelatesAcrossActorsWithOutOfOrderCompletion()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         await repo.Cli("command", "start", "--session", "parallel", "--actor", "a", "--command", "dotnet build ProjectA.sln");
         await repo.Cli("command", "start", "--session", "parallel", "--actor", "b", "--command", "dotnet test ProjectB.sln");
-        await repo.Cli("command", "end", "--session", "parallel", "--actor", "b", "--command", "dotnet test ProjectB.sln", "--exit-code", "0");
-        await repo.Cli("command", "end", "--session", "parallel", "--actor", "a", "--command", "dotnet build ProjectA.sln", "--exit-code", "0");
+        await repo.Cli("command",
+                "end",
+                "--session",
+                "parallel",
+                "--actor",
+                "b",
+                "--command",
+                "dotnet test ProjectB.sln",
+                "--exit-code",
+                "0");
+        await repo.Cli("command",
+                "end",
+                "--session",
+                "parallel",
+                "--actor",
+                "a",
+                "--command",
+                "dotnet build ProjectA.sln",
+                "--exit-code",
+                "0");
 
         using JsonDocument export = JsonDocument.Parse((await repo.Cli("export", "--session", "parallel")).Stdout);
         JsonElement pairs = export.RootElement.GetProperty("derived").GetProperty("commands");
@@ -128,8 +178,8 @@ public sealed class EventRecorderTests
         const string unlabeledSecret = "dotnet nuget push private.nupkg --api-key unlabeled-secret-xyz";
         string labeledHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(labeledSecret))).ToLowerInvariant();
         string unlabeledHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(unlabeledSecret))).ToLowerInvariant();
-        using var jsonl = new TemporaryRepository();
-        using var sqlite = new TemporaryRepository();
+        using TemporaryRepository jsonl = new();
+        using TemporaryRepository sqlite = new();
         string externalDbRoot = Path.Combine(Path.GetTempPath(), "agenttrace-external-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(externalDbRoot);
         sqlite.ExternalDirectory = externalDbRoot;
@@ -137,15 +187,48 @@ public sealed class EventRecorderTests
 
         foreach (TemporaryRepository repo in new[] { jsonl, sqlite })
         {
-            await repo.Cli("command", "start", "--session", "PR-45", "--actor", "publisher", "--command", labeledSecret, "--sensitive", "--label", "release");
-            await repo.Cli("command", "end", "--session", "PR-45", "--actor", "publisher", "--command", labeledSecret, "--sensitive", "--label", "release", "--exit-code", "0");
+            await repo.Cli("command",
+                    "start",
+                    "--session",
+                    "PR-45",
+                    "--actor",
+                    "publisher",
+                    "--command",
+                    labeledSecret,
+                    "--sensitive",
+                    "--label",
+                    "release");
+            await repo.Cli("command",
+                    "end",
+                    "--session",
+                    "PR-45",
+                    "--actor",
+                    "publisher",
+                    "--command",
+                    labeledSecret,
+                    "--sensitive",
+                    "--label",
+                    "release",
+                    "--exit-code",
+                    "0");
             await repo.Cli("command", "start", "--session", "PR-45", "--actor", "publisher", "--command", unlabeledSecret, "--sensitive");
-            await repo.Cli("command", "end", "--session", "PR-45", "--actor", "publisher", "--command", unlabeledSecret, "--sensitive", "--status", "complete");
+            await repo.Cli("command",
+                    "end",
+                    "--session",
+                    "PR-45",
+                    "--actor",
+                    "publisher",
+                    "--command",
+                    unlabeledSecret,
+                    "--sensitive",
+                    "--status",
+                    "complete");
         }
 
         ProcessResult[] exportResults = await Task.WhenAll(jsonl.Cli("export", "--session", "PR-45"), sqlite.Cli("export", "--session", "PR-45"));
         string[] exports = exportResults.Select(result => result.Stdout).ToArray();
-        ProcessResult[] jsonlExportResults = await Task.WhenAll(jsonl.Cli("export", "--session", "PR-45", "--format", "jsonl"), sqlite.Cli("export", "--session", "PR-45", "--format", "jsonl"));
+        ProcessResult[] jsonlExportResults = await Task.WhenAll(jsonl.Cli("export", "--session", "PR-45", "--format", "jsonl"),
+                sqlite.Cli("export", "--session", "PR-45", "--format", "jsonl"));
         await Assert.That(string.Join(" | ", jsonlExportResults.Where(result => result.ExitCode != 0).Select(result => result.Stderr))).IsEqualTo("");
         await Assert.That(jsonlExportResults.Select(result => result.ExitCode)).IsEquivalentTo(new[] { 0, 0 });
         string[] jsonlExports = jsonlExportResults.Select(result => result.Stdout).ToArray();
@@ -194,7 +277,14 @@ public sealed class EventRecorderTests
 
         using JsonDocument one = JsonDocument.Parse(exports[0]);
         using JsonDocument two = JsonDocument.Parse(exports[1]);
-        string[] rawFields(JsonDocument doc) => doc.RootElement.GetProperty("events").EnumerateArray().Select(item => string.Join("|", item.GetProperty("type").GetString(), item.GetProperty("actor").GetString(), item.GetProperty("commandFingerprint").GetString(), item.TryGetProperty("label", out JsonElement label) ? label.GetString() : "", item.GetProperty("sensitive").GetBoolean(), item.TryGetProperty("exitCode", out JsonElement code) ? code.ToString() : "", item.TryGetProperty("status", out JsonElement status) ? status.GetString() : "")).ToArray();
+        string[] rawFields(JsonDocument doc) => doc.RootElement.GetProperty("events").EnumerateArray().Select(item => string.Join("|",
+                item.GetProperty("type").GetString(),
+                item.GetProperty("actor").GetString(),
+                item.GetProperty("commandFingerprint").GetString(),
+                item.TryGetProperty("label", out JsonElement label) ? label.GetString() : "",
+                item.GetProperty("sensitive").GetBoolean(),
+                item.TryGetProperty("exitCode", out JsonElement code) ? code.ToString() : "",
+                item.TryGetProperty("status", out JsonElement status) ? status.GetString() : "")).ToArray();
         await Assert.That(rawFields(one)).IsEquivalentTo(rawFields(two));
         await Assert.That(File.Exists(Path.Combine(externalDbRoot, "shared.db"))).IsTrue();
         string sensitiveReport = (await jsonl.Cli("report", "--session", "PR-45")).Stdout;
@@ -221,8 +311,8 @@ public sealed class EventRecorderTests
     {
         string externalDbRoot = Path.Combine(Path.GetTempPath(), "agenttrace-shared-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(externalDbRoot);
-        using var first = new TemporaryRepository();
-        using var second = new TemporaryRepository();
+        using TemporaryRepository first = new();
+        using TemporaryRepository second = new();
         first.ExternalDirectory = externalDbRoot;
         second.ExternalDirectory = externalDbRoot;
         string databasePath = Path.Combine(externalDbRoot, "shared.db");
@@ -241,8 +331,8 @@ public sealed class EventRecorderTests
     {
         string externalJsonl = Path.Combine(Path.GetTempPath(), "agenttrace-jsonl-shared-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(externalJsonl);
-        using var first = new TemporaryRepository { ExternalDirectory = externalJsonl };
-        using var second = new TemporaryRepository { ExternalDirectory = externalJsonl };
+        using TemporaryRepository first = new() { ExternalDirectory = externalJsonl };
+        using TemporaryRepository second = new() { ExternalDirectory = externalJsonl };
         await first.SetConfigAsync("jsonl", externalJsonl);
         await second.SetConfigAsync("jsonl", externalJsonl);
         ProcessResult[] writes = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => (i % 2 == 0 ? first : second).Cli("mark", "--session", "shared-session", "--actor", "agent-" + (i % 2), "--note", "mark-" + i)));
@@ -255,7 +345,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task PauseAnnotationsArePerActorAndUnmatchedEventsRemainVisible()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         await repo.Cli("pause", "--session", "actors", "--actor", "a");
         await repo.Cli("pause", "--session", "actors", "--actor", "a");
         await repo.Cli("command", "start", "--session", "actors", "--actor", "b", "--command", "build");
@@ -274,7 +364,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task JsonlReadAppendExportRecoversTornTailAndPreservesValidUnterminatedRecord()
     {
-        using var tornRepo = new TemporaryRepository();
+        using TemporaryRepository tornRepo = new();
         await tornRepo.Cli("mark", "--session", "tail", "--note", "complete-record");
         string tornFile = Directory.EnumerateFiles(Path.Combine(tornRepo.Path, ".agenttrace", "sessions"), "*.jsonl").Single();
         await File.AppendAllTextAsync(tornFile, "{\"partial\":");
@@ -290,7 +380,7 @@ public sealed class EventRecorderTests
         await Assert.That(recovered.RootElement.GetProperty("events")[0].GetProperty("note").GetString()).IsEqualTo("complete-record");
         await Assert.That(recovered.RootElement.GetProperty("events")[1].GetProperty("note").GetString()).IsEqualTo("after-recovery");
 
-        using var unterminatedRepo = new TemporaryRepository();
+        using TemporaryRepository unterminatedRepo = new();
         await unterminatedRepo.Cli("mark", "--session", "unterminated", "--note", "valid-json");
         string unterminatedFile = Directory.EnumerateFiles(Path.Combine(unterminatedRepo.Path, ".agenttrace", "sessions"), "*.jsonl").Single();
         byte[] completeLine = await File.ReadAllBytesAsync(unterminatedFile);
@@ -311,7 +401,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task BadConfigurationFailsClearly()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         await File.WriteAllTextAsync(Path.Combine(repo.Path, ".agenttrace.json"), "{bad json");
         ProcessResult rejected = await repo.Cli("sessions");
         await Assert.That(rejected.ExitCode).IsNotEqualTo(0);
@@ -321,7 +411,7 @@ public sealed class EventRecorderTests
     [Test]
     public async Task ExistingUnrelatedDatabaseDestinationIsRejectedWithoutOverwrite()
     {
-        using var repo = new TemporaryRepository();
+        using TemporaryRepository repo = new();
         string databasePath = Path.Combine(repo.Path, "unrelated.db");
         byte[] sentinel = Encoding.UTF8.GetBytes("unrelated local data must remain intact");
         await File.WriteAllBytesAsync(databasePath, sentinel);
@@ -335,9 +425,24 @@ public sealed class EventRecorderTests
     public async Task ModelProjectionUsesExactFingerprintAndKeepsUnmatchedEnd()
     {
         DateTimeOffset time = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
-        TraceEvent Event(string type, string text, int offset) => new() { Session = "s", Actor = "a", Type = type, TimestampUtc = time.AddSeconds(offset), CommandFingerprint = CommandFingerprint.Compute(text), CommandText = type == "command-start" ? text : null };
+        TraceEvent Event(
+            string type,
+            string text,
+            int offset
+        ) => new()
+        {
+            Session = "s",
+            Actor = "a",
+            Type = type,
+            TimestampUtc = time.AddSeconds(offset),
+            CommandFingerprint = CommandFingerprint.Compute(text),
+            CommandText = type == "command-start" ? text : null
+        };
         string exact = "pwsh -NoProfile -Command 'Get-Date'";
-        var rows = new[] { new StoredEvent(0, Event("command-end", exact, 1)), new StoredEvent(1, Event("command-start", exact + " ", 2)), new StoredEvent(2, Event("command-start", exact, 3)), new StoredEvent(3, Event("command-end", exact, 4)) };
+        var rows = new[] { new StoredEvent(0, Event("command-end", exact, 1)),
+                new StoredEvent(1, Event("command-start", exact + " ", 2)),
+                new StoredEvent(2, Event("command-start", exact, 3)),
+                new StoredEvent(3, Event("command-end", exact, 4)) };
         EventProjection projection = EventProjectionBuilder.Build(rows, "s");
         await Assert.That(projection.Commands.Count).IsEqualTo(1);
         await Assert.That(projection.Commands[0].StartIndex).IsEqualTo(2);
@@ -376,7 +481,7 @@ internal sealed class TemporaryRepository : IDisposable
 
     private async Task<ProcessResult> RunAsync(string executable, string[] args)
     {
-        var info = new ProcessStartInfo(executable) { WorkingDirectory = Path, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        ProcessStartInfo info = new(executable) { WorkingDirectory = Path, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in args)
         {
             info.ArgumentList.Add(argument);
@@ -406,4 +511,8 @@ internal sealed class TemporaryRepository : IDisposable
     }
 }
 
-internal sealed record ProcessResult(int ExitCode, string Stdout, string Stderr);
+internal sealed record ProcessResult(
+    int ExitCode,
+    string Stdout,
+    string Stderr
+);

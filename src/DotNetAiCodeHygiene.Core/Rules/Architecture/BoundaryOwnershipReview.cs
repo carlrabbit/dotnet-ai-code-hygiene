@@ -14,7 +14,7 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
     public string EscalatedReviewerClass => "planner";
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var subjects = new List<ReviewSubject>(); var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        List<ReviewSubject> subjects = new(); Dictionary<string, string> sources = new(StringComparer.Ordinal);
         foreach (Document document in context.ReportingDocuments)
         {
             if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
@@ -23,16 +23,22 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
             {
                 ISymbol? symbol = node switch
                 {
-                    BaseTypeDeclarationSyntax t => model.GetDeclaredSymbol(t), MethodDeclarationSyntax m => model.GetDeclaredSymbol(m),
-                    PropertyDeclarationSyntax p => model.GetDeclaredSymbol(p), InvocationExpressionSyntax i => model.GetSymbolInfo(i).Symbol, _ => null
+                    BaseTypeDeclarationSyntax t => model.GetDeclaredSymbol(t),
+                    MethodDeclarationSyntax m => model.GetDeclaredSymbol(m),
+                    PropertyDeclarationSyntax p => model.GetDeclaredSymbol(p),
+                    InvocationExpressionSyntax i => model.GetSymbolInfo(i).Symbol,
+                    _ => null
                 };
-                bool publicBoundary = node is not InvocationExpressionSyntax && symbol is not null && symbol.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal;
+                bool publicBoundary = node is not InvocationExpressionSyntax && symbol is not null &&
+                        symbol.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal;
                 ISymbol? target = node is InvocationExpressionSyntax invocation ? model.GetSymbolInfo(invocation).Symbol : null;
                 Project? targetProject = target?.Locations.Where(location => location.IsInSource && location.SourceTree?.FilePath is not null)
                     .Select(location => context.Session.Projects.FirstOrDefault(project => project.Documents.Any(candidate =>
                         string.Equals(candidate.FilePath, location.SourceTree!.FilePath, StringComparison.OrdinalIgnoreCase))))
-                    .FirstOrDefault(project => project is not null && !string.Equals(context.ProjectIdentity(project), context.ProjectIdentity(document), StringComparison.Ordinal));
-                bool crossProject = targetProject is not null && target is not null && !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, model.Compilation.Assembly);
+                    .FirstOrDefault(project => project is not null &&
+                        !string.Equals(context.ProjectIdentity(project), context.ProjectIdentity(document), StringComparison.Ordinal));
+                bool crossProject = targetProject is not null && target is not null &&
+                        !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, model.Compilation.Assembly);
                 if (!publicBoundary && !crossProject) { continue; }
                 symbol ??= target;
                 if (symbol is null) { continue; }
@@ -40,24 +46,44 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                 string targetInfo = crossProject ? "Cross-assembly target: " + target!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " [" + target!.ContainingAssembly.Identity.Name + "]." : "Changed externally visible declaration boundary.";
                 string id = context.ProjectIdentity(document) + "\0" + path + "\0" + node.RawKind + "\0" + symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "\0" + pos.Line;
                 string legitimate = "A legitimate application composition root may coordinate several components.";
-                var item = new ReviewItem("", path, pos.Line + 1, pos.Character + 1, symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "Candidate signal: " + targetInfo, symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
+                ReviewItem item = new("",
+                        path,
+                        pos.Line + 1,
+                        pos.Character + 1,
+                        symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        "Candidate signal: " + targetInfo,
+                        symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
                 ReviewAnchor[] related = [];
-                if (crossProject && target is not null && target.Locations.FirstOrDefault(location => location.IsInSource && location.SourceTree is not null) is Location targetLocation)
+                if (crossProject && target is not null &&
+                        target.Locations.FirstOrDefault(location => location.IsInSource && location.SourceTree is not null) is Location targetLocation)
                 {
                     string targetPath = targetLocation.SourceTree!.FilePath;
                     if (Path.IsPathRooted(targetPath) && context.Session.WithinRoot(targetPath))
                     {
                         string targetRelative = context.Session.Relative(targetPath);
                         var targetPos = targetLocation.GetLineSpan().StartLinePosition;
-                        related = [new ReviewAnchor(context.ProjectIdentity(targetProject!), targetRelative, targetPos.Line + 1, targetPos.Character + 1,
-                            target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "compiler-resolved-provider-contract-or-symbol")];
+                        related = [new ReviewAnchor(context.ProjectIdentity(targetProject!),
+                                targetRelative,
+                                targetPos.Line + 1,
+                                targetPos.Character + 1,
+                            target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                                "compiler-resolved-provider-contract-or-symbol")];
                     }
                 }
-                subjects.Add(new(id, node.WithoutLeadingTrivia().ToFullString() + "\0" + targetInfo, item,
+                subjects.Add(new(id,
+    node.WithoutLeadingTrivia().ToFullString() + "\0" + targetInfo,
+    item,
                     DirectChange: context.HasChangedLine(path, pos.Line + 1, tree.GetLineSpan(span).EndLinePosition.Line + 1),
-                    RelatedChange: related.Any(anchor => context.Gate.ChangedPaths.Contains(anchor.Path)), RelatedAnchors: related,
-                    ObservedSignal: targetInfo, LegitimateCase: legitimate,
-                    PrimaryAnchor: new(context.ProjectIdentity(document), path, pos.Line + 1, pos.Character + 1, symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "primary changed/reporting side")));
+                    RelatedChange: related.Any(anchor => context.Gate.ChangedPaths.Contains(anchor.Path)),
+    RelatedAnchors: related,
+                    ObservedSignal: targetInfo,
+    LegitimateCase: legitimate,
+                    PrimaryAnchor: new(context.ProjectIdentity(document),
+                        path,
+                        pos.Line + 1,
+                        pos.Character + 1,
+                        symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        "primary changed/reporting side")));
             }
             if (subjects.Any(x => x.Item.Path == path)) { sources[path] = source; }
         }

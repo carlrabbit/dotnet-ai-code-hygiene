@@ -12,11 +12,18 @@ internal static class SwitchExpressionCandidatePopulation
     internal const int MaximumOccurrencesPerMember = 12;
     internal const string Question = "Would a switch expression make this decision clearer with its enclosing member behavior visible? Keep the statement form when it communicates control flow better; mark uncertain when context is insufficient.";
 
-    internal static IReadOnlyList<SwitchExpressionMemberGroup> Build(Project project, Compilation compilation, CancellationToken cancellationToken, bool exhaustive = false, string? onlyPath = null)
+    internal static IReadOnlyList<SwitchExpressionMemberGroup> Build(
+        Project project,
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        bool exhaustive = false,
+        string? onlyPath = null
+    )
     {
         ImmutableArray<Diagnostic> diagnostics = RoslynCodeStyleAnalyzers.Analyze(compilation, project.AnalyzerOptions, "IDE0066");
-        var byMember = new Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SwitchStatementSyntax Switch)> Candidates)>(StringComparer.Ordinal);
-        foreach (Diagnostic diagnostic in diagnostics.Where(candidate => candidate.Id == "IDE0066" && candidate.Location.SourceTree is not null && CandidatePathFilter.Matches(candidate, onlyPath))
+        Dictionary<string, (Document Document, string Owner, string Context, List<(Diagnostic Diagnostic, SwitchStatementSyntax Switch)> Candidates)> byMember = new(StringComparer.Ordinal);
+        foreach (Diagnostic diagnostic in diagnostics.Where(candidate => candidate.Id == "IDE0066" && candidate.Location.SourceTree is not null &&
+                CandidatePathFilter.Matches(candidate, onlyPath))
             .OrderBy(candidate => candidate.Location.SourceTree!.FilePath, StringComparer.Ordinal).ThenBy(candidate => candidate.Location.SourceSpan.Start))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -40,11 +47,11 @@ internal static class SwitchExpressionCandidatePopulation
             entry.Candidates.Add((diagnostic, switchStatement));
         }
 
-        var groups = new List<SwitchExpressionMemberGroup>();
+        List<SwitchExpressionMemberGroup> groups = new();
         foreach ((string memberId, (Document document, string owner, string context, List<(Diagnostic Diagnostic, SwitchStatementSyntax Switch)> candidates)) in byMember)
         {
-            var occurrences = new List<SwitchExpressionOccurrence>();
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+            List<SwitchExpressionOccurrence> occurrences = new();
+            Dictionary<string, int> ordinals = new(StringComparer.Ordinal);
             foreach ((Diagnostic diagnostic, SwitchStatementSyntax switchStatement) in candidates.OrderBy(candidate => candidate.Switch.SpanStart))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -58,8 +65,17 @@ internal static class SwitchExpressionCandidatePopulation
                 string originalDocument = document.GetTextAsync(cancellationToken).GetAwaiter().GetResult().ToString();
                 if (preview is null || string.Equals(preview.Text, originalDocument, StringComparison.Ordinal)) { continue; }
                 FileLinePositionSpan lineSpan = switchStatement.GetLocation().GetLineSpan();
-                occurrences.Add(new SwitchExpressionOccurrence(id, path, lineSpan.StartLinePosition.Line + 1, switchStatement.SpanStart, switchStatement.Span.Length, owner,
-                    original, context, preview.Title, preview.Text, Question));
+                occurrences.Add(new SwitchExpressionOccurrence(id,
+                        path,
+                        lineSpan.StartLinePosition.Line + 1,
+                        switchStatement.SpanStart,
+                        switchStatement.Span.Length,
+                        owner,
+                    original,
+                        context,
+                        preview.Title,
+                        preview.Text,
+                        Question));
             }
 
             if (occurrences.Count == 0) { continue; }
@@ -73,8 +89,25 @@ internal static class SwitchExpressionCandidatePopulation
     private static string StableId(string value) => "MO-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
 }
 
-internal sealed record SwitchExpressionMemberGroup(string MemberId, string Path, string Owner, int TotalEligibleOccurrences,
-    IReadOnlyList<SwitchExpressionOccurrence> Occurrences, int RemainingOccurrences);
+internal sealed record SwitchExpressionMemberGroup(
+    string MemberId,
+    string Path,
+    string Owner,
+    int TotalEligibleOccurrences,
+    IReadOnlyList<SwitchExpressionOccurrence> Occurrences,
+    int RemainingOccurrences
+);
 
-internal sealed record SwitchExpressionOccurrence(string Id, string Path, int Line, int CandidateStart, int CandidateLength, string Owner, string OriginalSyntax,
-    string Context, string PreviewTitle, string PreviewDocument, string Question);
+internal sealed record SwitchExpressionOccurrence(
+    string Id,
+    string Path,
+    int Line,
+    int CandidateStart,
+    int CandidateLength,
+    string Owner,
+    string OriginalSyntax,
+    string Context,
+    string PreviewTitle,
+    string PreviewDocument,
+    string Question
+);

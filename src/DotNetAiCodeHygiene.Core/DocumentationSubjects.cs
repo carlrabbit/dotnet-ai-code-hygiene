@@ -34,7 +34,8 @@ internal static class DocumentationSubjects
     {
         XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(candidate =>
             candidate.StartTag.Name.LocalName.ValueText == "param"
-            && candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
+            &&
+                candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
         return element is null ? "" : XmlProse(element.ToFullString());
     }
 
@@ -43,7 +44,8 @@ internal static class DocumentationSubjects
     {
         XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(candidate =>
             candidate.StartTag.Name.LocalName.ValueText == "param"
-            && candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
+            &&
+                candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
 
         if (element is null)
         {

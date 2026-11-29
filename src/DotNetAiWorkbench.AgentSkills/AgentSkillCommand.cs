@@ -10,9 +10,10 @@ public static class AgentSkillCommand
     /// <returns>The command group, ready to add to the tool's root command.</returns>
     public static Command Create(AgentSkillDefinition skill)
     {
-        var group = new Command("skill", "Show or synchronize this tool's self-contained Agent Skill. These actions do not run the tool's own operations.");
+        Command group = new("skill",
+                "Show or synchronize this tool's self-contained Agent Skill. These actions do not run the tool's own operations.");
 
-        var show = new Command("show", "Write the complete canonical SKILL.md to stdout. Reads and writes no files.");
+        Command show = new("show", "Write the complete canonical SKILL.md to stdout. Reads and writes no files.");
         show.SetAction(_ =>
         {
             Stream stdout = Console.OpenStandardOutput();
@@ -21,16 +22,16 @@ public static class AgentSkillCommand
             return 0;
         });
 
-        var target = new Option<string>("--target")
+        Option<string> target = new("--target")
         {
             Required = true,
             Description = "Skills root directory. The skill is created at <root>/<skill-name>/SKILL.md; relative paths resolve from the current directory.",
         };
-        var force = new Option<bool>("--force")
+        Option<bool> force = new("--force")
         {
             Description = "Replace conflicting SKILL.md and ownership metadata inside this skill's own directory only. Sibling skills and unrelated files are preserved.",
         };
-        var sync = new Command("sync", "Create or safely update this skill under an explicit skills root.");
+        Command sync = new("sync", "Create or safely update this skill under an explicit skills root.");
         sync.Options.Add(target);
         sync.Options.Add(force);
         sync.SetAction(parse => Run(() =>

@@ -18,7 +18,9 @@ internal static class SharedModernizationBudget
 
         IReadOnlyList<(Rule Rule, ReviewSubject Subject)> selected = context.ExhaustiveAudit
             ? modernizations.SelectMany(execution => execution.Result.ReviewSubjects.Select(subject => (execution.Descriptor, subject))).ToArray()
-            : Select(context.Gate.GateId, context.Gate.Mode, context.Gate.ChangedPaths,
+            : Select(context.Gate.GateId,
+                context.Gate.Mode,
+                context.Gate.ChangedPaths,
                 modernizations.Select(execution => (execution.Descriptor, execution.Result.ReviewSubjects)));
         var selectedByRule = selected.GroupBy(candidate => candidate.Rule.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Select(candidate => candidate.Subject).ToArray(), StringComparer.Ordinal);
@@ -32,7 +34,8 @@ internal static class SharedModernizationBudget
         string gateId,
         string mode,
         IReadOnlySet<string> changedPaths,
-        IEnumerable<(Rule Rule, IReadOnlyList<ReviewSubject> Population)> populations)
+        IEnumerable<(Rule Rule, IReadOnlyList<ReviewSubject> Population)> populations
+    )
     {
         if (mode == "closed") { return []; }
         var rules = populations
@@ -55,18 +58,23 @@ internal static class SharedModernizationBudget
         RulePopulation[] rotated = rules.Skip(offset).Concat(rules.Take(offset)).ToArray();
         bool broad = mode is "all" or "paths";
         var direct = rotated.ToDictionary(population => population.Rule.Id,
-            population => population.Subjects.Where(subject => broad || subject.DirectChange).ToArray(), StringComparer.Ordinal);
+            population => population.Subjects.Where(subject => broad || subject.DirectChange).ToArray(),
+                StringComparer.Ordinal);
         var context = rotated.ToDictionary(population => population.Rule.Id,
-            population => broad ? [] : population.Subjects.Where(subject => !subject.DirectChange).ToArray(), StringComparer.Ordinal);
+            population => broad ? [] : population.Subjects.Where(subject => !subject.DirectChange).ToArray(),
+                StringComparer.Ordinal);
 
-        var selected = new List<(Rule Rule, ReviewSubject Subject)>(MaximumPackages);
+        List<(Rule Rule, ReviewSubject Subject)> selected = new(MaximumPackages);
         AddRoundRobin(rotated, direct, selected);
         if (selected.Count < MaximumPackages) { AddRoundRobin(rotated, context, selected); }
         return selected;
     }
 
-    private static void AddRoundRobin(RulePopulation[] rules, IReadOnlyDictionary<string, ReviewSubject[]> candidates,
-        List<(Rule Rule, ReviewSubject Subject)> selected)
+    private static void AddRoundRobin(
+        RulePopulation[] rules,
+        IReadOnlyDictionary<string, ReviewSubject[]> candidates,
+        List<(Rule Rule, ReviewSubject Subject)> selected
+    )
     {
         int depth = 0;
         while (selected.Count < MaximumPackages)
@@ -91,7 +99,11 @@ internal static class SharedModernizationBudget
         return (int)(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(digest) % (uint)ruleCount);
     }
 
-    private static string Key(string gateId, string ruleId, ReviewSubject subject) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+    private static string Key(
+        string gateId,
+        string ruleId,
+        ReviewSubject subject
+    ) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         "modernization-package\0" + AlgorithmVersion + "\0" + gateId + "\0" + ruleId + "\0" + subject.Identity + "\0" + GateLocalReviewStore.Fingerprint(subject.Content))));
 
     private sealed record RulePopulation(Rule Rule, ReviewSubject[] Subjects);

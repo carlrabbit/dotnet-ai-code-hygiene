@@ -1,4 +1,3 @@
-using DotNetAiCodeHygiene.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -45,9 +44,11 @@ public sealed class ModernizationSourceExceptionTests
         LocalDeclarationStatementSyntax candidate = CSharpSyntaxTree.ParseText(source).GetRoot()
             .DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Last();
         ReviewOccurrence[] remaining = [Occurrence("second", "IDE0008", "Sample.cs", 2, candidate.Span)];
-        ReviewOccurrence[] filtered = ModernizationSourceExceptions.Filter("modernization.var-style", remaining,
+        ReviewOccurrence[] filtered = ModernizationSourceExceptions.Filter("modernization.var-style",
+                remaining,
             new Dictionary<string, string> { ["Sample.cs"] = source },
-            exhaustiveAudit: false, out int suppressed);
+            exhaustiveAudit: false,
+                out int suppressed);
         await Assert.That(exceptions.Single().Valid).IsTrue();
         await Assert.That(suppressed).IsEqualTo(0);
         await Assert.That(filtered.Select(item => item.Id).ToArray()).IsEquivalentTo(["second"]);
@@ -185,8 +186,24 @@ public sealed class ModernizationSourceExceptionTests
         }
     }
 
-    private static ReviewOccurrence Occurrence(string id, string diagnostic, string path, int line, TextSpan span) =>
-        new ReviewOccurrence(id, diagnostic, path, line, span.Start + 1, "Sample.Run", "var value = 1", "context", "preview", "var value = 1", "question")
+    private static ReviewOccurrence Occurrence(
+        string id,
+        string diagnostic,
+        string path,
+        int line,
+        TextSpan span
+    ) =>
+        new(id,
+            diagnostic,
+            path,
+            line,
+            span.Start + 1,
+            "Sample.Run",
+            "var value = 1",
+            "context",
+            "preview",
+            "var value = 1",
+            "question")
         {
             CandidateSpan = span
         };

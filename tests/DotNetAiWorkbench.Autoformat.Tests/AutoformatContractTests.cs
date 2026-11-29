@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using DotNetAiWorkbench.Autoformat.Core;
 
 namespace DotNetAiWorkbench.Autoformat.Tests;
@@ -27,7 +26,10 @@ public class AutoformatContractTests
             string source = Path.Combine(root, "Sample.cs");
             const string original = "public class Sample{ }\n";
             await File.WriteAllTextAsync(source, original);
-            foreach (string[] args in new[] { new[] { "--check" }, new[] { "--changed" }, new[] { "format", "Sample.cs", "--check" }, new[] { "normalize", "--changed" } })
+            foreach (string[] args in new[] { new[] { "--check" },
+                    new[] { "--changed" },
+                    new[] { "format", "Sample.cs", "--check" },
+                    new[] { "normalize", "--changed" } })
             {
                 (int exitCode, _) = await RunAutoformatCliAsync(root, args);
                 await Assert.That(exitCode).IsNotEqualTo(0);
@@ -42,13 +44,22 @@ public class AutoformatContractTests
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await File.WriteAllTextAsync(project,
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
         await File.WriteAllTextAsync(source, "class Sample { }\n");
         await RestoreProjectAsync(root, project);
         try
         {
-            var calls = new List<(string Phase, bool NoRestore)>();
-            var engine = new RewriteEngine(root, (_, phase, files, _, noRestore, _) =>
+            List<(string Phase, bool NoRestore)> calls = new();
+            RewriteEngine engine = new(root,
+    (
+                _,
+                phase,
+                files,
+                _,
+                noRestore,
+                _
+            ) =>
             {
                 calls.Add((phase, noRestore));
                 if (phase == "style") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
@@ -67,12 +78,21 @@ public class AutoformatContractTests
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await File.WriteAllTextAsync(project,
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
         await File.WriteAllTextAsync(source, "public class Sample { }\n");
         await RestoreProjectAsync(root, project);
         try
         {
-            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
+            RewriteEngine engine = new(root,
+    (
+                _,
+                phase,
+                files,
+                _,
+                _,
+                _
+            ) =>
             {
                 if (phase == "style") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
                 return (0, string.Empty);
@@ -95,7 +115,8 @@ public class AutoformatContractTests
             Directory.CreateDirectory(root);
             string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
             await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "**/obj/\n**/bin/\n");
-            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(project,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(source, "class Sample { }\n");
             await GitAsync(root, "init", "-q", "-b", "main");
             await GitAsync(root, "config", "user.email", "test@example.invalid");
@@ -105,7 +126,15 @@ public class AutoformatContractTests
             await RestoreProjectAsync(root, project);
             try
             {
-                var engine = new RewriteEngine(root, (_, _, _, _, _, _) =>
+                RewriteEngine engine = new(root,
+    (
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _
+                ) =>
                 {
                     if (mutation == "head") { RunGit(root, "commit", "--allow-empty", "-qm", "concurrent"); }
                     else { File.WriteAllText(Path.Combine(root, "Other.cs"), "class Other {}\n"); RunGit(root, "add", "Other.cs"); }
@@ -147,7 +176,7 @@ public class AutoformatContractTests
     private static async Task<(int ExitCode, string Output)> RunAutoformatCliAsync(string root, string[] args)
     {
         string cli = Path.Combine(AppContext.BaseDirectory, "DotNetAiWorkbench.Autoformat.Cli.dll");
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        ProcessStartInfo start = new("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(cli);
         foreach (string argument in args) { start.ArgumentList.Add(argument); }
         using Process process = Process.Start(start)!;

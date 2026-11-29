@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace DotNetAiCodeHygiene.Core;
 
 internal sealed class ProfileStyleCopRuleModule : IRuleModule

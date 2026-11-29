@@ -8,7 +8,12 @@ internal sealed class TraceService(string? repo)
     private readonly (string Root, ITraceStore Store) _repository = TraceRepository.Open(repo);
     private static DateTimeOffset Now() => DateTimeOffset.UtcNow;
 
-    public void RecordMarker(string session, string? actor, string type, string? note = null)
+    public void RecordMarker(
+        string session,
+        string? actor,
+        string type,
+        string? note = null
+    )
     {
         if (type is not ("start" or "stop" or "pause" or "resume" or "mark"))
         {
@@ -18,18 +23,29 @@ internal sealed class TraceService(string? repo)
         Append(NewEvent(session, actor, type) with { Note = note });
     }
 
-    public void RecordCommandStart(string session, string? actor, string command, string? label, bool sensitive)
-    {
-        Append(NewEvent(session, actor, "command-start") with
-        {
-            CommandText = sensitive ? null : command,
-            CommandFingerprint = CommandFingerprint.Compute(command),
-            Sensitive = sensitive,
-            Label = label
-        });
-    }
-
-    public void RecordCommandEnd(string session, string? actor, string command, string? label, bool sensitive, int? exitCode, string? status)
+    public void RecordCommandStart(
+        string session,
+        string? actor,
+        string command,
+        string? label,
+        bool sensitive
+    )
+=> Append(NewEvent(session, actor, "command-start") with
+{
+    CommandText = sensitive ? null : command,
+    CommandFingerprint = CommandFingerprint.Compute(command),
+    Sensitive = sensitive,
+    Label = label
+});
+    public void RecordCommandEnd(
+        string session,
+        string? actor,
+        string command,
+        string? label,
+        bool sensitive,
+        int? exitCode,
+        string? status
+    )
     {
         if (exitCode is null && string.IsNullOrWhiteSpace(status))
         {
@@ -46,7 +62,15 @@ internal sealed class TraceService(string? repo)
         });
     }
 
-    public void RecordOperation(string session, string? actor, string edge, string kind, string name, string? label, string? status)
+    public void RecordOperation(
+        string session,
+        string? actor,
+        string edge,
+        string kind,
+        string name,
+        string? label,
+        string? status
+    )
     {
         if (kind is not ("external" or "mcp"))
         {
@@ -63,7 +87,11 @@ internal sealed class TraceService(string? repo)
 
     public IReadOnlyList<StoredEvent> Events() => _repository.Store.ReadAll();
 
-    private TraceEvent NewEvent(string session, string? actor, string type)
+    private TraceEvent NewEvent(
+        string session,
+        string? actor,
+        string type
+    )
     {
         ValidateCallerKey(session, "--session");
         if (actor is not null)
@@ -76,7 +104,7 @@ internal sealed class TraceService(string? repo)
 
     private void Append(TraceEvent item)
     {
-        using var sessionLock = new SessionLock(_repository.Store.LockDirectory, item.Session);
+        using SessionLock sessionLock = new(_repository.Store.LockDirectory, item.Session);
         if (_repository.Store.Append(item))
         {
             Console.Error.WriteLine("AgentTrace warning: discarded an incomplete malformed JSONL tail before appending; prior complete records were preserved.");
@@ -92,14 +120,13 @@ internal sealed class TraceService(string? repo)
     }
 
     public IReadOnlyList<TraceSessionSummary> Sessions()
-    {
-        return Events().GroupBy(item => item.Event.Session, StringComparer.Ordinal)
+=> Events().GroupBy(item => item.Event.Session, StringComparer.Ordinal)
             .OrderBy(group => group.Key, StringComparer.Ordinal)
             .Select(group => new TraceSessionSummary(group.Key,
                 group.Select(item => item.Event.Actor).Where(actor => actor is not null).Cast<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
-                group.Count(), group.Min(item => item.Event.TimestampUtc), group.Max(item => item.Event.TimestampUtc))).ToArray();
-    }
-
+                group.Count(),
+            group.Min(item => item.Event.TimestampUtc),
+            group.Max(item => item.Event.TimestampUtc))).ToArray();
     private EventProjection Projection(string session)
     {
         EventProjection projection = EventProjectionBuilder.Build(Events(), session);
@@ -121,16 +148,14 @@ internal sealed class TraceService(string? repo)
             store = _repository.Store.Provider,
             events = projection.Events.Select(item => item.Event).ToArray(),
             derived = Derived(projection)
-        }, new JsonSerializerOptions(TraceJson.Options) { WriteIndented = true });
+        },
+                new JsonSerializerOptions(TraceJson.Options) { WriteIndented = true });
     }
 
     public string ExportJsonl(string session)
     {
         EventProjection projection = Projection(session);
-        var lines = new List<string>
-        {
-            JsonSerializer.Serialize(new { schemaVersion = 1, recordType = "metadata", session, store = _repository.Store.Provider }, TraceJson.Options)
-        };
+        List<string> lines = [JsonSerializer.Serialize(new { schemaVersion = 1, recordType = "metadata", session, store = _repository.Store.Provider }, TraceJson.Options)];
         foreach (StoredEvent item in projection.Events)
         {
             lines.Add(JsonSerializer.Serialize(new { schemaVersion = 1, recordType = "event", @event = item.Event }, TraceJson.Options));
@@ -180,7 +205,7 @@ internal sealed class TraceService(string? repo)
         double window = Math.Max(0, (last - first).TotalMilliseconds);
         IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> gaps = Gaps(first, last, observedIntervals, pauseIntervals);
 
-        var b = new StringBuilder();
+        StringBuilder b = new();
         b.AppendLine(markdown ? $"# AgentTrace — `{session}`" : $"AgentTrace session {session}");
         b.AppendLine($"Observed event window: {first:O} to {last:O} ({Fmt(window)}). Events describe only this observed window, not necessarily the complete session lifetime.");
         b.AppendLine($"Recorded command coverage (union, actor pauses excluded): {Fmt(commandUnion)} | declared operation coverage: {Fmt(operationUnion)} | combined observed coverage: {Fmt(observedCoverage)} | unattributed observed gaps: {Fmt(Math.Max(0, window - observedCoverage))}.");
@@ -303,8 +328,7 @@ internal sealed class TraceService(string? repo)
     }
 
     private static IReadOnlyList<RepeatedCommand> RepeatedCommands(EventProjection projection)
-    {
-        return projection.Commands
+=> projection.Commands
             .GroupBy(pair =>
             {
                 TraceEvent start = projection.Events[pair.StartIndex].Event;
@@ -318,9 +342,13 @@ internal sealed class TraceService(string? repo)
                 return new RepeatedCommand(DisplayCommand(start), group.Count(), knownDuration, start.Actor, start.Label);
             })
             .ToArray();
-    }
-
-    private sealed record RepeatedCommand(string Identity, int Count, double DurationMilliseconds, string? Actor, string? Label);
+    private sealed record RepeatedCommand(
+        string Identity,
+        int Count,
+        double DurationMilliseconds,
+        string? Actor,
+        string? Label
+    );
 
     private static string DisplayCommand(TraceEvent item) => item.Sensitive ? FingerprintLabel(item) : item.CommandText ?? FingerprintLabel(item);
     private static string FingerprintLabel(TraceEvent item) => $"sha256:{item.CommandFingerprint}{(item.Sensitive ? " (sensitive)" : "")}";
@@ -333,26 +361,39 @@ internal sealed class TraceService(string? repo)
     }
     private static string FmtDuration(double? milliseconds, bool invalid) => invalid ? "invalid/backwards UTC interval" : milliseconds is null ? "duration unknown" : Fmt(milliseconds.Value) + " (UTC-derived)";
 
-    private sealed record Interval(int StartIndex, int EndIndex, DateTimeOffset Start, DateTimeOffset End, string? Actor, IReadOnlyList<Interval> Pauses);
+    private sealed record Interval(
+        int StartIndex,
+        int EndIndex,
+        DateTimeOffset Start,
+        DateTimeOffset End,
+        string? Actor,
+        IReadOnlyList<Interval> Pauses
+    );
 
     private static IReadOnlyList<Interval> MatchedIntervals(EventProjection projection, IReadOnlyList<MatchedSpan> spans)
         => spans.Where(span => !span.ClockInvalid && span.DurationMilliseconds is not null)
-            .Select(span => new Interval(span.StartIndex, span.EndIndex, projection.Events[span.StartIndex].Event.TimestampUtc, projection.Events[span.EndIndex].Event.TimestampUtc, projection.Events[span.StartIndex].Event.Actor, []))
+            .Select(span => new Interval(span.StartIndex,
+            span.EndIndex,
+            projection.Events[span.StartIndex].Event.TimestampUtc,
+            projection.Events[span.EndIndex].Event.TimestampUtc,
+            projection.Events[span.StartIndex].Event.Actor,
+            []))
             .ToArray();
 
     private static IReadOnlyList<Interval> PausesForActor(IReadOnlyList<Interval> pauses, string? actor) => pauses.Where(pause => pause.Actor == actor).ToArray();
 
     private static double Union(IEnumerable<Interval> intervals)
     {
-        var slices = new List<(DateTimeOffset Start, DateTimeOffset End)>();
+        List<(DateTimeOffset Start, DateTimeOffset End)> slices = new();
         foreach (Interval interval in intervals)
         {
-            var remaining = new List<(DateTimeOffset Start, DateTimeOffset End)> { (interval.Start, interval.End) };
+            List<(DateTimeOffset Start, DateTimeOffset End)> remaining = [(interval.Start, interval.End)];
             foreach (Interval pause in interval.Pauses)
             {
                 remaining = remaining.SelectMany(slice => pause.End <= slice.Start || pause.Start >= slice.End
                     ? [slice]
-                    : new[] { (slice.Start, pause.Start > slice.Start ? pause.Start : slice.Start), (pause.End < slice.End ? pause.End : slice.End, slice.End) }.Where(part => part.Item2 > part.Item1)).ToList();
+                    : new[] { (slice.Start, pause.Start > slice.Start ? pause.Start : slice.Start),
+                        (pause.End < slice.End ? pause.End : slice.End, slice.End) }.Where(part => part.Item2 > part.Item1)).ToList();
             }
 
             slices.AddRange(remaining);
@@ -387,20 +428,22 @@ internal sealed class TraceService(string? repo)
         return Math.Max(0, total);
     }
 
-    private static object ActorCoverage(EventProjection projection, IReadOnlyList<Interval> commands, IReadOnlyList<Interval> operations, IReadOnlyList<Interval> pauses)
-    {
-        return projection.Events.Select(item => item.Event.Actor).Distinct(StringComparer.Ordinal).OrderBy(actor => actor, StringComparer.Ordinal).Select(actor => new
-        {
-            actor = actor ?? "(unspecified)",
-            commandCoverageMilliseconds = Union(commands.Where(interval => interval.Actor == actor).Select(interval => interval with { Pauses = PausesForActor(pauses, actor) })),
-            operationCoverageMilliseconds = Union(operations.Where(interval => interval.Actor == actor).Select(interval => interval with { Pauses = PausesForActor(pauses, actor) })),
-            pausedMilliseconds = Union(PausesForActor(pauses, actor).Select(interval => interval with { Pauses = [] }))
-        }).ToArray();
-    }
-
+    private static object ActorCoverage(
+        EventProjection projection,
+        IReadOnlyList<Interval> commands,
+        IReadOnlyList<Interval> operations,
+        IReadOnlyList<Interval> pauses
+    )
+=> projection.Events.Select(item => item.Event.Actor).Distinct(StringComparer.Ordinal).OrderBy(actor => actor, StringComparer.Ordinal).Select(actor => new
+{
+    actor = actor ?? "(unspecified)",
+    commandCoverageMilliseconds = Union(commands.Where(interval => interval.Actor == actor).Select(interval => interval with { Pauses = PausesForActor(pauses, actor) })),
+    operationCoverageMilliseconds = Union(operations.Where(interval => interval.Actor == actor).Select(interval => interval with { Pauses = PausesForActor(pauses, actor) })),
+    pausedMilliseconds = Union(PausesForActor(pauses, actor).Select(interval => interval with { Pauses = [] }))
+}).ToArray();
     private static IReadOnlyList<object> CrossActorOverlaps(EventProjection projection, IReadOnlyList<Interval> commands)
     {
-        var overlaps = new List<object>();
+        List<object> overlaps = new();
         for (int i = 0; i < commands.Count; i++)
         {
             for (int j = i + 1; j < commands.Count; j++)
@@ -418,21 +461,27 @@ internal sealed class TraceService(string? repo)
         return overlaps;
     }
 
-    private static IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> Gaps(DateTimeOffset first, DateTimeOffset last, IReadOnlyList<Interval> activity, IReadOnlyList<Interval> pauses)
+    private static IReadOnlyList<(DateTimeOffset Start, DateTimeOffset End)> Gaps(
+        DateTimeOffset first,
+        DateTimeOffset last,
+        IReadOnlyList<Interval> activity,
+        IReadOnlyList<Interval> pauses
+    )
     {
         var active = activity.SelectMany(interval =>
         {
-            var intervals = new List<(DateTimeOffset Start, DateTimeOffset End)> { (interval.Start, interval.End) };
+            List<(DateTimeOffset Start, DateTimeOffset End)> intervals = new() { (interval.Start, interval.End) };
             foreach (Interval pause in PausesForActor(pauses, interval.Actor))
             {
                 intervals = intervals.SelectMany(slice => pause.End <= slice.Start || pause.Start >= slice.End
                     ? [slice]
-                    : new[] { (slice.Start, pause.Start > slice.Start ? pause.Start : slice.Start), (pause.End < slice.End ? pause.End : slice.End, slice.End) }.Where(part => part.Item2 > part.Item1)).ToList();
+                    : new[] { (slice.Start, pause.Start > slice.Start ? pause.Start : slice.Start),
+                        (pause.End < slice.End ? pause.End : slice.End, slice.End) }.Where(part => part.Item2 > part.Item1)).ToList();
             }
 
             return intervals;
         }).OrderBy(interval => interval.Start).ToArray();
-        var merged = new List<(DateTimeOffset Start, DateTimeOffset End)>();
+        List<(DateTimeOffset Start, DateTimeOffset End)> merged = new();
         foreach (var interval in active)
         {
             if (merged.Count == 0 || interval.Start > merged[^1].End)
@@ -445,7 +494,7 @@ internal sealed class TraceService(string? repo)
             }
         }
 
-        var gaps = new List<(DateTimeOffset Start, DateTimeOffset End)>();
+        List<(DateTimeOffset Start, DateTimeOffset End)> gaps = new();
         DateTimeOffset cursor = first;
         foreach (var interval in merged)
         {

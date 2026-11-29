@@ -4,27 +4,27 @@ using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.Autoformat.Core;
 
-var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
-var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
-var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
+RootCommand root = new("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
+Option<string> output = new("--output") { DefaultValueFactory = _ => "text" };
+Option<bool> version = new("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
-var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
+Argument<string[]> paths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
     var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting only.") : new Command("normalize", "Canonicalize C# source, apply SDK style fixes, then format whitespace.");
-    var noRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+    Option<bool> noRestore = new("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);
     command.Options.Add(output);
     command.SetAction(parse => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text")));
     root.Subcommands.Add(command);
 }
-var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy.");
+Command init = new("init", "Establish or validate the fixed SDK mechanical formatting policy.");
 init.Options.Add(output);
 init.SetAction(parse => Run(() => Initialize(parse.GetValue(output) ?? "text")));
 root.Subcommands.Add(init);
-var defaultPaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
-var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+Argument<string[]> defaultPaths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
+Option<bool> defaultNoRestore = new("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);
@@ -34,7 +34,12 @@ return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0"); return 0; }
 static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
-static int Render(string mode, string[] paths, bool noRestore, string output)
+static int Render(
+    string mode,
+    string[] paths,
+    bool noRestore,
+    string output
+)
 {
     ValidateOutput(output);
     string repo = FindRoot();
@@ -109,7 +114,8 @@ static void EnsurePolicy(string repo)
         bool present = block.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Any(line =>
         {
             int equals = line.IndexOf('=');
-            return equals > 0 && line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase) && line[(equals + 1)..].Trim().Equals(value, StringComparison.OrdinalIgnoreCase);
+            return equals > 0 && line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase) &&
+                line[(equals + 1)..].Trim().Equals(value, StringComparison.OrdinalIgnoreCase);
         });
         if (!present)
         {
@@ -127,8 +133,9 @@ static void ValidateOutput(string output)
 }
 static string FindRoot()
 {
-    var directory = new DirectoryInfo(Environment.CurrentDirectory);
-    while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) && !File.Exists(Path.Combine(directory.FullName, ".git")))
+    DirectoryInfo directory = new(Environment.CurrentDirectory);
+    while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) &&
+        !File.Exists(Path.Combine(directory.FullName, ".git")))
     {
         directory = directory.Parent;
     }
