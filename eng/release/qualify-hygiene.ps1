@@ -253,7 +253,9 @@ public class Closing
         $boundary = $review.reviewBatches | Where-Object ruleId -eq 'architecture.boundary.ownership'
         $related = @($boundary.items | Where-Object { $_.relatedAnchors.Count -gt 0 })
         if (-not $boundary -or $boundary.sampleCount -lt 1 -or -not $related) { throw 'Installed consumer did not report selected cross-project boundary review work.' }
-        $relatedItem = $related[0]
+        # Select the relationship obligation by the changed provider path it must relate to, not by array position.
+        $relatedItem = $related | Where-Object { @($_.relatedAnchors | ForEach-Object path) -contains 'Provider/Provider.cs' } | Select-Object -First 1
+        if (-not $relatedItem) { throw 'Installed consumer reported no relationship obligation related to the changed provider contract.' }
         if ($relatedItem.evidence.Count -lt 2 -or $relatedItem.contextStatus -ne 'available') { throw "Installed relationship review did not include bounded evidence from both projects (status=$($relatedItem.contextStatus), excerpts=$($relatedItem.evidence.Count), missing=$($relatedItem.missingEvidence -join '; '), relatedPaths=$((@($relatedItem.relatedAnchors | ForEach-Object path) -join ', ')))." }
         if (($review.reviewBatches | Where-Object { $_.ruleId -in @('architecture.abstraction.necessity','architecture.indirection.value','architecture.responsibility.cohesion','architecture.boundary.ownership','architecture.authority.uniqueness','architecture.lifecycle.binding','architecture.mechanism.explicitness','behavior.error.contract','behavior.validation.boundary','behavior.state.consistency','behavior.resource.ownership','tests.assertion.effectiveness','tests.change-contract.coverage','tests.isolation.coupling','docs.summary.quality.review','docs.summary.language.german.review','comments.intent.review') } | ForEach-Object sampleCount | Measure-Object -Sum).Sum -gt 10) { throw 'Installed consumer exceeded the shared ten-obligation portfolio budget.' }
         Invoke-Hygiene review accept $boundary.handle $relatedItem.id | Out-Null
