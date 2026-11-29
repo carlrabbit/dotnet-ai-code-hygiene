@@ -247,3 +247,11 @@ The planning branch also directly upgrades the complete vendored Agentic Project
 Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.  
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
+## M0035 — Unified Workbench Versioning and NuGet Publication
+**State:** ready
+**Mode:** AI-executed; no formal human acceptance gate
+
+One global workbench version, prerelease-by-default SDK packaging and common release preparation, explicit stable and publication switches, complete coordinated candidate manifests, exact-artifact local qualification and resumable single-feed publication for Autoformat, Hygiene and AgentTrace. No actual public publication or remote tags/releases. M0034 (#48) is independent; preserve both index entries when integrating.
+
+Primary milestone: `docs/milestones/M0035-unified-workbench-nuget-release.md`.  
+Planner-seeded ledger: `.execution/M0035-unified-workbench-nuget-release.md`.
