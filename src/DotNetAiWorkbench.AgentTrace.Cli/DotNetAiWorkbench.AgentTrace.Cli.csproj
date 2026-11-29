@@ -3,8 +3,6 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>DotNetAiWorkbench.AgentTrace.Cli</AssemblyName>
     <RootNamespace>DotNetAiWorkbench.AgentTrace</RootNamespace>
-    <Version>0.1.0</Version>
-    <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PackageId>DotNetAiWorkbench.AgentTrace.Tool</PackageId>
     <PackAsTool>true</PackAsTool>

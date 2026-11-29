@@ -7,7 +7,4 @@ dotnet test .\tests\DotNetAiCodeHygiene.Core.Tests\DotNetAiCodeHygiene.Core.Test
 if ($LASTEXITCODE -ne 0) { throw "Hygiene Core tests failed ($LASTEXITCODE)." }
 dotnet test .\tests\DotNetAiCodeHygiene.Cli.Tests\DotNetAiCodeHygiene.Cli.Tests.csproj -c Release
 if ($LASTEXITCODE -ne 0) { throw "Hygiene CLI tests failed ($LASTEXITCODE)." }
-dotnet pack .\src\DotNetAiCodeHygiene.Cli\DotNetAiCodeHygiene.Cli.csproj -c Release --no-build
-if ($LASTEXITCODE -ne 0) { throw "Hygiene pack failed ($LASTEXITCODE)." }
-& (Join-Path $root 'eng/hygiene/validate-consumer.ps1')
-if ($LASTEXITCODE -ne 0) { throw "Hygiene installed consumer failed ($LASTEXITCODE)." }
+# Ordinary development feedback only: packaging and installed-package qualification belong to eng/release.ps1.

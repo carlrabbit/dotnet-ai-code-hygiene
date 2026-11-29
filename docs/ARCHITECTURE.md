@@ -281,6 +281,27 @@ Each executable owns one canonical `Skill/SKILL.md` in its source tree and embed
 
 Ownership is local conflict detection, not authorization. `--force` is scoped to one skill directory and rewrites only `SKILL.md` and the manifest. Sync refuses redirected managed paths, never deletes unrelated content, and never reads product configuration. The `skill` command group is dispatched before any product action, so Autoformat's positional source default, Hygiene's autonomous lifecycle and AgentTrace's event store are not reached.
 
+## Workbench release architecture
+
+```text
+Directory.Build.props (WorkbenchVersion, channel and sequence rules; SDK Version/InformationalVersion)
+-> registry.psd1 (tool project, focused tests, qualification script; discovery of PackAsTool projects)
+-> MSBuild evaluation (PackageId, Version, ToolCommandName) for one channel
+-> prepare (clean checkout, fresh solution build, focused tests, pack to staging, exact-package qualification)
+-> manifest.json (complete, immutable candidate inventory; written last)
+-> publish (verify everything before any push; per-package durable outcome record; one explicit feed)
+```
+
+The numeric version is authored once in source and every distributable project inherits it; no tool declares its own release version. A candidate's identity is the evaluated `Version`, which the release script cross-checks against its own channel expectation, so the packed nuspec, the CLI's `--version`, and the manifest agree. The default channel is prerelease; the stable channel is a separate explicit switch on both preparation and publication, and a manifest's mode must match that switch.
+
+Release mechanics are common and declarative. A registered tool contributes data (its project, its tests and its qualification script) and nothing else; the orchestrator never branches on tool names. Shared source (`AgentSkills`) is compiled into each tool and its focused suite is part of every candidate, so changing shared source requires rebuilding and requalifying every tool, which the all-tools preparation always does.
+
+Qualification is exact-artifact: each tool is installed from a feed containing only its candidate package, into an isolated tool path with an isolated NuGet cache, and invoked by its installed shim. The installed version, help text and embedded skill bytes are compared with independent expectations from the candidate commit. Publication consumes the qualified bytes and never rebuilds, so a later rebuild cannot change what was qualified.
+
+Publication is non-atomic by nature and is therefore modeled as resumable state. Each package outcome is stored durably under the candidate, bound to the manifest hash, source commit and feed identity. Only confirmed outcomes are skipped on resume. A conflicting or ambiguous outcome stops publication until an operator reconciles it; the tooling never overwrites a package, never skips duplicates silently, and never bumps the version to resolve a conflict. Credentials are supplied through the environment for the duration of one push and are not recorded anywhere.
+
+Tags and GitHub releases are deliberately outside the tooling. They are an operator-authorized finalization after complete publication, so no release preparation or validation step mutates remote state.
+
 ## Model boundary
 
 Repository/session/rule modularization introduces no model call.

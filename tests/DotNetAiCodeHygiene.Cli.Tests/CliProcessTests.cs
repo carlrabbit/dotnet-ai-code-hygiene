@@ -64,8 +64,10 @@ public sealed class CliProcessTests
     {
         ProcessResult result = await RunCliAsync("--version");
 
+        string expected = typeof(ReleaseVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        await Assert.That(ReleaseVersion.TryParse(expected, out _)).IsTrue();
         await Assert.That(result.ExitCode).IsEqualTo(0);
-        await Assert.That(result.StandardOutput.Trim()).IsEqualTo("0.12.0");
+        await Assert.That(result.StandardOutput.Trim()).IsEqualTo(expected);
         await Assert.That(result.StandardError).IsEmpty();
     }
 

@@ -101,7 +101,7 @@ foreach (string mode in new[] { "report", "export" })
 root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace")));
 return await root.Parse(args).InvokeAsync();
 
-static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0"); return 0; }
+static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)

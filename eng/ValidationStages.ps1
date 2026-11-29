@@ -3,8 +3,10 @@ $script:ReceiptRoot = Join-Path $script:ValidationRoot '.execution\validation'
 $script:ReceiptVersion = 2
 
 $script:ValidationStages = @(
-    [pscustomobject]@{ Id = 'autoformat-tool'; Command = '& .\eng\autoformat\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.Autoformat.Core/**','src/DotNetAiWorkbench.Autoformat.Cli/**','tests/DotNetAiWorkbench.Autoformat.Tests/**','eng/autoformat/**'); Outputs = @('artifacts/packages/DotNetAiWorkbench.Autoformat.Tool.0.1.0.nupkg','.execution/validation/autoformat-consumer-provenance.json') },
-    [pscustomobject]@{ Id = 'hygiene-tool'; Command = '& .\eng\hygiene\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.Autoformat.Core/**','src/DotNetAiCodeHygiene.Core/**','src/DotNetAiCodeHygiene.Cli/**','tests/DotNetAiCodeHygiene.Core.Tests/**','tests/DotNetAiCodeHygiene.Cli.Tests/**','eng/hygiene/**'); Outputs = @('artifacts/packages/DotNetAiCodeHygiene.Tool.0.12.0.nupkg','.execution/validation/hygiene-consumer-provenance.json') },
+    [pscustomobject]@{ Id = 'autoformat-tool'; Command = '& .\eng\autoformat\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.Autoformat.Core/**','src/DotNetAiWorkbench.Autoformat.Cli/**','tests/DotNetAiWorkbench.Autoformat.Tests/**','eng/autoformat/**'); Outputs = @() },
+    [pscustomobject]@{ Id = 'hygiene-tool'; Command = '& .\eng\hygiene\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.Autoformat.Core/**','src/DotNetAiCodeHygiene.Core/**','src/DotNetAiCodeHygiene.Cli/**','src/DotNetAiWorkbench.AgentSkills/**','tests/DotNetAiCodeHygiene.Core.Tests/**','tests/DotNetAiCodeHygiene.Cli.Tests/**','eng/hygiene/**'); Outputs = @() },
+    [pscustomobject]@{ Id = 'agenttrace-tool'; Command = '& .\eng\agenttrace\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.AgentTrace.Cli/**','src/DotNetAiWorkbench.AgentSkills/**','tests/DotNetAiWorkbench.AgentTrace.Tests/**','eng/agenttrace/**'); Outputs = @() },
+    [pscustomobject]@{ Id = 'agentskills-tests'; Command = '& .\eng\agentskills\validate.ps1'; DependsOn = @(); Inputs = @('global.json','.editorconfig','Directory.Build.props','Directory.Packages.props','src/DotNetAiWorkbench.AgentSkills/**','src/DotNetAiWorkbench.Autoformat.Cli/**','src/DotNetAiCodeHygiene.Cli/**','src/DotNetAiWorkbench.AgentTrace.Cli/**','tests/DotNetAiWorkbench.AgentSkills.Tests/**','eng/agentskills/**'); Outputs = @() },
     [pscustomobject]@{ Id = 'readme-policy'; Command = 'Check README lifecycle headings and required installed-tool examples'; DependsOn = @(); Inputs = @('README.md'); Outputs = @() },
     [pscustomobject]@{ Id = 'self-host'; Command = '& .\eng\validate-self-host.ps1'; DependsOn = @('autoformat-tool','hygiene-tool'); Inputs = @('.gitignore','AGENTS.md','Directory.Build.props','Directory.Packages.props','DotNetAiWorkbench.slnx','README.md','.hygiene/**','docs/**','src/**','tests/**','eng/validate-self-host.ps1'); Outputs = @() }
 )
@@ -149,7 +151,10 @@ function Assert-Prerequisites($Stage) {
 
 function Invoke-StageCommand($Stage, [string] $Filter) {
     switch ($Stage.Id) {
-        { $_ -in @('autoformat-tool','hygiene-tool') } { & (Join-Path $script:ValidationRoot ($Stage.Id -eq 'autoformat-tool' ? 'eng/autoformat/validate.ps1' : 'eng/hygiene/validate.ps1')); if ($LASTEXITCODE -ne 0) { throw "$($Stage.Id) failed ($LASTEXITCODE)." } }
+        'autoformat-tool' { & (Join-Path $script:ValidationRoot 'eng/autoformat/validate.ps1'); if ($LASTEXITCODE -ne 0) { throw "$($Stage.Id) failed ($LASTEXITCODE)." } }
+        'hygiene-tool' { & (Join-Path $script:ValidationRoot 'eng/hygiene/validate.ps1'); if ($LASTEXITCODE -ne 0) { throw "$($Stage.Id) failed ($LASTEXITCODE)." } }
+        'agenttrace-tool' { & (Join-Path $script:ValidationRoot 'eng/agenttrace/validate.ps1'); if ($LASTEXITCODE -ne 0) { throw "$($Stage.Id) failed ($LASTEXITCODE)." } }
+        'agentskills-tests' { & (Join-Path $script:ValidationRoot 'eng/agentskills/validate.ps1'); if ($LASTEXITCODE -ne 0) { throw "$($Stage.Id) failed ($LASTEXITCODE)." } }
         'autoformat-tests' { $args = @('test','.\tests\DotNetAiWorkbench.Autoformat.Tests\DotNetAiWorkbench.Autoformat.Tests.csproj','--configuration','Release','--no-build','--show-slowest-tests','10'); & dotnet @args; if ($LASTEXITCODE -ne 0) { throw "Autoformat tests failed with exit code $LASTEXITCODE." } }
         'core-tests' {
             $args = @('test','.\tests\DotNetAiCodeHygiene.Core.Tests\DotNetAiCodeHygiene.Core.Tests.csproj','--configuration','Release','--no-build','--show-slowest-tests','10')
@@ -182,7 +187,6 @@ function Write-StageReceipt($Stage, [DateTimeOffset] $Started, [double] $Elapsed
         return
     }
     $outputInventory = @(Get-OutputInventory $Stage)
-    if ($Stage.Id -in @('autoformat-tool','hygiene-tool') -and $outputInventory.Count -eq 0) { throw "Stage '$($Stage.Id)' produced none of its required package artifacts; no success receipt was written." }
     $receipt = [ordered]@{
         schemaVersion = $script:ReceiptVersion; id = $Stage.Id; status = 'passed'; fingerprint = $expected.hash
         inputDigest = $endInputDigest; command = $Stage.Command; dependencies = @($Stage.DependsOn)
