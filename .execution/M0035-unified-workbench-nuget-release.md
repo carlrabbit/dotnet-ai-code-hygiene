@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0035
 
 **Milestone:** docs/milestones/M0035-unified-workbench-nuget-release.md
-**Updated:** 2026-11-29 (planning)
+**Updated:** 2026-11-29 (planning amendment A1)
 
 ## Planned obligations
 
@@ -19,6 +19,14 @@
 | VAL-01 | Reconcile live validation entrypoints, receipts and current-version assertions with the unified pipeline, preserving material release checks and separating ordinary development feedback from installed qualification. | pending | |
 | TEST-01 | Focused executable release-infrastructure checks, actual local pack/install of all three tools, local push and controlled failure/resume checks; no live public publication. | pending | |
 | DOC-01 | Update operative engineering, architecture and user documentation to explain version authority, prerelease/stable commands, qualification, publication and recovery. | pending | |
+
+| TEST-02 | Reconcile the three inherited Hygiene CLI failures and directly equivalent qualification fixtures with current product authority, preserve meaningful regression coverage and record focused outcomes. | pending | Added by A1 (2026-11-29). |
+
+## Amendments
+
+| Amendment | Change |
+|---|---|
+| A1 (2026-11-29) | Added TEST-02; narrowly authorized inherited test/fixture corrections and demonstrated current-contract product repairs. Original obligations remain unchanged. |
 
 ## Completion accounting
 
