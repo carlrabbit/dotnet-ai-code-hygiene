@@ -357,9 +357,12 @@ public sealed class CliProcessTests
             ProcessResult first = await RunCliInAsync(repo, "check", "--output", "json");
             await Assert.That(first.ExitCode).IsEqualTo(0);
             using JsonDocument json = JsonDocument.Parse(first.StandardOutput);
-            // Select the deterministic finding by its rule identity rather than by array position.
+            // Select the deterministic finding by rule, path and symbol rather than by array position: the mandatory profile
+            // finding is never ignorable, and docs.summary.required also reports a second symbol in the same file.
             JsonElement firstFinding = json.RootElement.GetProperty("findings").EnumerateArray()
-                .First(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required");
+                .Single(finding => finding.GetProperty("ruleId").GetString() == "docs.summary.required"
+                    && finding.GetProperty("path").GetString() == "src/Fixture.cs"
+                    && finding.GetProperty("symbol").GetString() == "Fixture");
             string finding = firstFinding.GetProperty("id").GetString()!;
             string run = json.RootElement.GetProperty("runId").GetString()!;
             await Assert.That(firstFinding.TryGetProperty("path", out _)).IsTrue();
@@ -370,16 +373,10 @@ public sealed class CliProcessTests
             await Assert.That(batchJson.GetProperty("reviewerClass").GetString()).IsEqualTo("implementer");
             await Assert.That(batchJson.GetProperty("mode").GetString()).IsEqualTo("sample");
             await Assert.That(batchJson.GetProperty("populationCount").GetInt32()).IsEqualTo(1);
-            await Assert.That(batchJson.GetProperty("sampleCount").GetInt32()).IsLessThanOrEqualTo(10);
-            if (batchJson.GetProperty("sampleCount").GetInt32() > 0)
-            {
-                await Assert.That(batchJson.GetProperty("items")[0].TryGetProperty("summary", out _)).IsTrue();
-            }
+            // A bare full check selects zero general semantic work: the population is visible but nothing is sampled.
+            await Assert.That(json.RootElement.GetProperty("reviewBatches").EnumerateArray()
+                .All(batch => batch.GetProperty("sampleCount").GetInt32() == 0 && batch.GetProperty("items").GetArrayLength() == 0)).IsTrue();
             await Assert.That(batchJson.TryGetProperty("populationFingerprint", out _)).IsFalse();
-            if (batchJson.GetProperty("sampleCount").GetInt32() > 0)
-            {
-                await Assert.That(batchJson.GetProperty("items")[0].TryGetProperty("rankingHash", out _)).IsFalse();
-            }
             await Assert.That(first.StandardError).IsEmpty();
             string latestPath = Path.Combine(repo, ".hygiene", ".state", "latest-run.json");
             string latestBeforeExplain = await File.ReadAllTextAsync(latestPath);
@@ -451,6 +448,21 @@ public sealed class CliProcessTests
             await Assert.That((await RunCliInAsync(repo, "unignore", ignoreId)).ExitCode).IsEqualTo(0);
             ProcessResult staleHandle = await RunCliInAsync(repo, "explain", "R-OLD/F-1");
             await Assert.That(staleHandle.ExitCode).IsEqualTo(3);
+            // Semantic review is requested explicitly by path, which is the only scope that samples general obligations here.
+            ProcessResult explicitReview = await RunCliInAsync(repo, "check", "src/Fixture.cs", "--output", "json");
+            if (explicitReview.ExitCode != 0) { throw new InvalidOperationException($"Explicit-path review check failed: {explicitReview.StandardError}"); }
+            using (JsonDocument explicitJson = JsonDocument.Parse(explicitReview.StandardOutput))
+            {
+                JsonElement explicitBatch = explicitJson.RootElement.GetProperty("reviewBatches").EnumerateArray()
+                    .Single(batch => batch.GetProperty("ruleId").GetString() == "docs.summary.quality.review");
+                await Assert.That(explicitBatch.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
+                await Assert.That(explicitBatch.GetProperty("items")[0].GetProperty("summary").GetString()).Contains("Fixture");
+                string explicitHandle = explicitBatch.GetProperty("handle").GetString()!;
+                string explicitLatest = await File.ReadAllTextAsync(latestPath);
+                ProcessResult explicitExpansion = await RunCliInAsync(repo, "review", "expand", explicitHandle, "--output", "json");
+                if (explicitExpansion.ExitCode != 0) { throw new InvalidOperationException($"Explicit batch expansion failed: {explicitExpansion.StandardError}"); }
+                await Assert.That(await File.ReadAllTextAsync(latestPath)).IsEqualTo(explicitLatest);
+            }
             ProcessResult text = await RunCliInAsync(repo, "check", "--output", "text");
             await Assert.That(text.ExitCode).IsEqualTo(0);
             await Assert.That(text.StandardError).IsEmpty();
@@ -666,8 +678,8 @@ public sealed class CliProcessTests
                 "root = true\n[*.cs]\ncsharp_style_var_for_built_in_types = false:warning\ncsharp_style_var_when_type_is_apparent = false:warning\ncsharp_style_var_elsewhere = false:warning\n");
             await CommitAllAsync(repo, "source exception review checkpoint");
             ProcessResult bootstrap = await RunCliInAsync(repo, "bootstrap", "--output", "json");
-            await CommitAllAsync(repo, "source exception profile checkpoint");
             await Assert.That(bootstrap.ExitCode).IsEqualTo(0);
+            await CommitAllAsync(repo, "source exception profile checkpoint");
 
             // Bootstrap canonicalizes literal var declarations, so the noncanonical review input is introduced after the baseline.
             await File.WriteAllTextAsync(sourcePath, "public class Fixture { public void Run() { var first = 1; var second = 2; } }\n");
@@ -1015,6 +1027,7 @@ public sealed class CliProcessTests
             const string closingBraceSource = "public class ClosingBrace\n{\n    public void Run()\n    {\n        var earlier = 42;\n\n        // hygiene:retain modernization.var-style -- Explicit typing is required by an interoperability constraint.\n    }\n}\n";
             await File.WriteAllTextAsync(closingBracePath, closingBraceSource);
             ProcessResult closingBraceCheck = await RunCliInAsync(repo, "check", "--review-all", "--output", "json");
+            if (closingBraceCheck.ExitCode != 0) { throw new InvalidOperationException($"Explicit review-all check on the closing-brace fixture failed: {closingBraceCheck.StandardError}"); }
             using (JsonDocument closingJson = JsonDocument.Parse(closingBraceCheck.StandardOutput))
             {
                 await Assert.That(closingJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
@@ -1029,6 +1042,7 @@ public sealed class CliProcessTests
                         && occurrence.GetProperty("originalSyntax").GetString()!.Contains("earlier = 42", StringComparison.Ordinal))).IsTrue();
             }
             ProcessResult boundedReview = await RunCliInAsync(repo, "check", "--review-all", "--output", "json");
+            if (boundedReview.ExitCode != 0) { throw new InvalidOperationException($"Bounded review-all check failed: {boundedReview.StandardError}"); }
             using (JsonDocument reviewJson = JsonDocument.Parse(boundedReview.StandardOutput))
             {
                 JsonElement varStyle = reviewJson.RootElement.GetProperty("reviewBatches").EnumerateArray()
@@ -1076,15 +1090,6 @@ public sealed class CliProcessTests
                     && finding.GetProperty("finding").GetProperty("path").GetString() == "src/ClosingBrace.cs")).IsTrue();
             }
             finally { DeleteTree(auditReport); }
-            await CommitAllAsync(repo, "valid native exception");
-
-            ProcessResult normalize = await RunCliInAsync(repo, "normalize", "--output", "json");
-            await Assert.That(normalize.ExitCode).IsEqualTo(0);
-            string normalized = await File.ReadAllTextAsync(sourcePath);
-            await Assert.That(normalized).Contains("public object Explicit = new object();");
-            await Assert.That(normalized).Contains("public object Ordinary = new();");
-            await Assert.That(normalized).Contains("public int Count = default;");
-
             string[] invalidSources =
             [
                 "#pragma warning disable IDE0090\nclass Native { object Value = new object(); }\n#pragma warning restore IDE0090\n",
@@ -1096,6 +1101,7 @@ public sealed class CliProcessTests
             {
                 await File.WriteAllTextAsync(sourcePath, invalid);
                 ProcessResult check = await RunCliInAsync(repo, "check", "--output", "json");
+                if (check.ExitCode != 0) { throw new InvalidOperationException($"Invalid-suppression check failed for fixture '{invalid}': {check.StandardError}"); }
                 using JsonDocument json = JsonDocument.Parse(check.StandardOutput);
                 await Assert.That(json.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                     finding.GetProperty("ruleId").GetString() == "modernization.source-exception")).IsTrue();
@@ -1104,6 +1110,7 @@ public sealed class CliProcessTests
             const string stale = "#pragma warning disable IDE0090 // This explicit construction is required by the serializer contract.\nclass Native { object Value = new(); }\n#pragma warning restore IDE0090\n";
             await File.WriteAllTextAsync(sourcePath, stale);
             ProcessResult staleCheck = await RunCliInAsync(repo, "check", "--output", "json");
+            if (staleCheck.ExitCode != 0) { throw new InvalidOperationException($"Stale-suppression check failed: {staleCheck.StandardError}"); }
             using JsonDocument staleJson = JsonDocument.Parse(staleCheck.StandardOutput);
             await Assert.That(staleJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                 finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
@@ -1111,10 +1118,45 @@ public sealed class CliProcessTests
 
             await File.WriteAllTextAsync(varStylePath, hygieneSemantic.Replace("var retained = 1;", "int retained = 1;", StringComparison.Ordinal));
             ProcessResult staleSemantic = await RunCliInAsync(repo, "check", "--output", "json");
+            if (staleSemantic.ExitCode != 0) { throw new InvalidOperationException($"Stale-retention check failed: {staleSemantic.StandardError}"); }
             using JsonDocument staleSemanticJson = JsonDocument.Parse(staleSemantic.StandardOutput);
             await Assert.That(staleSemanticJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
                 finding.GetProperty("ruleId").GetString() == "modernization.source-exception"
                 && finding.GetProperty("message").GetString()!.Contains("Stale modernization retention", StringComparison.Ordinal))).IsTrue();
+        }
+        finally { DeleteTree(repo); }
+    }
+
+    [Test]
+    public async Task NativeIdeProtectionSurvivesNormalizationOnCleanCheckpoint()
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-native-normalize-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(repo, "src"));
+        try
+        {
+            await InitGitAsync(repo, "main");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            Directory.CreateDirectory(Path.Combine(repo, ".hygiene"));
+            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"), "{\"schemaVersion\":1,\"disabledRules\":[\"modernization.expression-body\",\"modernization.collection-expression\",\"modernization.primary-constructor\",\"modernization.switch-expression\",\"modernization.conditional\",\"modernization.object-initializer\",\"modernization.readonly-field\",\"modernization.inline-declaration\"]}\n");
+            await PrepareAcceptedBaselineAsync(repo);
+            // The native fixture is introduced after the accepted baseline, so bootstrap cannot alter it. The assertions below
+            // concern only the SDK-native IDE0090 pragma protection and the unrelated default and constructor fixes.
+            string sourcePath = Path.Combine(repo, "src", "Fixture.cs");
+            await File.WriteAllTextAsync(sourcePath, "public class Native\n{\n#pragma warning disable IDE0090 // This explicit construction is required by the serializer contract.\n    public object Explicit = new object();\n#pragma warning restore IDE0090\n    public object Ordinary = new object();\n    public int Count = default(int);\n}\n");
+            await CommitAllAsync(repo, "native normalization fixture");
+
+            ProcessResult normalize = await RunCliInAsync(repo, "normalize", "--output", "json");
+            if (normalize.ExitCode != 0) { throw new InvalidOperationException($"Native normalization failed: {normalize.StandardError}"); }
+            string normalized = await File.ReadAllTextAsync(sourcePath);
+            await Assert.That(normalized).Contains("public object Explicit = new object();");
+            await Assert.That(normalized).Contains("public object Ordinary = new();");
+            await Assert.That(normalized).Contains("public int Count = default;");
+
+            ProcessResult afterNormalize = await RunCliInAsync(repo, "check", "--output", "json");
+            if (afterNormalize.ExitCode != 0) { throw new InvalidOperationException($"Check after native normalization failed: {afterNormalize.StandardError}"); }
+            using JsonDocument afterJson = JsonDocument.Parse(afterNormalize.StandardOutput);
+            await Assert.That(afterJson.RootElement.GetProperty("findings").EnumerateArray().Any(finding =>
+                finding.GetProperty("ruleId").GetString() == "modernization.source-exception")).IsFalse();
         }
         finally { DeleteTree(repo); }
     }
