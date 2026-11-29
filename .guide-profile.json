@@ -2,24 +2,28 @@
   "schemaVersion": 2,
   "guideSystem": {
     "repository": "carlrabbit/agentic-project-guides",
-    "version": "1.0.0",
-    "tag": "v1.0.0",
-    "revision": "6d1ca180d6573decb5c71d96bb6383e2073d342b",
+    "version": "1.1.1",
+    "tag": "v1.1.1",
+    "revision": "29589dc860a57b077a619a52cfe33f9f933713b8",
     "localPath": ".guide/system"
   },
   "appliedProfiles": [
     {
       "id": "base",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "scopes": [
-        { "kind": "repository" }
+        {
+          "kind": "repository"
+        }
       ]
     },
     {
       "id": "cli-tool",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "scopes": [
-        { "kind": "repository" }
+        {
+          "kind": "repository"
+        }
       ]
     }
   ],
@@ -35,8 +39,12 @@
   "engineeringCommands": {
     "canonicalInterface": "eng",
     "implementation": "repository-specific",
-    "supportedLaunchers": ["PowerShell"],
-    "testedPlatforms": ["Windows 11"]
+    "supportedLaunchers": [
+      "PowerShell"
+    ],
+    "testedPlatforms": [
+      "Windows 11"
+    ]
   },
   "activeDocumentationLayers": [
     "engineering",
