@@ -111,7 +111,7 @@ public sealed class AgentSkillDefinition
         }
 
         string[] lines = text.Split('\n');
-        if (lines.Length < 3 || lines[0] != "---")
+        if (lines.Length < 3 || lines[0].TrimEnd('\r') != "---")
         {
             throw new ArgumentException("Agent Skill content must begin with YAML frontmatter.");
         }

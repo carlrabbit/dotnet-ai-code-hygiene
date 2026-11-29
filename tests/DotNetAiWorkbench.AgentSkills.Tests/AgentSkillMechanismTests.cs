@@ -182,6 +182,63 @@ public sealed class AgentSkillMechanismTests
         await Assert.That(ReadBase64(result.SkillFilePath)).IsEqualTo(Convert.ToBase64String(skill.Content.ToArray()));
     }
 
+    [Test]
+    public async Task CrlfEncodedSkillsValidateAndInstallTheirExactBytes()
+    {
+        using var area = new TempArea();
+        string lfText = "---\nname: alpha-skill\ndescription: Use when testing the alpha skill.\n---\n\n# Alpha\n";
+        byte[] crlf = Encoding.UTF8.GetBytes(lfText.Replace("\n", "\r\n", StringComparison.Ordinal));
+        AgentSkillDefinition skill = AgentSkillDefinition.Create("tool-a", "alpha-skill", crlf);
+        await Assert.That(Convert.ToBase64String(skill.Content.ToArray())).IsEqualTo(Convert.ToBase64String(crlf));
+
+        AgentSkillSyncResult created = AgentSkillSync.Sync(skill, area.Path, force: false);
+        await Assert.That(created.Status).IsEqualTo(AgentSkillSyncStatus.Created);
+        await Assert.That(ReadBase64(created.SkillFilePath)).IsEqualTo(Convert.ToBase64String(crlf));
+        await Assert.That(AgentSkillSync.Sync(skill, area.Path, force: false).Status).IsEqualTo(AgentSkillSyncStatus.Unchanged);
+    }
+
+    [Test]
+    public async Task EveryCanonicalSkillLoadsWithCrlfCheckoutLineEndings()
+    {
+        // The executables validate their embedded skill at startup, so this exercises the same check with CRLF bytes.
+        foreach (ToolUnderTest tool in ToolUnderTest.All)
+        {
+            string lf = (await File.ReadAllTextAsync(tool.CanonicalSkillPath)).Replace("\r\n", "\n", StringComparison.Ordinal);
+            byte[] crlf = Encoding.UTF8.GetBytes(lf.Replace("\n", "\r\n", StringComparison.Ordinal));
+            AgentSkillDefinition skill = AgentSkillDefinition.Create(tool.SkillName, tool.SkillName, crlf);
+            await Assert.That(Convert.ToBase64String(skill.Content.ToArray())).IsEqualTo(Convert.ToBase64String(crlf));
+        }
+    }
+
+    [Test]
+    public async Task UnreadableManagedFilesFailAsConflictsWithoutChangingAnything()
+    {
+        using var area = new TempArea();
+        AgentSkillDefinition skill = Skill("alpha-skill", "Managed body.");
+        AgentSkillSync.Sync(skill, area.Path, force: false);
+        string directory = Path.Combine(area.Path, "alpha-skill");
+        string skillFile = Path.Combine(directory, "SKILL.md");
+        string manifestFile = Path.Combine(directory, ".workbench-skill.json");
+        string edited = File.ReadAllText(skillFile) + "Local edit kept during a refused sync.\n";
+        File.WriteAllText(skillFile, edited);
+        string manifestBefore = File.ReadAllText(manifestFile);
+
+        using (new FileStream(skillFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            AgentSkillException lockedSkill = ExpectSkillFailure(() => AgentSkillSync.Sync(skill, area.Path, force: true));
+            await Assert.That(lockedSkill.ExitCode).IsEqualTo(AgentSkillExitCodes.Conflict);
+        }
+
+        using (new FileStream(manifestFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            AgentSkillException lockedManifest = ExpectSkillFailure(() => AgentSkillSync.Sync(skill, area.Path, force: true));
+            await Assert.That(lockedManifest.ExitCode).IsEqualTo(AgentSkillExitCodes.Conflict);
+        }
+
+        await Assert.That(File.ReadAllText(skillFile)).IsEqualTo(edited);
+        await Assert.That(File.ReadAllText(manifestFile)).IsEqualTo(manifestBefore);
+    }
+
     private static AgentSkillDefinition Skill(string name, string body, string owner = "tool-a") =>
         AgentSkillDefinition.Create(owner, name, Encoding.UTF8.GetBytes($"---\nname: {name}\ndescription: Use when testing the {name} skill.\n---\n\n{body}\n"));
 

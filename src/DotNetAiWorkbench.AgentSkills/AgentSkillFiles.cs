@@ -25,9 +25,36 @@ internal static class AgentSkillFiles
         {
             return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw Unreadable(path, "inspect", exception);
+        }
+    }
+
+    /// <summary>Converts an expected filesystem failure on a managed path into a skill error. Sync performs all reads before its first write, so such a failure leaves the target unchanged.</summary>
+    /// <param name="path">The managed path that could not be accessed.</param>
+    /// <param name="action">The operation that failed, such as read or inspect.</param>
+    /// <param name="exception">The underlying filesystem exception.</param>
+    /// <returns>A conflict-class skill exception for the caller to throw.</returns>
+    public static AgentSkillException Unreadable(string path, string action, Exception exception) =>
+        new($"Could not {action} '{path}': {exception.Message} Nothing was changed.", AgentSkillExitCodes.Conflict);
+
+    /// <summary>Reads a managed file, reporting access failures as skill errors.</summary>
+    /// <param name="path">The managed file path.</param>
+    /// <returns>The complete file bytes.</returns>
+    public static byte[] ReadAllBytes(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw Unreadable(path, "read", exception);
         }
     }
 
@@ -52,14 +79,23 @@ internal static class AgentSkillFiles
             throw new AgentSkillException($"'{path}' is a directory where a file is expected.", AgentSkillExitCodes.Conflict);
         }
 
-        return File.Exists(path) ? File.ReadAllBytes(path) : null;
+        return File.Exists(path) ? ReadAllBytes(path) : null;
     }
 
     /// <summary>Returns whether a directory holds nothing except this tool's own staging leftovers.</summary>
     /// <param name="directory">An existing skill directory.</param>
     /// <returns><see langword="true"/> when no other user content is present.</returns>
-    public static bool HasNoUserContent(string directory) =>
-        !Directory.EnumerateFileSystemEntries(directory).Any(entry => !IsStagingLeftover(Path.GetFileName(entry)));
+    public static bool HasNoUserContent(string directory)
+    {
+        try
+        {
+            return !Directory.EnumerateFileSystemEntries(directory).Any(entry => !IsStagingLeftover(Path.GetFileName(entry)));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw Unreadable(directory, "inspect", exception);
+        }
+    }
 
     /// <summary>Writes a managed file by staging it beside the destination and then replacing the destination.</summary>
     /// <param name="directory">The existing skill directory that owns the file.</param>
