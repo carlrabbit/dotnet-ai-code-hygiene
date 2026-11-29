@@ -108,7 +108,7 @@ function Assert-CandidateManifest {
     }
     foreach ($field in 'key', 'packageId', 'fileName') {
         $values = @($packages | ForEach-Object { $_.$field })
-        if (($values | Sort-Object -Unique).Count -ne $values.Count) { throw "The candidate manifest repeats a package '$field'." }
+        if (@($values | Sort-Object -Unique).Count -ne $values.Count) { throw "The candidate manifest repeats a package '$field'." }
     }
 
     # The expected set is evaluated from the registry at the candidate's channel, not copied from the manifest.

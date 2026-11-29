@@ -197,8 +197,8 @@ function Get-RegistryDefinition {
     if ($tools.Count -eq 0) { throw 'The release registry defines no tools.' }
     $keys = @($tools | ForEach-Object { $_.Key })
     $projects = @($tools | ForEach-Object { $_.Project })
-    if (($keys | Sort-Object -Unique).Count -ne $keys.Count) { throw 'The release registry contains a duplicate tool key.' }
-    if (($projects | Sort-Object -Unique).Count -ne $projects.Count) { throw 'The release registry registers a project more than once.' }
+    if (@($keys | Sort-Object -Unique).Count -ne $keys.Count) { throw 'The release registry contains a duplicate tool key.' }
+    if (@($projects | Sort-Object -Unique).Count -ne $projects.Count) { throw 'The release registry registers a project more than once.' }
     foreach ($tool in $tools) {
         if ($tool.Key -notmatch '^[a-z][a-z0-9-]*$') { throw "Invalid registry key '$($tool.Key)'." }
         foreach ($relative in @($tool.Project) + @($tool.TestProjects) + @($tool.Qualification)) {
