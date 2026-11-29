@@ -176,29 +176,32 @@ try {
     Assert-PackableToolDiscovery -Root $root -Registry $registry
     Assert-Check $true 'every PackAsTool project in the repository is registered exactly once'
 
+    # A self-contained synthetic registry: one extension tool and one control tool, both declared through data only.
     $fixture = New-Fixture 'registry-extension'
-    New-Item -ItemType Directory -Force -Path (Join-Path $fixture 'eng/release'), (Join-Path $fixture 'src/Fixture.Cli'), (Join-Path $fixture 'tests/Fixture.Tests') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $root 'eng/release/registry.psd1') -Destination (Join-Path $fixture 'eng/release/registry.psd1')
-    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><PackAsTool>true</PackAsTool><PackageId>Fixture.Tool</PackageId><ToolCommandName>fixture</ToolCommandName></PropertyGroup></Project>' | Set-Content -LiteralPath (Join-Path $fixture 'src/Fixture.Cli/Fixture.Cli.csproj') -Encoding utf8
-    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>' | Set-Content -LiteralPath (Join-Path $fixture 'tests/Fixture.Tests/Fixture.Tests.csproj') -Encoding utf8
-    'param($Root,$PackagePath,$PackageId,$Version,$Command,$SourceCommit,$ResultPath)' | Set-Content -LiteralPath (Join-Path $fixture 'eng/release/qualify-fixture.ps1') -Encoding utf8
-    $fixtureEntry = "@{ Key = 'fixture'; Project = 'src/Fixture.Cli/Fixture.Cli.csproj'; TestProjects = @('tests/Fixture.Tests/Fixture.Tests.csproj'); Qualification = 'eng/release/qualify-fixture.ps1' }"
+    New-Item -ItemType Directory -Force -Path (Join-Path $fixture 'eng/release'), (Join-Path $fixture 'src/Fixture.Cli'), (Join-Path $fixture 'src/Other.Cli'), (Join-Path $fixture 'tests/Fixture.Tests') | Out-Null
+    $packable = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><PackAsTool>true</PackAsTool><PackageId>{0}</PackageId><ToolCommandName>{1}</ToolCommandName></PropertyGroup></Project>'
+    Set-Content -LiteralPath (Join-Path $fixture 'src/Fixture.Cli/Fixture.Cli.csproj') -Value ($packable -f 'Fixture.Tool', 'fixture') -Encoding utf8
+    Set-Content -LiteralPath (Join-Path $fixture 'src/Other.Cli/Other.Cli.csproj') -Value ($packable -f 'Other.Tool', 'other') -Encoding utf8
+    Set-Content -LiteralPath (Join-Path $fixture 'tests/Fixture.Tests/Fixture.Tests.csproj') -Value '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>' -Encoding utf8
+    foreach ($key in 'fixture', 'other') { Set-Content -LiteralPath (Join-Path $fixture "eng/release/qualify-$key.ps1") -Value 'param($Root,$PackagePath,$PackageId,$Version,$Command,$SourceCommit,$ResultPath)' -Encoding utf8 }
+    $fixtureEntry = "        @{ Key = 'fixture'; Project = 'src/Fixture.Cli/Fixture.Cli.csproj'; TestProjects = @('tests/Fixture.Tests/Fixture.Tests.csproj'); Qualification = 'eng/release/qualify-fixture.ps1' }"
+    $otherEntry = "        @{ Key = 'other'; Project = 'src/Other.Cli/Other.Cli.csproj'; TestProjects = @('tests/Fixture.Tests/Fixture.Tests.csproj'); Qualification = 'eng/release/qualify-other.ps1' }"
     $registryPath = Join-Path $fixture 'eng/release/registry.psd1'
-    $registryText = Get-Content -LiteralPath $registryPath -Raw
-    $registryText = $registryText.Replace("    )`n`n    # Shared", "        $fixtureEntry`n    )`n`n    # Shared").Replace("    )`r`n`r`n    # Shared", "        $fixtureEntry`r`n    )`r`n`r`n    # Shared")
-    Set-Content -LiteralPath $registryPath -Value $registryText -Encoding utf8
+    function Write-FixtureRegistry([string[]] $Entries) {
+        $body = "@{`n    SchemaVersion = 1`n    Tools = @(`n" + ($Entries -join "`n") + "`n    )`n    SharedTestProjects = @()`n}`n"
+        Set-Content -LiteralPath $registryPath -Value $body -Encoding utf8
+    }
+    Write-FixtureRegistry @($otherEntry, $fixtureEntry)
     $extended = Get-RegistryDefinition -Root $fixture
-    Assert-Check ($extended.Tools.Count -eq 4 -and (@($extended.Tools | ForEach-Object Key) -contains 'fixture')) 'a synthetic fixture entry extends the registry without code changes'
+    Assert-Check ($extended.Tools.Count -eq 2 -and (@($extended.Tools | ForEach-Object Key) -contains 'fixture')) 'a synthetic fixture entry extends the registry without code changes'
     Assert-PackableToolDiscovery -Root $fixture -Registry $extended
     Assert-Check $true 'the extended fixture registry passes discovery'
     $plan = @(Get-RegisteredToolPlan -Root $fixture -Registry $extended -GlobalArguments (Get-MSBuildGlobalArguments -Stable $false -Sequence '5') | Where-Object Key -eq 'fixture')
     Assert-Check ($plan.Count -eq 1 -and $plan[0].PackageId -ceq 'Fixture.Tool' -and $plan[0].Version -ceq '0.13.0-preview.5' -and $plan[0].Command -ceq 'fixture') 'fixture identity is evaluated from MSBuild, not from a duplicated list'
     # Removing the registration while the CLI stays packable must fail discovery rather than silently omitting the tool.
-    $withoutFixture = (Get-Content -LiteralPath $registryPath -Raw).Replace($fixtureEntry, '')
-    Set-Content -LiteralPath $registryPath -Value $withoutFixture -Encoding utf8
+    Write-FixtureRegistry @($otherEntry)
     $unregisteredRegistry = Get-RegistryDefinition -Root $fixture
     Assert-Throws { Assert-PackableToolDiscovery -Root $fixture -Registry $unregisteredRegistry } 'is not registered' 'an unregistered packable CLI fails discovery'
-
     Write-Output "== Candidate manifest guards (no push may occur)"
     $script:pushCalls.Clear()
     $feedGuard = New-Fixture 'feed-guard'
