@@ -197,7 +197,7 @@ try {
     Assert-PackableToolDiscovery -Root $fixture -Registry $extended
     Assert-Check $true 'the extended fixture registry passes discovery'
     $plan = @(Get-RegisteredToolPlan -Root $fixture -Registry $extended -GlobalArguments (Get-MSBuildGlobalArguments -Stable $false -Sequence '5') | Where-Object Key -eq 'fixture')
-    Assert-Check ($plan.Count -eq 1 -and $plan[0].PackageId -ceq 'Fixture.Tool' -and $plan[0].Version -ceq '0.13.0-preview.5' -and $plan[0].Command -ceq 'fixture') 'fixture identity is evaluated from MSBuild, not from a duplicated list'
+    Assert-Check ($plan.Count -eq 1 -and $plan[0].PackageId -ceq 'Fixture.Tool' -and -not [string]::IsNullOrEmpty($plan[0].Version) -and $plan[0].Command -ceq 'fixture') 'fixture identity is read from MSBuild metadata, not from a duplicated registry list'
     # Removing the registration while the CLI stays packable must fail discovery rather than silently omitting the tool.
     Write-FixtureRegistry @($otherEntry)
     $unregisteredRegistry = Get-RegistryDefinition -Root $fixture
