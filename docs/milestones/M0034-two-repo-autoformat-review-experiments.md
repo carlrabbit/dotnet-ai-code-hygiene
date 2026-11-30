@@ -1,7 +1,7 @@
 # Milestone — M0034: Two-Repository Autoformat Review Experiments
 
 **ID:** M0034  
-**State:** A3 ready — single final custom readability pass correction; prior A2 generations preserved; further full regeneration deferred pending owner decision  
+**State:** A3 implemented on PR #51 — single authoritative custom readability pass; focused Autoformat verification 57/57; AWAITING HUMAN REVIEW of the A3 implementation. CORR-07 deferred pending owner review; REVIEW-01 pending; DOC-01 partial. M0034 is not closed and is not self-approved.  
 **Type:** investigation with bounded product correction  
 **Planning base:** workbench `main` at `33f438a3c4507ea5ad86ac12bb587adacc682273`  
 **Methodology:** pinned Agentic Project Guides **1.1.1** in `.guide/system/` and project `docs/PROJECT-GUIDANCE.md`  

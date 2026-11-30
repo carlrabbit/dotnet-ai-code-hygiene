@@ -18,7 +18,12 @@ internal static class CSharpCanonicalizer
         "readability.visual-block", "readability.parameters", "readability.long-line", "readability.comments"
     ];
 
-    internal static string Normalize(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
+    /// <summary>
+    /// Production phase 1 (A3): the custom syntax modernizations only. It performs no readability layout, so SDK style and
+    /// SDK whitespace receive syntax that has not been reflowed by a preliminary custom pass. Retain-annotation validation
+    /// is reported here.
+    /// </summary>
+    internal static string Modernize(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
     {
         var messages = new List<string>();
         parseOptions ??= new CSharpParseOptions(LanguageVersion.Default);
@@ -26,15 +31,30 @@ internal static class CSharpCanonicalizer
         SyntaxNode root = tree.GetRoot();
         ValidateRetains(root, messages);
         bool supportsCSharp12 = parseOptions.LanguageVersion >= LanguageVersion.CSharp12;
+        // Two visits of the existing modernization rewriter (behaviour unchanged); neither is a layout pass.
         SyntaxNode rewritten = new CanonicalRewriter(supportsCSharp12).Visit(root)!;
         rewritten = new CanonicalRewriter(supportsCSharp12).Visit(rewritten)!;
-        string result = NormalizeLayout(rewritten.ToFullString(), out IReadOnlyList<string> layoutNotices);
-        messages.AddRange(layoutNotices);
         notices = messages.Distinct(StringComparer.Ordinal).ToArray();
+        return rewritten.ToFullString();
+    }
+
+    /// <summary>
+    /// Source-only composition for focused tests: <see cref="Modernize"/> followed by <see cref="ApplyReadabilityLayout"/>.
+    /// Production never calls this; it runs Modernize, the SDK phases, and then ApplyReadabilityLayout exactly once.
+    /// </summary>
+    internal static string Normalize(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
+    {
+        string modernized = Modernize(source, parseOptions, out IReadOnlyList<string> modernizeNotices);
+        string result = ApplyReadabilityLayout(modernized, out _);
+        notices = modernizeNotices;
         return result;
     }
 
-    internal static string NormalizeLayout(string source, out IReadOnlyList<string> notices)
+    /// <summary>
+    /// Production phase 4 (A3): the single custom readability layout, run once per file after SDK style and SDK whitespace.
+    /// It owns the physical line breaks and indentation of the boundaries it introduces (see CSharpLayoutEngine).
+    /// </summary>
+    internal static string ApplyReadabilityLayout(string source, out IReadOnlyList<string> notices)
     {
         string newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();

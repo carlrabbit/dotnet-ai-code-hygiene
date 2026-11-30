@@ -191,3 +191,11 @@ Remedy options for the owner (not implemented): make length decisions in the fin
 ## A3 planning decision — 2026-11-30
 
 Owner authorized the single final custom layout architecture in M0034 A3: modernizations only before SDK style/whitespace, one custom readability pass afterward. No initial full layout is justified by existing evidence. Preserve the A2 final generations and their build results; no full target regeneration or target builds in this focused round. Further generation requires owner decision after focused implementation review. The binding requirements are in the milestone, not this research note.
+
+## A3 implementation status (2026-11-30)
+
+- Production sequence now: `csharp-canonicalization` (modernizations only, `CSharpCanonicalizer.Modernize`), `sdk-style`, `sdk-whitespace`, then one `final-csharp-layout` (`CSharpCanonicalizer.ApplyReadabilityLayout`) per eligible file. The preliminary full custom layout is removed from the production pipeline.
+- Focused verification on PR #51: Autoformat suite 57/57 passed. This includes the SDK-input ordering test (`SdkStylePhaseReceivesModernizedSourceWithoutReadabilityLayout`), the real-SDK fixture (format then normalize from a clean input, byte-identical second normalize), compact-flow convergence and short/long argument-list tests.
+- Two tests that failed after the removal (`EngineNormalizesDisposableSdkProjectAndSecondPassIsStable`, `EngineCanonicalizesCompactFlowBoundariesInOnePass`) were traced to their test setup, not to the layout engine: they ran without the managed `.editorconfig` policy that the CLI always requires (`init`). With the policy initialized as production does, both pass; no layout-engine change was needed for them.
+- Hygiene CLI: `NormalizeMutatesAcrossBatchedProjectsAndReportsActualChanges` passes. Three Hygiene CLI tests fail identically on the committed accepted revision `da07279`, so they predate A3: `IsolatedRepositorySupportsJsonExplainAndIgnoreLifecycle`, `ModernizationReviewDecideRecordsOneOccurrenceAndItemAcceptanceIsRejected`, `NativeSuppressionsAreValidatedSeparatelyAndDoNotDisableOtherSdkFixes`.
+- No experimental repository was regenerated, built or modified. CORR-07 (A3 regeneration) is deferred pending owner review. No new experiment output is claimed.
