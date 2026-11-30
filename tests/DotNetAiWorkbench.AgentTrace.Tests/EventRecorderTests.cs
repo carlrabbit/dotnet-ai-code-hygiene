@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,7 +15,8 @@ public sealed class EventRecorderTests
         using var repo = new TemporaryRepository();
         await Assert.That((await repo.Cli("--help")).Stdout).Contains("command");
         await Assert.That((await repo.Cli("--help")).Stdout).DoesNotContain("run --");
-        await Assert.That((await repo.Cli("--version")).Stdout.Trim()).IsEqualTo("0.1.0");
+        string expectedVersion = typeof(TraceException).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        await Assert.That((await repo.Cli("--version")).Stdout.Trim()).IsEqualTo(expectedVersion);
         await Assert.That((await repo.Cli("command", "start", "--session", "missing-command")).ExitCode).IsNotEqualTo(0);
 
         const string command = "pwsh -NoProfile -Command \"Set-Content -Path should-not-exist.txt -Value 'hello' | Write-Output\"";

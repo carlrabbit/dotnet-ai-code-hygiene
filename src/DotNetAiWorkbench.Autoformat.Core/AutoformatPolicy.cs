@@ -52,7 +52,9 @@ public static class AutoformatPolicy
         ValidateEffectiveMechanicalSettings(root);
         string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         string separator = text.Length == 0 || text.EndsWith("\n", StringComparison.Ordinal) ? "" : newline;
-        string block = BuildEditorConfigBlock(StartMarker, EndMarker).Replace("\n", newline, StringComparison.Ordinal);
+        // A newly created root EditorConfig carries the parent-inheritance cutoff in its preamble; existing user content keeps its own root setting.
+        string block = (text.Length == 0 ? "root = true\n" : "") + BuildEditorConfigBlock(StartMarker, EndMarker);
+        block = block.Replace("\n", newline, StringComparison.Ordinal);
         byte[] next = new System.Text.UTF8Encoding(false).GetBytes(text + separator + (separator.Length == 0 && text.Length > 0 ? newline : "") + block + newline);
         if (File.Exists(path) != existed || (existed && !original.AsSpan().SequenceEqual(File.ReadAllBytes(path))))
         {

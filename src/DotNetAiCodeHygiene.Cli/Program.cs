@@ -279,6 +279,11 @@ internal static class Program
         string root = new HygieneEngine().Root;
         string invocationDirectory = Environment.CurrentDirectory;
         string currentVersion = ToolVersion;
+        if (ReleaseVersion.TryParse(currentVersion, out ReleaseVersion? running) && running.IsPrerelease)
+        {
+            releaseUpdateState = new { status = "preview-installation", currentVersion, feedPolicy = "automatic discovery is stable-only; no channel switch or downgrade is attempted", action = "This preview installation is never replaced automatically. Install a stable release explicitly with the documented dotnet tool update command using the same scope and NuGet configuration." };
+            return new(0, null, "Preview installation; automatic release replacement is disabled.");
+        }
         string tempRoot = Path.Combine(Path.GetTempPath(), "dotnet-hygiene-update-" + Guid.NewGuid().ToString("N"));
         string stage = Path.Combine(tempRoot, "stage");
         string cache = Path.Combine(tempRoot, "packages");
@@ -305,19 +310,31 @@ internal static class Program
                         .Select(item => item.GetProperty("version").GetString()).FirstOrDefault();
                 }
             }
-            if (!Version.TryParse(stagedVersion, out Version? candidate) || !Version.TryParse(currentVersion, out Version? current))
+            if (!ReleaseVersion.TryParse(stagedVersion, out ReleaseVersion? candidate) || !ReleaseVersion.TryParse(currentVersion, out ReleaseVersion? installed))
             {
                 releaseUpdateState = new { status = "incompatible", currentVersion, detail = JoinOutput(installedList, listError, installOut, installErr), action = "Resolve the installed or staged package version before an automatic update can be applied." };
                 return new(0, null, "Release discovery returned an invalid package version; continuing with the current installation.");
             }
-            if (candidate <= current)
+            ReleaseUpdateDecision decision = ReleaseUpdatePolicy.Decide(installed, candidate);
+            if (decision != ReleaseUpdateDecision.StableUpdateAvailable)
             {
-                releaseUpdateState = new { status = candidate < current ? "newer-than-configured-stable" : "current", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = "configured NuGet sources; stable packages only", action = candidate < current ? "This installation is newer than the latest stable package visible in configured sources; no downgrade was attempted." : null };
+                const string stableOnly = "configured NuGet sources; stable packages only";
+                if (decision == ReleaseUpdateDecision.NewerThanConfiguredStable)
+                {
+                    releaseUpdateState = new { status = "newer-than-configured-stable", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly, action = "This installation is newer than the latest stable package visible in configured sources; no downgrade was attempted." };
+                    return new(0, null, "This installation is newer than the visible stable release.");
+                }
+                if (decision == ReleaseUpdateDecision.PrereleaseCandidateIgnored)
+                {
+                    releaseUpdateState = new { status = "prerelease-candidate-ignored", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly, action = "Discovery returned a prerelease package, which is never an automatic stable update." };
+                    return new(0, null, "Discovery returned no stable update.");
+                }
+                releaseUpdateState = new { status = "current", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly };
                 return new(0, null, "The installed tool is current.");
             }
 
             string dotnetHome = Environment.GetEnvironmentVariable("DOTNET_CLI_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            ToolInstallationScope scope = ToolInstallationScope.Resolve(invocationDirectory, packageId, current.ToString(), Environment.ProcessPath, typeof(Program).Assembly.Location, dotnetHome);
+            ToolInstallationScope scope = ToolInstallationScope.Resolve(invocationDirectory, packageId, installed.ToString(), Environment.ProcessPath, typeof(Program).Assembly.Location, dotnetHome);
             if (!scope.IsResolved)
             {
                 releaseUpdateState = new { status = "update-available", currentVersion, latestStableVersion = candidate.ToString(), action = "A stable update is available, but the installation scope could not be identified safely. Run dotnet tool update DotNetAiCodeHygiene.Tool using the same scope and NuGet configuration used for installation, then restart and rerun dotnet hygiene." };
@@ -326,7 +343,7 @@ internal static class Program
 
             string requestPath = Path.Combine(tempRoot, "update-request.json");
             string helperPath = Path.Combine(tempRoot, "update-after-exit.ps1");
-            var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = current.ToString() };
+            var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = installed.ToString() };
             File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
             File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
             var helper = new ProcessStartInfo("powershell.exe") { WorkingDirectory = invocationDirectory, UseShellExecute = false, CreateNoWindow = true };
@@ -484,7 +501,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
             WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 0;
+            return 3;
         }
 
         string approvalStatePath = Path.Combine(engine.Root, ".hygiene", ".state", "baseline-approval.json");
@@ -537,7 +554,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
             WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 0;
+            return 3;
         }
         transaction.Verify();
         bool materialPolicyChange = !string.Equals(acceptedPolicySnapshot, PolicySnapshotSha256(engine.Root), StringComparison.OrdinalIgnoreCase);
@@ -548,7 +565,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             if (restrictedStyle.Any(item => item.Status == "failed"))
             {
                 transaction.Verify();
-                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the formatter failure and rerun dotnet hygiene; profile migration and source changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle };
+                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the formatter failure and rerun dotnet hygiene; profile reconciliation and source changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle };
                 WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
                 return 0;
             }
@@ -770,7 +787,6 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             preHygieneFormatting = preFormat,
             postHygieneFormatting = new { policy = "batched dotnet format style allowlist followed by whitespace formatting", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal) },
             remainingProfileFindings = profile.Findings,
-            profileMigrationNotes = profile.MigrationNotes ?? [],
             validation = new { profileFindingCount = profile.FindingCount, normalizedChangedCount = normalized.ChangedCount, formatterChangedCount = formatted.ChangedCount },
             approval = new { required = true, accepted = false, instruction = status == "incomplete" ? "Resolve all validation failures; this baseline cannot be accepted." : "An authorized external approver must inspect the baseline and explicitly record acceptance." }
         };
@@ -1027,7 +1043,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths, migrationNotes = r.MigrationNotes ?? [] }, Json));
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths }, Json));
         }
         else if (output == "text")
         {
@@ -1035,7 +1051,6 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             {
                 Console.WriteLine($"{f.RuleId} {f.Path}: {f.Message} {f.Suggestion}");
             }
-            foreach (string note in r.MigrationNotes ?? []) { Console.WriteLine("migration: " + note); }
         }
         else
         {

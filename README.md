@@ -1,6 +1,6 @@
 # .NET AI Workbench
 
-This repository keeps the historical GitHub name `carlrabbit/dotnet-ai-code-hygiene` and builds the `DotNetAiWorkbench.slnx` monorepo. It includes independent `dotnet autoformat` (`DotNetAiWorkbench.Autoformat.Tool` 0.1.0), transitional `dotnet hygiene` (`DotNetAiCodeHygiene.Tool` 0.12.0), and the standalone local `agenttrace` CLI. Autoformat owns the mechanical `.editorconfig` block and canonicalizes C# syntax, readability layout and SDK whitespace. Hygiene retains its live semantic-review and lifecycle functions and delegates formatting to Autoformat. Supported consumers use Windows 11 and the .NET 11 SDK line. No public feed publication is claimed; AgentTrace packaging and installed-consumer qualification remain deferred.
+This repository keeps the historical GitHub name `carlrabbit/dotnet-ai-code-hygiene` and builds the `DotNetAiWorkbench.slnx` monorepo. It includes independent `dotnet autoformat` (`DotNetAiWorkbench.Autoformat.Tool`), transitional `dotnet hygiene` (`DotNetAiCodeHygiene.Tool`), and the standalone local `agenttrace` CLI (`DotNetAiWorkbench.AgentTrace.Tool`). The three packages share one workbench version; ordinary builds are prereleases such as `0.13.0-preview.0`. Autoformat owns the mechanical `.editorconfig` block and canonicalizes C# syntax, readability layout and SDK whitespace. Hygiene retains its live semantic-review and lifecycle functions and delegates formatting to Autoformat. Supported consumers use Windows 11 and the .NET 11 SDK line. Public NuGet publication is not claimed; every package is qualified as an exact installed artifact by the release path, and publication happens only through explicit operator action.
 
 ## Local AgentTrace
 
@@ -29,10 +29,10 @@ With no config, events append to JSONL under ignored `.agenttrace/sessions/`. Op
 
 Command durations are differences between separate UTC event timestamps; they include the interval between the agent's start and end logging calls and are not precise process-runtime measurements. Actor pauses are annotations that affect only that actor's interpreted coverage. Reports show observed event windows, pairing anomalies and unattributed gaps; these gaps are not model thinking time and do not prove no work occurred.
 
-The next local package target is `0.12.0`; public-feed publication is not claimed. Install from a trusted NuGet source after the package is available there:
+Install a qualified release from a trusted NuGet source by its exact version. Preview candidates are local or explicitly published prereleases, and public NuGet publication is not claimed by this repository:
 
 ```powershell
-dotnet tool install --global DotNetAiCodeHygiene.Tool --version 0.12.0
+dotnet tool install --global DotNetAiCodeHygiene.Tool --version <workbench-version>
 dotnet hygiene --version
 ```
 
@@ -42,7 +42,7 @@ dotnet hygiene --version
 Install the standalone formatter from a trusted source after it is available there:
 
 ```powershell
-dotnet tool install --global DotNetAiWorkbench.Autoformat.Tool --version 0.1.0
+dotnet tool install --global DotNetAiWorkbench.Autoformat.Tool --version <workbench-version>
 dotnet autoformat init
 dotnet autoformat
 dotnet autoformat format src/Example.cs
@@ -122,12 +122,28 @@ On each autonomous run, the entrypoint checks configured NuGet sources for a new
 You can also update explicitly from the same trusted package source:
 
 ```powershell
-dotnet tool update --global DotNetAiCodeHygiene.Tool --version 0.12.0
+dotnet tool update --global DotNetAiCodeHygiene.Tool --version <stable-version>
 dotnet hygiene --version
 dotnet hygiene
 ```
 
-For a tool installed with `--tool-path`, run `dotnet tool update --tool-path <tool-path> DotNetAiCodeHygiene.Tool --version <approved-version>` from the same trusted package source. Offline or unavailable release metadata is not evidence that the installation is current; follow the explicit next action in the lifecycle report. Do not use floating prerelease versions or arbitrary package feeds.
+For a tool installed with `--tool-path`, run `dotnet tool update --tool-path <tool-path> DotNetAiCodeHygiene.Tool --version <approved-version>` from the same trusted package source.
+
+A preview installation (`X.Y.Z-preview.N`) is never replaced automatically. Automatic discovery considers only stable packages, so a preview reports `preview-installation` and no channel switch or downgrade is attempted. Move to a stable release by explicit `--version` as shown above. Each workbench tool reports its full effective version, including any prerelease suffix, from `--version`.
+
+## Release Versions and Publication
+
+Maintainers prepare and publish the three packages with one shared version. Preparation is local and never publishes, tags or creates a release:
+
+```powershell
+.\eng\release.ps1 -List
+.\eng\release.ps1
+.\eng\release.ps1 -Stable
+.\eng\publish.ps1 -Manifest <candidate-manifest-path> -Source <feed>
+.\eng\publish.ps1 -Manifest <candidate-manifest-path> -Source <feed> -Stable
+```
+
+`eng/release.ps1` prepares a prerelease candidate by default; `-Stable` is the only way to prepare the suffix-free version. Each candidate is built from a clean checkout, tested, packed into a new directory under `artifacts/release/candidates/`, qualified by installing each exact package in isolation, and recorded in `manifest.json`. `eng/publish.ps1` publishes only that qualified candidate to the single feed named by `-Source`, requires `-Stable` for a stable candidate, and resumes safely after a partial publication. Remote credentials come from `WORKBENCH_NUGET_API_KEY` and are never stored. The operator procedure, statuses and recovery rules are in [Engineering](docs/ENGINEERING.md#m0035-unified-workbench-release). Offline or unavailable release metadata is not evidence that the installation is current; follow the explicit next action in the lifecycle report. Do not use floating prerelease versions or arbitrary package feeds.
 
 ## Planning and Semantic Rule Development
 
