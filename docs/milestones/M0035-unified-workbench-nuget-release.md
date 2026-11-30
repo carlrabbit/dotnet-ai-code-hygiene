@@ -146,7 +146,7 @@ During corrections use affected test filters and deterministic harness checks, n
 
 **Exact implementation commit:** `cb7d2d0f0fe74a47799c116a88c6dc4b04ea78e5` (the source of both official candidates). Commits after it on the branch are documentation-only; publication authority accepts them because the release inputs are unchanged (see below).
 
-**Command surface (unchanged):** `.\engelease.ps1 -List` (read-only), `.\engelease.ps1` (prerelease), `.\engelease.ps1 -Stable`, `.\eng\publish.ps1 -Manifest <manifest> -Source <feed> [-Stable] [-OperatorReconciledPackage <id> -ReconciliationEvidence <file>]`.
+**Command surface (unchanged):** `.\eng\release.ps1 -List` (read-only), `.\eng\release.ps1` (prerelease), `.\eng\release.ps1 -Stable`, `.\eng\publish.ps1 -Manifest <manifest> -Source <feed> [-Stable] [-OperatorReconciledPackage <id> -ReconciliationEvidence <file>]`.
 
 **Official candidates (A2 section 4), both prepared with `eng/release.ps1` from that clean commit:**
 
