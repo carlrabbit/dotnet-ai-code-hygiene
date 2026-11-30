@@ -5,7 +5,7 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot 'release/ReleaseCommon.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'release/ReleaseCommon.psm1')
 
 $script:ClassSelectorPattern = '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$'
 $script:IdentifierPattern = '^[A-Za-z_][A-Za-z0-9_]*$'

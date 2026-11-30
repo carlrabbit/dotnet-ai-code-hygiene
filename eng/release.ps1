@@ -30,7 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'release/ReleaseCommon.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'WorkbenchTests.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'WorkbenchTests.psm1')
 Set-Location $root
 
 $registry = Get-RegistryDefinition -Root $root
