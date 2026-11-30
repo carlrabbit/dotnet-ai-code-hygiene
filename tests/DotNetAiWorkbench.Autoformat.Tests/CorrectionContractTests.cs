@@ -349,6 +349,33 @@ public sealed class CorrectionContractTests
                 private static string Serialize(object payload, int value) => "";
                 private static string Describe(int first, int second, int third) => "";
                 private static void Work() { }
+
+                // Intermediate explicit-type expansion: `var` modernization makes the declaration overlong (126 columns) before
+                // IDE0090 shortens the constructor to `new(...)`. The final constructor invocation must stay inline.
+                private static ReportDefinitionCollectionBuilder Build(string sourceDocument, string outputPath, bool enabled)
+                {
+                    var report = new ReportDefinitionCollectionBuilder(sourceDocument, outputPath, enabled);
+                    return report;
+                }
+
+                // Compact control flow (the ToolInstallationScope shape): the physical line is 127 columns and the constructor starts at
+                // column 104, so a preliminary layout pass wraps its arguments. After SDK block expansion the return is short and the
+                // corrected single-pass pipeline keeps `return new(null, null, null);` inline.
+                private static Result Create(string workingDirectory, string selectedScope, bool enabledForCurrentUser)
+                {
+                    if (workingDirectory.Length > 0 && selectedScope.Length > 0 && enabledForCurrentUser) { return new(null, null, null); }
+                    return default;
+                }
+
+                public sealed class ReportDefinitionCollectionBuilder
+                {
+                    public ReportDefinitionCollectionBuilder(string sourceDocument, string outputPath, bool enabled) { }
+                }
+
+                public sealed class Result
+                {
+                    public Result(string first, string second, string third) { }
+                }
             }
 
             """;
@@ -390,6 +417,12 @@ public sealed class CorrectionContractTests
             // vertical argument list and the anonymous object's anchor-relative braces and members.
             await Assert.That(text).Contains("        Console.WriteLine(\n            Serialize(\n                new\n                {\n                    status = \"report-complete\",\n");
             await Assert.That(text).Contains("                },\n                value\n            )\n        );");
+            // Intermediate explicit-type expansion: the final constructor stays inline (A2 preliminary layout left a vertical list).
+            await Assert.That(text).Contains("        ReportDefinitionCollectionBuilder report = new(sourceDocument, outputPath, enabled);\n");
+            await Assert.That(text).DoesNotContain("= new(\n");
+            // Compact control flow: after SDK block expansion the short constructor return stays inline.
+            await Assert.That(text).Contains("            return new(null, null, null);\n");
+            await Assert.That(text).DoesNotContain("return new(\n");
             // Protected layout, exactly as the SDK and final layout leave it: the comment stays inside its argument list, the
             // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
             // with no blank line inserted at the boundary.
