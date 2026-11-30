@@ -12,67 +12,6 @@ public sealed class CliProcessTests
     private static readonly string CliAssemblyPath = GetCliAssemblyPath();
 
     [Test]
-    public async Task RootHelpListsAllReservedCommands()
-    {
-        ProcessResult result = await RunCliAsync("--help");
-
-        await Assert.That(result.ExitCode).IsEqualTo(0);
-        await Assert.That(result.StandardOutput).Contains("format");
-        await Assert.That(result.StandardOutput).Contains("normalize");
-        await Assert.That(result.StandardOutput).Contains("check");
-        await Assert.That(result.StandardOutput).Contains("explain");
-        await Assert.That(result.StandardOutput).Contains("ignore");
-        await Assert.That(result.StandardOutput).Contains("unignore");
-        await Assert.That(result.StandardOutput).Contains("ignores");
-        await Assert.That(result.StandardOutput).Contains("rules");
-        await Assert.That(result.StandardOutput).Contains("review");
-        await Assert.That(result.StandardOutput).Contains("help");
-        await Assert.That(result.StandardError).IsEmpty();
-    }
-
-    [Test]
-    [Arguments("format")]
-    [Arguments("normalize")]
-    [Arguments("check")]
-    [Arguments("explain")]
-    [Arguments("ignore")]
-    [Arguments("unignore")]
-    [Arguments("ignores")]
-    [Arguments("rules")]
-    [Arguments("review")]
-    [Arguments("help")]
-    public async Task ReservedCommandHelpSucceeds(string command)
-    {
-        ProcessResult result = await RunCliAsync(command, "--help");
-
-        await Assert.That(result.ExitCode).IsEqualTo(0);
-        await Assert.That(result.StandardOutput).Contains(command);
-        if (command is "format" or "normalize")
-        {
-            await Assert.That(result.StandardOutput).DoesNotContain("future");
-            await Assert.That(result.StandardOutput).DoesNotContain("not implemented");
-        }
-        if (command == "help")
-        {
-            await Assert.That(result.StandardOutput).Contains("--agent");
-        }
-
-        await Assert.That(result.StandardError).IsEmpty();
-    }
-
-    [Test]
-    public async Task VersionUsesProductVersionOnStandardOutput()
-    {
-        ProcessResult result = await RunCliAsync("--version");
-
-        string expected = typeof(ReleaseVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
-        await Assert.That(ReleaseVersion.TryParse(expected, out _)).IsTrue();
-        await Assert.That(result.ExitCode).IsEqualTo(0);
-        await Assert.That(result.StandardOutput.Trim()).IsEqualTo(expected);
-        await Assert.That(result.StandardError).IsEmpty();
-    }
-
-    [Test]
     public async Task LocalToolScopeSearchesAncestorsAndNeverUsesCompetingPathInstall()
     {
         string root = Path.Combine(Path.GetTempPath(), "hygiene-tool-scope-" + Guid.NewGuid().ToString("N"));
@@ -322,26 +261,6 @@ public sealed class CliProcessTests
     }
 
     [Test]
-    public async Task UnknownCommandUsesInvalidInvocationContract()
-    {
-        ProcessResult result = await RunCliAsync("not-a-command");
-
-        await Assert.That(result.ExitCode).IsEqualTo(2);
-        await Assert.That(result.StandardError).Contains("not-a-command");
-        await Assert.That(result.StandardOutput).IsEmpty();
-    }
-
-    [Test]
-    public async Task MalformedOptionUsesInvalidInvocationContract()
-    {
-        ProcessResult result = await RunCliAsync("--not-a-real-option");
-
-        await Assert.That(result.ExitCode).IsEqualTo(2);
-        await Assert.That(result.StandardError).Contains("--not-a-real-option");
-        await Assert.That(result.StandardOutput).IsEmpty();
-    }
-
-    [Test]
     public async Task IsolatedRepositorySupportsJsonExplainAndIgnoreLifecycle()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-cli-" + Guid.NewGuid().ToString("N"));
@@ -581,29 +500,6 @@ public sealed class CliProcessTests
     }
 
     [Test]
-    public async Task EmptyReviewBatchIsPresentInJsonAndText()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-empty-review-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await RunProcessAsync("git", repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "public class NoSummary { }");
-            ProcessResult jsonResult = await RunCliInAsync(repo, "check", "--output", "json");
-            await Assert.That(jsonResult.ExitCode).IsEqualTo(0);
-            using JsonDocument json = JsonDocument.Parse(jsonResult.StandardOutput);
-            JsonElement batch = json.RootElement.GetProperty("reviewBatches")[0];
-            await Assert.That(batch.GetProperty("populationCount").GetInt32()).IsEqualTo(0);
-            await Assert.That(batch.GetProperty("sampleCount").GetInt32()).IsEqualTo(0);
-            await Assert.That(batch.GetProperty("items").GetArrayLength()).IsEqualTo(0);
-            ProcessResult text = await RunCliInAsync(repo, "check", "--output", "text");
-            await Assert.That(text.StandardOutput).Contains("docs.summary.quality.review — sample 0/0 — reviewer: implementer");
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
     public async Task ReviewAcceptReportsOnlyCurrentNormalSampleItems()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-cli-review-accept-" + Guid.NewGuid().ToString("N"));
@@ -815,32 +711,6 @@ public sealed class CliProcessTests
         }
     }
 
-    [Test]
-    public async Task RulesJsonDeclaresFindingAndBatchOutputKinds()
-    {
-        ProcessResult result = await RunCliAsync("rules", "--output", "json");
-        await Assert.That(result.ExitCode).IsEqualTo(0);
-        using JsonDocument json = JsonDocument.Parse(result.StandardOutput);
-        JsonElement rules = json.RootElement.GetProperty("rules");
-        await Assert.That(rules.GetArrayLength()).IsEqualTo(32);
-        await Assert.That(rules.EnumerateArray().Select(x => x.GetProperty("id").GetString()!).TakeLast(17).ToArray())
-            .IsEquivalentTo(new[] { "architecture.abstraction.necessity", "architecture.indirection.value", "architecture.responsibility.cohesion", "architecture.boundary.ownership", "architecture.authority.uniqueness", "architecture.lifecycle.binding", "architecture.mechanism.explicitness", "behavior.error.contract", "behavior.validation.boundary", "behavior.state.consistency", "behavior.resource.ownership", "tests.assertion.effectiveness", "tests.change-contract.coverage", "tests.isolation.coupling", "docs.summary.quality.review", "docs.summary.language.german.review", "comments.intent.review" });
-        await Assert.That(rules.EnumerateArray().Select(x => x.GetProperty("id").GetString()!).Count(id => id.StartsWith("modernization.", StringComparison.Ordinal))).IsEqualTo(10);
-        await Assert.That(rules.EnumerateArray().Any(x => x.GetProperty("id").GetString() is "format.csharp.roslyn" or "style.braces.required" or "readability.long-line.review" or "readability.control-flow.visual-block")).IsFalse();
-        JsonElement rule = json.RootElement.GetProperty("rules").EnumerateArray().Single(x => x.GetProperty("id").GetString() == "docs.summary.quality.review");
-        await Assert.That(rule.GetProperty("outputKind").GetString()).IsEqualTo("review-batch");
-        await Assert.That(rule.GetProperty("classification").GetString()).IsEqualTo("review-batch");
-    }
-
-    [Test]
-    public async Task UnexpectedHandlerExceptionUsesInternalFailureExitCode()
-    {
-        var commandLine = new HygieneCommandLine(CliInvocation.Host() with { Out = TextWriter.Null, Error = TextWriter.Null });
-        int exitCode = commandLine.Run(() => throw new InvalidOperationException("synthetic internal failure"));
-        await Assert.That(exitCode).IsEqualTo(1);
-    }
-
-    [Test]
     public async Task FormatAndNormalizeExposeFunctionalHelpAndOutput()
     {
         ProcessResult help = await RunCliAsync("help", "--agent");

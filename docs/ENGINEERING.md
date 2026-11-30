@@ -213,6 +213,27 @@ Project aliases are derived from the release registry (`eng/release/registry.psd
 
 A focused selection proves only the tests it ran and is never complete-suite evidence. Release preparation runs the same test-execution mechanism over every registered test project and the shared AgentSkills suite, unfiltered, after its fresh solution build.
 
+### Hygiene test ownership and categories (M0036)
+
+Hygiene tests carry one primary native TUnit category: `[Category("Unit")]`, `[Category("Interop")]`, `[Category("Gate")]`, or `[Category("Stress")]` with `[Explicit]`. A homogeneous class may declare its category at class level; otherwise each method declares its own.
+
+- **Unit** runs product logic on controlled external outcomes. `ControlledDependencies` (Core.Tests, linked into Cli.Tests) scripts the Git outcomes a fixture needs, fails any unscripted Git command or SDK evaluation, and supplies real in-memory Roslyn projects whose analyzer-config documents come from the fixture's `.editorconfig` files. Unit tests do not start a process.
+- **Interop** runs one real fixture per expensive boundary. `GitInteropTests` uses one disposable repository (base, diverged feature and main-only commits, staged, working-tree, untracked, deleted, renamed and spaced paths) with the real Git adapter and no SDK. `SdkInteropTests` uses one real SDK fixture (configuration-specific and imported properties, defining sources, evaluated Compile membership, project references, conditional symbols, Compile Remove, nested EditorConfig and a positional record) built once per process and never mutated.
+- **Gate** is the one representative composed path: `GateTests` runs the built Hygiene CLI as a process against a committed SDK repository and checks JSON output, exit status and that source, HEAD and status are unchanged.
+- **Stress** is explicit only; see "Stress and scale verification" below.
+
+Selectors for the Hygiene wrapper:
+
+```powershell
+./eng/hygiene/validate.ps1 -Category Unit
+./eng/hygiene/validate.ps1 -Project Core -Category Interop
+./eng/hygiene/validate.ps1 -Project Cli -Category Gate
+```
+
+`-Category` is mutually exclusive with `-Class` and `-Method`. An unfiltered run includes every routine category and excludes Stress. A category selection fails when it runs zero tests overall, or when a project named with `-Project` runs zero tests; a project without matching tests is acceptable inside an overall selection. Stress runs only when its class is named explicitly (`-Project Core -Class ExhaustiveAuditStressTests`). The category filter is applied by the pinned runner's native tree-node filter, and the test assembly is resolved from the evaluated build output (`TargetPath`), not by picking the newest matching DLL.
+
+Migration status: Core Unit tests (`LifecycleTests`, `RoslynModernizationAnalyzerTests`, the migrated M0025 checks) and the Cli parser, help, version, error-contract and rules tests (`CliCommandUnitTests`) run as Unit. Some families remain Interop because they depend on real Git history, real profile persistence or real process paths: `GateLocalReviewTests`, `M0005EvidenceTests`, the remaining `LifecycleTests` persistence methods (profile idempotence, durable handoff, latest-run publication), the remaining M0025 relationship checks, and the workflow cases in `CliProcessTests`. They are not evidence of Unit behavior; their migration is recorded as remaining work in `.execution/M0036-hygiene-test-architecture.md`.
+
 Historical (M0020): the pinned 0.9.0 previous-version package was immutable test input; it is not part of the current ordinary aggregate. Its optional cache is outside the repository and is keyed by pinned commit/tree, exact SDK version, package ID and version; a sidecar records and rechecks its SHA-256. Reuse requires this identity and content verification. Missing, malformed or changed cache evidence triggers clean worktree reconstruction. Release candidates are not development validation records: since M0035 they are produced only by `./eng/release.ps1` and are kept under `artifacts/release/candidates`. Consumer repositories, feeds, package installs and caches remain isolated per consumer stage.
 
 The M0013 and M0015 research entrypoints under `eng/` are investigative tools, not part of the ordinary Core/CLI test projects or the canonical M0020 stage list. Do not run historical simulations as default regression or release validation; preserve the independent research records and execute a simulation only when an active task asks for it.

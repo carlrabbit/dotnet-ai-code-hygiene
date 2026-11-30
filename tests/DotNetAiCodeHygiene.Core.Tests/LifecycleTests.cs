@@ -798,20 +798,20 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
-    public async Task TargetResolutionDeduplicatesAndChangedIncludesCurrentGitPathsOnly()
+    [Category("Unit")]
+    public async Task ExplicitTargetsDeduplicateKeepDeterministicOrderAndRejectChangedCombination()
     {
+        // Real Git semantics of --changed (working-tree, staged, untracked, rename) are verified by GitInteropTests.
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src", "nested"));
         try
         {
-            await Git(repo, "init", "-q"); await Git(repo, "config", "user.email", "fixture@example.invalid"); await Git(repo, "config", "user.name", "Fixture");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            string a = Path.Combine(repo, "src", "A.cs"), b = Path.Combine(repo, "src", "nested", "B.cs"), deleted = Path.Combine(repo, "src", "Deleted.cs");
-            string renameOld = Path.Combine(repo, "src", "OldName.cs"), renameNew = Path.Combine(repo, "src", "NewName.cs");
-            await File.WriteAllTextAsync(a, "public class A { }"); await File.WriteAllTextAsync(b, "public class B { }"); await File.WriteAllTextAsync(deleted, "public class Deleted { }"); await File.WriteAllTextAsync(renameOld, "public class Renamed { }");
-            await Git(repo, "add", "."); await Git(repo, "commit", "-m", "base");
-            var engine = new HygieneEngine(repo);
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "A.cs"), "public class A { }");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "nested", "B.cs"), "public class B { }");
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
+
             CheckResult explicitFiles = engine.Check(["src/A.cs", "src/nested/B.cs"], false);
             await Assert.That(explicitFiles.Findings.Select(f => f.Path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).SequenceEqual(new[] { "src/A.cs", "src/nested/B.cs" })).IsTrue();
             CheckResult explicitTargets = engine.Check(["src", "src/nested", "src/A.cs"], false);
@@ -821,14 +821,7 @@ public sealed class LifecycleTests
             CheckResult repeatedTargets = engine.Check(["src", "src/nested", "src/A.cs"], false);
             await Assert.That(repeatedTargets.Findings.Select(f => f.RuleId + "|" + f.Path + "|" + f.Line + "|" + f.Column + "|" + f.Fingerprint).SequenceEqual(findingOrder)).IsTrue();
             await Assert.That(explicitTargets.Findings.Select(f => f.Path).SequenceEqual(explicitTargets.Findings.Select(f => f.Path).Order(StringComparer.Ordinal))).IsTrue();
-            await File.WriteAllTextAsync(a, "public class A { public void Changed() { } }");
-            await File.WriteAllTextAsync(b, "public class B { public void Staged() { } }"); await Git(repo, "add", b);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "nested", "Untracked.cs"), "public class Untracked { }");
-            File.Delete(deleted);
-            File.Move(renameOld, renameNew);
-            CheckResult changed = engine.Check([], true);
-            string[] changedPaths = changed.Findings.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
-            await Assert.That(changedPaths).IsEquivalentTo(new[] { "src/A.cs", "src/NewName.cs", "src/nested/B.cs", "src/nested/Untracked.cs" });
+
             bool invalidCombination = false;
             try { _ = engine.Check(["src/A.cs"], true); } catch (ArgumentException) { invalidCombination = true; }
             await Assert.That(invalidCombination).IsTrue();
@@ -867,107 +860,15 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
-    public async Task ProjectModelExcludesCompileRemovedFilesAndDoesNotDiscoverProjectsAboveRepositoryRoot()
-    {
-        string outer = Path.Combine(Path.GetTempPath(), "hygiene-outer-" + Guid.NewGuid().ToString("N"));
-        string repo = Path.Combine(outer, "repo");
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(outer, "Outside.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await Git(repo, "init", "-q");
-            string project = Path.Combine(repo, "src", "Sample.csproj");
-            await File.WriteAllTextAsync(project, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-                  <ItemGroup><Compile Remove="Excluded.cs" /></ItemGroup>
-                </Project>
-                """);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Included.cs"), "public class Included { }");
-            string excluded = Path.Combine(repo, "src", "Excluded.cs");
-            await File.WriteAllTextAsync(excluded, "public class Excluded { }");
-            var engine = new HygieneEngine(repo);
-
-            CheckResult discovered = engine.Check([], false);
-            await Assert.That(discovered.Findings.Any(f => f.Path == "src/Included.cs")).IsTrue();
-            await Assert.That(discovered.Findings.Any(f => f.Path == "src/Excluded.cs")).IsFalse();
-            bool excludedExplicitlyRejected = false;
-            try { _ = engine.Check([excluded], false); } catch (ProductException) { excludedExplicitlyRejected = true; }
-            await Assert.That(excludedExplicitlyRejected).IsTrue();
-
-            Directory.Delete(Path.Combine(repo, "src"), true);
-            Directory.CreateDirectory(Path.Combine(repo, "src"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Loose.cs"), "public class Loose { }");
-            bool outerProjectRejected = false;
-            try { _ = engine.Check(["src/Loose.cs"], false); } catch (ProductException) { outerProjectRejected = true; }
-            await Assert.That(outerProjectRejected).IsTrue();
-        }
-        finally { DeleteTree(outer); }
-    }
-
-    [Test]
-    [Category("Interop")]
-    public async Task ProjectCompilationUsesProjectReferencesAndConditionalSymbols()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "App"));
-        Directory.CreateDirectory(Path.Combine(repo, "Shared"));
-        Directory.CreateDirectory(Path.Combine(repo, "Generated"));
-        try
-        {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "Shared", "Shared.csproj"), """
-                <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
-                """);
-            await File.WriteAllTextAsync(Path.Combine(repo, "Shared", "Dependency.cs"), "namespace Shared; public class Dependency { }");
-            await File.WriteAllTextAsync(Path.Combine(repo, "Generated", "ProjectGenerated.cs"), "namespace Generated; public interface IProjectGenerated { }");
-            await File.WriteAllTextAsync(Path.Combine(repo, "App", "App.csproj"), """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup><TargetFramework>net11.0</TargetFramework><LangVersion>10.0</LangVersion><DefineConstants>$(DefineConstants);PROJECT_CONTEXT</DefineConstants></PropertyGroup>
-                  <ItemGroup>
-                    <ProjectReference Include="..\Shared\Shared.csproj" />
-                    <Compile Include="..\Generated\ProjectGenerated.cs" Link="Generated\ProjectGenerated.cs" />
-                  </ItemGroup>
-                </Project>
-                """);
-            string source = Path.Combine(repo, "App", "Consumer.cs");
-            await File.WriteAllTextAsync(source, """
-                using Shared;
-                using Generated;
-                #if PROJECT_CONTEXT
-                public class Consumer : Dependency, IProjectGenerated { }
-                #endif
-                """);
-
-            CheckResult result = new HygieneEngine(repo).Check([source], false);
-            await Assert.That(result.Findings.Count(f => f.RuleId == "docs.summary.required" && f.Path == "App/Consumer.cs")).IsEqualTo(1);
-            await Assert.That(result.Findings.Single(f => f.Path == "App/Consumer.cs").Symbol).IsEqualTo("Consumer");
-
-            using var workspace = Microsoft.CodeAnalysis.MSBuild.MSBuildWorkspace.Create();
-            Microsoft.CodeAnalysis.Project project = await workspace.OpenProjectAsync(Path.Combine(repo, "App", "App.csproj"));
-            Microsoft.CodeAnalysis.Compilation compilation = (await project.GetCompilationAsync())!;
-            Microsoft.CodeAnalysis.SyntaxTree targetTree = compilation.SyntaxTrees.Single(t => Path.GetFullPath(t.FilePath).Equals(source, StringComparison.OrdinalIgnoreCase));
-            await Assert.That(((CSharpParseOptions)targetTree.Options).LanguageVersion).IsEqualTo(LanguageVersion.CSharp10);
-            Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax consumer = targetTree.GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax>().Single();
-            Microsoft.CodeAnalysis.ITypeSymbol?[] baseTypes = consumer.BaseList!.Types.Select(t => compilation.GetSemanticModel(targetTree).GetTypeInfo(t.Type).Type).ToArray();
-            await Assert.That(baseTypes.Select(t => t?.ToDisplayString()).Contains("Shared.Dependency")).IsTrue();
-            await Assert.That(baseTypes.Select(t => t?.ToDisplayString()).Contains("Generated.IProjectGenerated")).IsTrue();
-            await Assert.That(baseTypes.All(t => t?.TypeKind != Microsoft.CodeAnalysis.TypeKind.Error)).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task SummaryRuleCoversRequiredSymbolsAndExcludesOtherCategories()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            await ControlledInit(repo);
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), """
                 using System;
                 public class Sample
@@ -986,7 +887,7 @@ public sealed class LifecycleTests
                     public void Documented() { }
                 }
                 """);
-            var result = new HygieneEngine(repo).Check([], false);
+            var result = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false);
             string[] names = result.Findings.Where(f => f.RuleId == "docs.summary.required").Select(f => f.Symbol!).ToArray();
             await Assert.That(names.Any(n => n.Contains("Sample.Sample", StringComparison.Ordinal))).IsTrue();
             await Assert.That(names.Any(n => n.Contains("Missing(", StringComparison.Ordinal))).IsTrue();
@@ -995,7 +896,10 @@ public sealed class LifecycleTests
             await Assert.That(names.Any(n => n.Contains("Event", StringComparison.Ordinal))).IsFalse();
             await Assert.That(names.Any(n => n.Contains("WithAccessor.get", StringComparison.Ordinal) || n.Contains("WithAccessor.set", StringComparison.Ordinal))).IsFalse();
             await Assert.That(names.Any(n => n.Contains("ExplicitImplementation.Explicit", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(names.Any(n => n.Contains("PositionalRecord.Value", StringComparison.Ordinal))).IsFalse();
+            // A public positional record property is a documentation subject: an undocumented parameter is reported by its
+            // property anchor, as the docs.summary.required specification states. Measured on the real SDK with a target
+            // framework, production and this in-memory fixture produce the same anchor (see the SDK interop fixture).
+            await Assert.That(names.Contains("T:Sample.PositionalRecord.Value")).IsTrue();
             await Assert.That(names.Any(n => n.Contains("Documented", StringComparison.Ordinal))).IsFalse();
             await Assert.That(names.Any(n => n.Contains("Local", StringComparison.Ordinal))).IsFalse();
         }
@@ -1085,18 +989,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task IgnoreRejectsSourceChangedSinceTheFindingRun()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string file = Path.Combine(repo, "src", "Sample.cs");
             await File.WriteAllTextAsync(file, "public class Sample { }");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             Finding finding = engine.Check([], false).Findings.Single(f => f.RuleId == "docs.summary.required");
             await File.WriteAllTextAsync(file, "public class Renamed { }");
             bool rejected = false;
