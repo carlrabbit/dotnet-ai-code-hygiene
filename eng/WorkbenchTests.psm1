@@ -59,10 +59,18 @@ function Invoke-WorkbenchTestProject {
     if ($NoBuild) { $arguments += '--no-build' }
     $arguments += @($GlobalArguments)
     if ($filter) { $arguments += @('--treenode-filter', $filter) }
-    Write-Output ("Testing $Project" + $(if ($filter) { " selection $filter" } else { ' (complete project)' }))
-    $lines = @(& dotnet @arguments 2>&1)
+    $scope = if ($filter) { "selection $filter" } else { 'complete project' }
+    Write-Output "Starting $Project ($scope)"
+    # Stream runner output as it is produced; the captured copy is only for the summary checks below.
+    $captured = [Collections.Generic.List[string]]::new()
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    & dotnet @arguments 2>&1 | ForEach-Object { $line = "$_"; $captured.Add($line); Write-Output $line }
     $exit = $LASTEXITCODE
-    $lines | ForEach-Object { Write-Output "$_" }
+    $timer.Stop()
+    Write-Output ("Finished $Project ($scope) in {0:N1}s with exit code {1}" -f $timer.Elapsed.TotalSeconds, $exit)
+    $lines = $captured
+    # Runner exit 8 means the selection matched no tests; report that instead of a generic failure.
+    if ($exit -eq 8) { throw "No tests matched '$(if ($filter) { $filter } else { 'complete project' })' in $Project; the selection is not evidence." }
     if ($exit -ne 0) { throw "Tests for $Project failed with exit code $exit." }
     $text = $lines -join "`n"
     $totals = [regex]::Matches($text, '(?m)^\s*total:\s*(\d+)\s*$')
@@ -110,9 +118,9 @@ function Invoke-WorkbenchToolValidation {
         [string] $Class,
         [string] $Method
     )
+    Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method | Out-Null
     $registry = Get-RegistryDefinition -Root $Root
     $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key -Project $Project -Class $Class -Method $Method
-    Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method | Out-Null
     if ($selection.Build) {
         Write-Output "Building $($selection.Build)"
         $output = @(& dotnet build (Join-Path $Root $selection.Build) -c Release 2>&1)

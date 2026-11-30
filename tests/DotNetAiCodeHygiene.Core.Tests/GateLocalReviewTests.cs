@@ -208,9 +208,11 @@ public sealed class GateLocalReviewTests
     }
 
     [Test]
-    public async Task ExhaustiveReviewMaterializationKeepsMoreThanFiftyThousandObligations()
+    public async Task ExhaustiveReviewMaterializationPagesEverySubjectOnceInPopulationOrder()
     {
-        const int populationSize = 50_001;
+        // Small deterministic population: 41 subjects give three audit pages (20, 20, 1). The 50,000-boundary
+        // scale check lives in ExhaustiveAuditStressTests and is run only by explicit request.
+        const int populationSize = 41;
         ReviewSubject[] subjects = Enumerable.Range(0, populationSize).Select(index => new ReviewSubject(
             "project\0Api.cs\0T:Api" + index,
             "content-" + index,
@@ -222,28 +224,61 @@ public sealed class GateLocalReviewTests
 
         await Assert.That(materialized.Batch.PopulationCount).IsEqualTo(populationSize);
         await Assert.That(materialized.Batch.SampleCount).IsEqualTo(populationSize);
-        await Assert.That(materialized.Batch.Items.Count).IsEqualTo(populationSize);
         await Assert.That(materialized.Tickets.Count).IsEqualTo(0);
-        await Assert.That(materialized.Batch.Items[populationSize - 1].Id).IsEqualTo("RI-" + populationSize);
+        string[] expectedIds = Enumerable.Range(1, populationSize).Select(n => "RI-" + n).ToArray();
+        await Assert.That(materialized.Batch.Items.Select(item => item.Id).SequenceEqual(expectedIds)).IsTrue();
 
         AuditSemanticObligation[] obligations = materialized.Batch.Items.Select(item => new AuditSemanticObligation(
             rule.Id + "/" + item.Id, rule.Id, rule.Version, item.Id, [], item, item.Path)).ToArray();
-        var recorded = new HashSet<string>(StringComparer.Ordinal);
-        int workOrders = 0;
+        // Recorded identities are not a prefix of the population; they must be omitted wherever they sit.
+        var recorded = new HashSet<string>(StringComparer.Ordinal) { obligations[5].ObligationId, obligations[17].ObligationId, obligations[40].ObligationId };
+        var expectedPending = obligations.Where(o => !recorded.Contains(o.ObligationId)).Select(o => o.ObligationId).ToArray();
+
+        var pageSizes = new List<int>();
+        var visited = new List<string>();
         while (true)
         {
             IReadOnlyList<AuditSemanticObligation> page = ReadOnlyAuditEngine.SelectNextObligations(obligations, recorded);
             if (page.Count == 0) { break; }
-            if (page.Count > ReadOnlyAuditEngine.WorkBatchSize) { throw new InvalidOperationException("Synthetic audit work exceeded its batch bound."); }
+            pageSizes.Add(page.Count);
             foreach (AuditSemanticObligation obligation in page)
             {
-                if (!recorded.Add(obligation.ObligationId)) { throw new InvalidOperationException("Synthetic audit work duplicated an obligation."); }
+                visited.Add(obligation.ObligationId);
+                recorded.Add(obligation.ObligationId);
             }
-            workOrders++;
         }
 
+        await Assert.That(pageSizes.SequenceEqual(new[] { 20, 18 })).IsTrue();
+        await Assert.That(visited.SequenceEqual(expectedPending)).IsTrue();
+        await Assert.That(visited.Distinct(StringComparer.Ordinal).Count()).IsEqualTo(expectedPending.Length);
         await Assert.That(recorded.Count).IsEqualTo(populationSize);
-        await Assert.That(workOrders).IsEqualTo((populationSize + ReadOnlyAuditEngine.WorkBatchSize - 1) / ReadOnlyAuditEngine.WorkBatchSize);
+        await Assert.That(ReadOnlyAuditEngine.SelectNextObligations(obligations, recorded).Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ReviewBatchSelectionKeepsPopulationNumberingAndRejectsOutsideIdentities()
+    {
+        const int populationSize = 41;
+        ReviewSubject[] subjects = Enumerable.Range(0, populationSize).Select(index => new ReviewSubject(
+            "project\0Api.cs\0T:Api" + index,
+            "content-" + index,
+            new ReviewItem("", "Api.cs", index + 1, 1, "Api" + index, "Summary", "Api"))).ToArray();
+        Rule rule = new(DocumentationSummaryQualityReviewRuleModule.RuleId, 7, "review-batch", "review-batch", "", true);
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal) { ["Api.cs"] = "public sealed class Api { }" };
+        var questions = new[] { new ReviewQuestion("Q1", "Inspect the contract.") };
+
+        // Selection order deliberately differs from population order; identities keep population numbering.
+        ReviewSubject[] selected = [subjects[39], subjects[0], subjects[25]];
+        ReviewBatchMaterialization materialized = HygieneEngine.BuildReviewBatch("A-SYNTHETIC", rule, 1, subjects, selected, sources,
+            questions, "No automatic escalation.", "frontier", "implementer", createTickets: false);
+        await Assert.That(materialized.Batch.Items.Select(item => item.Id).SequenceEqual(new[] { "RI-40", "RI-1", "RI-26" })).IsTrue();
+        await Assert.That(materialized.Batch.PopulationItems!.Count).IsEqualTo(populationSize);
+        await Assert.That(materialized.Batch.PopulationItems!.Select(item => item.Id).SequenceEqual(Enumerable.Range(1, populationSize).Select(n => "RI-" + n))).IsTrue();
+
+        // A selected subject outside the eligible population is rejected, not silently mapped.
+        ReviewSubject outside = new("project\0Api.cs\0T:Missing", "content-missing", new ReviewItem("", "Api.cs", 1, 1, "Missing", "Summary", "Api"));
+        await Assert.That(() => HygieneEngine.BuildReviewBatch("A-SYNTHETIC", rule, 1, subjects, [outside], sources,
+            questions, "No automatic escalation.", "frontier", "implementer", createTickets: false)).Throws<ProductException>();
     }
 
     [Test]

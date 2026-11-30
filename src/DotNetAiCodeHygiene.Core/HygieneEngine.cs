@@ -286,10 +286,12 @@ public sealed class HygieneEngine
         }
         ReviewItem[] all = ordered.Select((s, i) => CreateItem(s, i, false)).ToArray();
         var ids = ordered.Select((s, i) => (s.Identity, Id: "RI-" + (i + 1))).ToDictionary(x => x.Identity, x => x.Id, StringComparer.Ordinal);
+        // Identity-to-position lookup built once from the ordered, deduplicated population (A4: replaces a per-selection linear scan).
+        var positions = new Dictionary<string, int>(ordered.Length, StringComparer.Ordinal);
+        for (int i = 0; i < ordered.Length; i++) { positions[ordered[i].Identity] = i; }
         ReviewItem[] sample = selectedSubjects.Select(s =>
         {
-            int index = Array.FindIndex(ordered, candidate => candidate.Identity == s.Identity);
-            if (index < 0) { throw new ProductException("A rule selected review work outside its eligible population."); }
+            if (!positions.TryGetValue(s.Identity, out int index)) { throw new ProductException("A rule selected review work outside its eligible population."); }
             var candidate = ordered[index];
             return CreateItem((s, candidate.Identity, candidate.Content, candidate.Item, candidate.ContentFingerprint), index, true);
         }).ToArray();
