@@ -139,3 +139,30 @@ Use focused class/method/category checks through the authoritative scripts durin
 - Reduce in-memory Roslyn cost (for example, a smaller reference set per fixture) before tightening the Unit objective.
 - Split the normalization fixture only if a cheaper bootstrap becomes available without duplicating the real delegation.
 - Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.
+
+### A1 completion evidence (accepted baseline c1e9da2; implementation at the final A1 revision)
+
+The checkpoint note above is historical and is kept as written. Amendment A1 is completed as follows.
+
+**Status: AWAITING HUMAN REVIEW** (implementation on PR #54, not merged; no obligation is blocked, reopened or superseded).
+
+- **Controlled Roslyn (ARCH-01, CORE-03).** `ControlledProjectGraph` builds controlled projects from explicit descriptions: identities, real source and analyzer-configuration documents, project references, preprocessor symbols, nullable setting and a named reference set. `ControlledReferences` loads a small framework set, or the ASP.NET Core set, from the installed reference packs of the running runtime, once per process.
+- **Serializer discrepancy (CORE-03).** The cause is the fixture's `FrameworkReference Microsoft.AspNetCore.App`, which the earlier controlled description did not state. A probe compared the real SDK project with the controlled graph; the diagnostics and the four boundary subjects were identical once the ASP.NET set was stated. The original explanation (ASP.NET references alone, and a missing annotations reference) was corrected by this probe.
+- **M0025 migrations (CORE-03).** `M0025ArchitectureRuleTests`, `M0025RelationshipAcceptanceTests`, `M0025TestDocumentationRuleTests` and `M0025BehaviorRuleTests` run as Unit on explicit project graphs. The relationship class adds a missing-reference negative edge.
+- **SDK consolidation (CORE-02, INT-01).** `M0005SdkEffectiveInteropTests` is removed; its top-level element, warning-promotion and StyleCop deduplication cases run as Unit on supplied effective facts and real files. The shared SDK fixture gained central package and path-analyzer items, and `EvaluationAdapterReportsCentralPackageAndPathAnalyzerDefinitions` verifies them through `MSBuildEvaluationAdapter`.
+- **Normalization (INT-01, CLI-01).** `CliNormalizationInteropTests` runs one real Autoformat normalize pass on one small committed SDK project, with the protected native suppression, eligible adjacent rewrite, unchanged neighbour, exact changed path, and unchanged HEAD and index. Argument forwarding is Unit (`CliFormatterForwardingUnitTests`); unknown-path rejection is Autoformat's target resolution (`RewriteEngineRoutingUnitTests`).
+- **Gate (GATE-01).** `GateTests` writes the profile in-process with controlled evaluation and runs one built CLI check on a targeted, independently known review item; no CLI bootstrap or normalization runs in setup.
+- **Checkpoint (ARCH-01).** `GitInteropTests.CheckpointFactsAreRereadAfterRealIndexAndHeadChanges` rereads HEAD and the staged identity from a real repository after real index and HEAD changes.
+
+**Commands and results (this executor).**
+- Complete routine run, `eng/hygiene/validate.ps1` unfiltered, Stress excluded, at the final A1 revision: Core 116 passed (111.0 s runner); CLI 47 passed (57.0 s runner); wall 3 m 04.6 s; exit 0.
+- Focused class runs during A1 each passed through the authoritative script: `M0025ArchitectureRuleTests`, `M0025RelationshipAcceptanceTests`, `M0025TestDocumentationRuleTests`, `M0025BehaviorRuleTests`, `M0005EvidenceTests`, `SdkInteropTests`, `GitInteropTests`, `CliNormalizationInteropTests` (45.9 s), `GateTests` (34.4 s), `CliFormatterForwardingUnitTests`, `RewriteEngineRoutingUnitTests`.
+- Reference baselines reused, not rerun: cc8e741 Core 414.6 s and CLI 399.9 s wrapper; checkpoint 1f40110 Core 237.0 s and CLI 294.9 s wrapper.
+
+**Deviations and limitations (performance objectives are advisory; architectural obligations are met).**
+- The Unit objective of 30 s and the Interop plus Gate objective of 60 s are not met. The Interop SDK fixture (one bootstrap and project load) and the normalization fixture (one real Autoformat pass) together exceed 60 s.
+- Real SDK acquisition remains separate for project-reference semantics that the controlled provider deliberately does not model; the shared SDK fixture verifies the real evaluation contract once.
+
+**Follow-up recommendations.**
+- Reduce the cost of the shared SDK fixture bootstrap if a cheaper project-load contract can verify the same adapter facts.
+- Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.

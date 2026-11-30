@@ -13,6 +13,7 @@
     <!-- One controlled-dependency fixture shared with the Core Unit tests; linked, not copied. -->
     <Compile Include="..\DotNetAiCodeHygiene.Core.Tests\ControlledDependencies.cs" Link="Support\ControlledDependencies.cs" />
     <Compile Include="..\DotNetAiCodeHygiene.Core.Tests\ScriptedRepository.cs" Link="Support\ScriptedRepository.cs" />
+    <Compile Include="..\DotNetAiCodeHygiene.Core.Tests\ControlledProjects.cs" Link="Support\ControlledProjects.cs" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="CliAssemblyPath" Value="$(CliAssemblyPath)" />

@@ -86,6 +86,39 @@ public sealed class GitInteropTests
         finally { DeleteTree(repo); }
     }
 
+    /// <summary>
+    /// Checkpoint reread through the real adapter: HEAD and the staged identity are read again after a real index change and a
+    /// real commit. The autonomous checkpoint depends on these facts being live, not captured once at the start of a run.
+    /// </summary>
+    [Test]
+    public async Task CheckpointFactsAreRereadAfterRealIndexAndHeadChanges()
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-git-reread-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(repo);
+        try
+        {
+            Git(repo, "init", "-q", "-b", "main");
+            Git(repo, "config", "user.email", "fixture@example.invalid");
+            Git(repo, "config", "user.name", "Git Interop");
+            await File.WriteAllTextAsync(Path.Combine(repo, "Api.cs"), "public class Api { }\n");
+            Git(repo, "add", "-A");
+            Git(repo, "commit", "-q", "-m", "checkpoint");
+            RepositoryBoundary boundary = GitRepositoryAdapter.For(ExternalCommandAdapters.Git, repo);
+            string head = boundary.Head();
+            await Assert.That(boundary.StagedIdentity()).IsEmpty();
+
+            await File.WriteAllTextAsync(Path.Combine(repo, "Api.cs"), "public class Api { public int Value => 1; }\n");
+            Git(repo, "add", "Api.cs");
+            await Assert.That(boundary.StagedIdentity()).IsNotEmpty();
+            await Assert.That(boundary.Head()).IsEqualTo(head);
+
+            Git(repo, "commit", "-q", "-m", "staged change");
+            await Assert.That(boundary.Head()).IsNotEqualTo(head);
+            await Assert.That(boundary.StagedIdentity()).IsEmpty();
+        }
+        finally { DeleteTree(repo); }
+    }
+
     private static int GitExitCode(string directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

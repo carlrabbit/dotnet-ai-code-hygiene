@@ -6,7 +6,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 public sealed class M0025ArchitectureRuleTests
 {
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task ArchitectureRulesDiscoverTheirMechanicalSignalsIndependently()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-architecture-" + Guid.NewGuid().ToString("N"));
@@ -20,14 +20,17 @@ public sealed class M0025ArchitectureRuleTests
             await File.WriteAllTextAsync(Path.Combine(provider, "Service.cs"), "namespace Provider; public interface IService { string Get(); } public sealed class Service : IService { public string Get() => \"ok\"; }");
             await File.WriteAllTextAsync(Path.Combine(consumer, "Consumer.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Provider\\Provider.csproj\" /></ItemGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(consumer, "Fixture.cs"), Fixture);
+            var graph = ControlledProjectGraph.Dependencies(
+                new ControlledProject(Path.Combine(provider, "Provider.csproj"), [Path.Combine(provider, "Service.cs")], [], []),
+                new ControlledProject(Path.Combine(consumer, "Consumer.csproj"), [Path.Combine(consumer, "Fixture.cs")], [Path.Combine(provider, "Provider.csproj")], []));
 
-            IReadOnlyList<ReviewSubject> abstractions = GetPopulation(repository, new AbstractionNecessityReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> forwarding = GetPopulation(repository, new IndirectionValueReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> cohesion = GetPopulation(repository, new ResponsibilityCohesionReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> boundaries = GetPopulation(repository, new BoundaryOwnershipReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> authority = GetPopulation(repository, new AuthorityUniquenessReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> lifetimes = GetPopulation(repository, new LifecycleBindingReviewRuleModule(), HygieneDependencies.Production);
-            IReadOnlyList<ReviewSubject> mechanisms = GetPopulation(repository, new MechanismExplicitnessReviewRuleModule(), HygieneDependencies.Production);
+            IReadOnlyList<ReviewSubject> abstractions = GetPopulation(repository, new AbstractionNecessityReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> forwarding = GetPopulation(repository, new IndirectionValueReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> cohesion = GetPopulation(repository, new ResponsibilityCohesionReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> boundaries = GetPopulation(repository, new BoundaryOwnershipReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> authority = GetPopulation(repository, new AuthorityUniquenessReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> lifetimes = GetPopulation(repository, new LifecycleBindingReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> mechanisms = GetPopulation(repository, new MechanismExplicitnessReviewRuleModule(), graph);
 
             await Assert.That(abstractions.Any(x => x.Item.Symbol.Contains("IStore", StringComparison.Ordinal))).IsTrue();
             await Assert.That(abstractions.Any(x => x.Item.Symbol.Contains("CreateStore", StringComparison.Ordinal))).IsTrue();

@@ -502,4 +502,97 @@ public sealed class M0005EvidenceTests
             Directory.Delete(path, recursive: true);
         }
     }
+
+    [Test]
+    public async Task EC05TopLevelSdkElementProjectParticipatesInProfileAnalysis()
+    {
+        string repo = await NewProfileRepo();
+        try
+        {
+            string source = Path.Combine(repo, "src");
+            Directory.CreateDirectory(source);
+            await File.WriteAllTextAsync(Path.Combine(source, "App.csproj"), "<Project><Sdk Name=\"Microsoft.NET.Sdk\" /><PropertyGroup><TargetFramework>net11.0</TargetFramework><AnalysisLevel>10</AnalysisLevel><EnableNETAnalyzers>false</EnableNETAnalyzers><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"Api.cs\" /><PackageReference Include=\"StyleCop.Analyzers\" /></ItemGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(source, "Api.cs"), "public class Api { }\n");
+            await File.WriteAllTextAsync(Path.Combine(source, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
+
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, SuppliedFacts(repo, new Dictionary<string, string>(), [Path.Combine(repo, "src", "Api.cs")])).Analyze();
+
+            foreach (string setting in new[] { "AnalysisLevel", "EnableNETAnalyzers", "EnforceCodeStyleInBuild" })
+            {
+                await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/App.csproj" && f.Message.Contains(setting, StringComparison.Ordinal))).IsTrue();
+            }
+            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
+            await Assert.That(findings.Any(f => f.RuleId == "profile.stylecop.prohibited" && f.Path == "src/App.csproj")).IsTrue();
+        }
+        finally { DeleteTree(repo); }
+    }
+
+    [Test]
+    public async Task EC05EffectiveImportedMsbuildPropertiesAndWarningPromotionAreReported()
+    {
+        string repo = await NewProfileRepo();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Directory.Build.targets"), "<Project><PropertyGroup><AnalysisLevel>10</AnalysisLevel><EnableNETAnalyzers>false</EnableNETAnalyzers><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><TreatWarningsAsErrors>true</TreatWarningsAsErrors><WarningsAsErrors>CS0168</WarningsAsErrors></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, SuppliedFacts(repo, new Dictionary<string, string> { ["EnableNETAnalyzers"] = "false" }, [Path.Combine(repo, "src", "Api.cs")])).Analyze();
+            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/App.csproj" && f.Message.Contains("AnalysisLevel", StringComparison.Ordinal))).IsTrue();
+            foreach (string setting in new[] { "TreatWarningsAsErrors", "WarningsAsErrors" })
+            {
+                await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/Directory.Build.targets" && f.Message.Contains(setting, StringComparison.Ordinal))).IsTrue();
+            }
+            await Assert.That(findings.Any(f => f.Path == "src/App.csproj" && f.Message.Contains("EnableNETAnalyzers", StringComparison.Ordinal))).IsTrue();
+            await Assert.That(findings.Any(f => f.Path == "src/App.csproj" && f.Message.Contains("EnforceCodeStyleInBuild", StringComparison.Ordinal))).IsTrue();
+        }
+        finally { DeleteTree(repo); }
+    }
+
+    [Test]
+    public async Task EC09PackageCentralAndPathAnalyzerInputsAreDetectedWithoutDuplicateSourceFindings()
+    {
+        string repo = await NewProfileRepo(withProject: true);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "lib"));
+            await File.WriteAllTextAsync(Path.Combine(repo, "Directory.Packages.props"), "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include=\"StyleCop.Analyzers\" Version=\"1.2.0\" /></ItemGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"StyleCop.Analyzers\" /><Analyzer Include=\"../lib/StyleCop.Analyzers.Custom.dll\" /></ItemGroup></Project>");
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, CentralFacts(repo)).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
+            await Assert.That(findings.Count(f => f.Path == "src/App.csproj")).IsEqualTo(1);
+            await Assert.That(findings.Count(f => f.Path == "Directory.Packages.props")).IsEqualTo(1);
+        }
+        finally { DeleteTree(repo); }
+    }
+
+
+    /// <summary>
+    /// Supplied effective facts: the test states each evaluated property and the items with their defining files. Real SDK
+    /// evaluation of the same contract is verified once by SdkInteropTests through the production adapter.
+    /// </summary>
+    private static ProjectEvaluator SuppliedFacts(string root, IReadOnlyDictionary<string, string> properties, IReadOnlyList<string> compileFiles,
+        IReadOnlyDictionary<string, IReadOnlyList<EvaluatedItem>>? extraItems = null) =>
+        (project, configuration) =>
+        {
+            string defining = Path.GetFullPath(project);
+            var items = new Dictionary<string, IReadOnlyList<EvaluatedItem>>(StringComparer.Ordinal)
+            {
+                ["Compile"] = compileFiles.Select(file => new EvaluatedItem(Path.GetRelativePath(root, file), Path.GetFullPath(file), defining)).ToArray(),
+            };
+            if (extraItems is not null)
+            {
+                foreach ((string name, IReadOnlyList<EvaluatedItem> value) in extraItems) { items[name] = value; }
+            }
+            return new EffectiveEvaluation(properties, items);
+        };
+
+    /// <summary>Central package management with a StyleCop reference defined by the project and its version defined by the central props file.</summary>
+    private static ProjectEvaluator CentralFacts(string root) => SuppliedFacts(root,
+        new Dictionary<string, string> { ["ManagePackageVersionsCentrally"] = "true" },
+        [Path.Combine(root, "src", "Api.cs")],
+        new Dictionary<string, IReadOnlyList<EvaluatedItem>>
+        {
+            ["PackageReference"] = [new EvaluatedItem("StyleCop.Analyzers", Path.GetFullPath(Path.Combine(root, "src", "App.csproj")), Path.GetFullPath(Path.Combine(root, "src", "App.csproj")))],
+            ["PackageVersion"] = [new EvaluatedItem("StyleCop.Analyzers", Path.GetFullPath(Path.Combine(root, "Directory.Packages.props")), Path.GetFullPath(Path.Combine(root, "Directory.Packages.props")))],
+        });
 }

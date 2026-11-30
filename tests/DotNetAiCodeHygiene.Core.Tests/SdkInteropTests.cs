@@ -103,6 +103,28 @@ public sealed class SdkInteropTests
         await Assert.That(summaries.Contains("T:App.PositionalRecord.Value")).IsTrue();
     }
 
+
+    /// <summary>
+    /// The production evaluation adapter reports the central package and path-analyzer metadata of the shared project: the
+    /// PackageReference and Analyzer items are defined by the project file, the PackageVersion by the central props file.
+    /// </summary>
+    [Test]
+    public async Task EvaluationAdapterReportsCentralPackageAndPathAnalyzerDefinitions()
+    {
+        SdkFixture sdk = await Fixture.Value;
+        string project = Path.Combine(sdk.Root, "src", "App", "App.csproj");
+        EffectiveEvaluation evaluation = MSBuildEvaluationAdapter.For(ExternalCommandAdapters.MSBuild, sdk.Root)(project, "Release");
+
+        await Assert.That(evaluation.Property("ManagePackageVersionsCentrally")).IsEqualTo("true");
+        EvaluatedItem reference = evaluation.Item("PackageReference").Single(item => item.Identity == "Example.Package");
+        await Assert.That(Path.GetFileName(reference.DefiningProjectFullPath)).IsEqualTo("App.csproj");
+        EvaluatedItem version = evaluation.Item("PackageVersion").Single(item => item.Identity == "Example.Package");
+        await Assert.That(Path.GetFileName(version.DefiningProjectFullPath)).IsEqualTo("Directory.Packages.props");
+        EvaluatedItem analyzer = evaluation.Item("Analyzer").Single(item => item.FullPath.EndsWith(Path.Combine("Analyzers", "Fixture.Analyzer.dll"), StringComparison.Ordinal));
+        await Assert.That(analyzer.FullPath.EndsWith(Path.Combine("Analyzers", "Fixture.Analyzer.dll"), StringComparison.Ordinal)).IsTrue();
+        await Assert.That(evaluation.Item("Compile").Any(item => Path.GetFileName(item.FullPath) == "Included.cs")).IsTrue();
+        await Assert.That(evaluation.Item("Compile").Any(item => Path.GetFileName(item.FullPath) == "Excluded.cs")).IsFalse();
+    }
     private static JsonElement Evaluate(string root, string project, string configuration)
     {
         ExternalCommandResult result = HygieneDependencies.Production.Evaluate(root,
@@ -155,6 +177,8 @@ public sealed class SdkInteropTests
                   <PropertyGroup><TargetFramework>net11.0</TargetFramework><LangVersion>10.0</LangVersion><DefineConstants>$(DefineConstants);PROJECT_CONTEXT</DefineConstants></PropertyGroup>
                   <ItemGroup>
                     <ProjectReference Include="..\Shared\Shared.csproj" />
+                    <PackageReference Include="Example.Package" />
+                    <Analyzer Include="..\Analyzers\Fixture.Analyzer.dll" />
                     <Compile Include="..\Generated\ProjectGenerated.cs" Link="Generated\ProjectGenerated.cs" />
                     <Compile Remove="Excluded.cs" />
                   </ItemGroup>
@@ -172,6 +196,12 @@ public sealed class SdkInteropTests
                 #endif
                 """);
 
+            File.WriteAllText(Path.Combine(root, "Directory.Packages.props"), """
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <ItemGroup><PackageVersion Include="Example.Package" Version="1.0.0" /></ItemGroup>
+                </Project>
+                """);
             new ProfileManager(root).Bootstrap();
             return Task.FromResult(new SdkFixture(root, outer));
         }

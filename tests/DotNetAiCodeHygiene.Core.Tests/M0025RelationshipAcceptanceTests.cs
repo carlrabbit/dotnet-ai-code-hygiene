@@ -6,7 +6,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 public sealed class M0025RelationshipAcceptanceTests
 {
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task AcceptedProductionTestRelationshipInvalidatesWhenLateAssertionChanges()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-real-test-fingerprint-" + Guid.NewGuid().ToString("N"));
@@ -21,8 +21,11 @@ public sealed class M0025RelationshipAcceptanceTests
             await File.WriteAllTextAsync(Path.Combine(repository, "Production", "Product.cs"), production);
             await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Production\\Production.csproj\" /></ItemGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "ContractTests.cs"), testSource);
+            var graph = ControlledProjectGraph.Dependencies(
+                new ControlledProject(Path.Combine(repository, "Production", "Production.csproj"), [Path.Combine(repository, "Production", "Product.cs")], [], []),
+                new ControlledProject(Path.Combine(repository, "Tests", "Tests.csproj"), [Path.Combine(repository, "Tests", "ContractTests.cs")], [Path.Combine(repository, "Production", "Production.csproj")], []));
 
-            ReviewSubject[] first = SelectCoverage(repository, HygieneDependencies.Production).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
+            ReviewSubject[] first = SelectCoverage(repository, graph).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
                 subject.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).ToArray();
             await Assert.That(first.Length).IsEqualTo(1);
             await Assert.That(first[0].RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).IsTrue();
@@ -31,11 +34,11 @@ public sealed class M0025RelationshipAcceptanceTests
             initialStore.Commit();
 
             await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "ContractTests.cs"), testSource + "public sealed class Unrelated { public void Change() { int value = 3; } }\n");
-            await Assert.That(SelectCoverage(repository, HygieneDependencies.Production).Count(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
+            await Assert.That(SelectCoverage(repository, graph).Count(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
                 subject.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference"))).IsEqualTo(0);
 
             await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "ContractTests.cs"), ContractTestSource("Assert.Equal(41, result); // MATERIAL_ASSERTION"));
-            ReviewSubject[] afterMaterialEdit = SelectCoverage(repository, HygieneDependencies.Production).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
+            ReviewSubject[] afterMaterialEdit = SelectCoverage(repository, graph).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
                 subject.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).ToArray();
             await Assert.That(afterMaterialEdit.Length).IsEqualTo(1);
             await Assert.That(afterMaterialEdit[0].RelatedEvidenceFingerprint).IsNotEqualTo(first[0].RelatedEvidenceFingerprint);
@@ -43,7 +46,7 @@ public sealed class M0025RelationshipAcceptanceTests
             await Assert.That(secondStore.AcceptTicket(afterMaterialEdit[0].GateTicket!)).IsTrue();
             secondStore.Commit();
             await File.WriteAllTextAsync(Path.Combine(repository, "Production", "Product.cs"), "namespace Fixture; public sealed class Product { public int ChangedBehavior() => 43; }\n");
-            ReviewSubject[] afterPrimaryEdit = SelectCoverage(repository, HygieneDependencies.Production).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
+            ReviewSubject[] afterPrimaryEdit = SelectCoverage(repository, graph).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
                 subject.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).ToArray();
             await Assert.That(afterPrimaryEdit.Length).IsEqualTo(1);
         }
@@ -158,4 +161,34 @@ public sealed class M0025RelationshipAcceptanceTests
             {
         """ + string.Concat(Enumerable.Range(0, 20).Select(index => $"            int unrelated{index} = {index};\n")) +
             "            int result = new Fixture.Product().ChangedBehavior();\n            " + assertion + "\n        }\n    }\n";
+
+    /// <summary>
+    /// The negative edge: the same production symbol and test source, but the test project does not reference the production project.
+    /// The compiler cannot bind the production type from the test, so no direct exact-symbol relationship may be reported.
+    /// </summary>
+    [Test]
+    [Category("Unit")]
+    public async Task MissingProjectReferenceDoesNotRelateTheTestToTheProductionSymbol()
+    {
+        string repository = ControlledDependencies.CreateRepository("hygiene-m0025-missing-edge");
+        Directory.CreateDirectory(Path.Combine(repository, "Production"));
+        Directory.CreateDirectory(Path.Combine(repository, "Tests"));
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(repository, "Production", "Product.cs"), "namespace Fixture; public sealed class Product { public int ChangedBehavior() => 42; }\n");
+            await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "ContractTests.cs"), ContractTestSource("Assert.Equal(42, result); // MATERIAL_ASSERTION"));
+            var graph = ControlledProjectGraph.Dependencies(
+                new ControlledProject(Path.Combine(repository, "Production", "Production.csproj"), [Path.Combine(repository, "Production", "Product.cs")], [], []),
+                new ControlledProject(Path.Combine(repository, "Tests", "Tests.csproj"), [Path.Combine(repository, "Tests", "ContractTests.cs")], [], []));
+
+            ReviewSubject[] related = SelectCoverage(repository, graph).Where(subject => subject.Item.Path == "Production/Product.cs" && subject.Item.Symbol.Contains("ChangedBehavior", StringComparison.Ordinal) &&
+                subject.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).ToArray();
+            await Assert.That(related.Length).IsEqualTo(0);
+        }
+        finally
+        {
+            foreach (string file in Directory.EnumerateFiles(repository, "*", SearchOption.AllDirectories)) { File.SetAttributes(file, FileAttributes.Normal); }
+            Directory.Delete(repository, recursive: true);
+        }
+    }
 }

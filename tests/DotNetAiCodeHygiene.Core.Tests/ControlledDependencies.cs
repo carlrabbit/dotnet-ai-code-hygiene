@@ -118,7 +118,7 @@ internal static class ControlledDependencies
         string projectDirectory = Path.GetDirectoryName(projectFile)!;
         ProjectInfo info = ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(), Path.GetFileNameWithoutExtension(projectFile),
             Path.GetFileNameWithoutExtension(projectFile), LanguageNames.CSharp, filePath: projectFile,
-            compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary), metadataReferences: TrustedReferences);
+            compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary), metadataReferences: ControlledReferences.For(ControlledReferenceSet.Framework));
         Project project = workspace.AddProject(info);
         foreach (string file in Directory.EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories)
                      .Where(IsFixtureContent)
@@ -140,14 +140,6 @@ internal static class ControlledDependencies
         return workspace.CurrentSolution.GetProject(project.Id)!;
     }
 
-    /// <summary>
-    /// The runtime's trusted platform assemblies, loaded once per test process: metadata references are immutable, so
-    /// sharing them keeps each controlled workspace cheap without sharing any mutable project state.
-    /// </summary>
-    private static readonly MetadataReference[] TrustedReferences = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "")
-        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-        .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
-        .ToArray();
 
     private static bool IsFixtureContent(string path) =>
         !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or ".git" or ".hygiene");
