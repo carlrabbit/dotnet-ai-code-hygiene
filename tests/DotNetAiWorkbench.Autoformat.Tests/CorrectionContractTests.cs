@@ -335,9 +335,9 @@ public sealed class CorrectionContractTests
                     Action act = () => { Work(); };
                     var items = new int[4];
                     items[0] = value;
-                    Configure(value, a, b);
+                    Configure(a, "text", b > 0);
                     Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
-                    Console.WriteLine(value, /* keep this note */ a, b);
+                    Console.WriteLine(Describe(value, /* keep this note */ a, b));
             #if DEBUG
                     Work();
             #endif
@@ -347,6 +347,7 @@ public sealed class CorrectionContractTests
 
                 private static void Configure(int first, string second, bool third) { }
                 private static string Serialize(object payload, int value) => "";
+                private static string Describe(int first, int second, int third) => "";
                 private static void Work() { }
             }
 
@@ -389,11 +390,11 @@ public sealed class CorrectionContractTests
             // vertical argument list and the anonymous object's anchor-relative braces and members.
             await Assert.That(text).Contains("        Console.WriteLine(\n            Serialize(\n                new\n                {\n                    status = \"report-complete\",\n");
             await Assert.That(text).Contains("                },\n                value\n            )\n        );");
-            await Assert.That(text).Contains("#if DEBUG");
-            await Assert.That(text).Contains("Console.WriteLine(value, /* keep this note */ a, b);");
-            await Assert.That(text).Contains("/* keep this note */");
-            await Assert.That(text).Contains("#if DEBUG");
-            await Assert.That(text).Contains("// autoformat:retain readability.visual-block -- keep this adjacent statement");
+            // Protected layout, exactly as the SDK and final layout leave it: the comment stays inside its argument list, the
+            // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
+            // with no blank line inserted at the boundary.
+            await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ a, b));\n");
+            await Assert.That(text).Contains("        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");
