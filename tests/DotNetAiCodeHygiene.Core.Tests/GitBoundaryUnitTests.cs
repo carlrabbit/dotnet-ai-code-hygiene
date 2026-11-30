@@ -12,6 +12,39 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 public sealed class GitBoundaryUnitTests
 {
     [Test]
+    public async Task TargetsAndChangedLinesFollowTypedRepositoryFacts()
+    {
+        string root = NewDirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src"));
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "New.cs"), "public class New { }\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "Old.cs"), "public class Old\n{\n    public void Changed() { }\n}\n");
+            string head = new string('1', 40);
+            var facts = new RepositoryBoundary(
+                Head: () => head,
+                Status: () => [new RepositoryPathStatus("src/New.cs", IsUntracked: true, IsDeleted: false),
+                    new RepositoryPathStatus("src/Old.cs", IsUntracked: false, IsDeleted: false),
+                    new RepositoryPathStatus("src/Gone.cs", IsUntracked: false, IsDeleted: true)],
+                MergeBase: reference => throw new ProductException("unexpected merge base " + reference),
+                PathsChangedSince: _ => [],
+                Hunks: (reference, relative) => reference == head && relative == "src/Old.cs" ? [new ChangedHunk(3, 1)] : throw new InvalidOperationException("unexpected hunk request"));
+            using var session = new RepositorySession(root, ControlledDependencies.TypedFacts(facts));
+
+            // Deleted status entries never become targets; the untracked and modified .cs files do.
+            string[] targets = session.ResolveTargets([], changed: true);
+            await Assert.That(targets).IsEquivalentTo([Path.Combine(root, "src", "New.cs"), Path.Combine(root, "src", "Old.cs")]);
+
+            // The modified line of Old.cs is the third line of the typed hunk; the untracked file is fully changed.
+            Dictionary<string, HashSet<int>> lines = session.ChangedLineNumbers(["src/Old.cs", "src/New.cs"], true, null);
+            await Assert.That(lines["src/Old.cs"].Order().ToArray()).IsEquivalentTo(new[] { 3 });
+            await Assert.That(lines["src/New.cs"].Order().ToArray()).IsEquivalentTo(new[] { 1 });
+            await Assert.That(session.HeadId()).IsEqualTo(head);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
     public async Task UnbornHeadIsReportedDistinctlyFromMissingGitAndInvalidRef()
     {
         string root = NewDirectory();

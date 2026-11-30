@@ -5,7 +5,10 @@ namespace DotNetAiCodeHygiene.Core;
 /// the real Git, MSBuild evaluation and SDK project adapters; unit tests supply controlled outcomes or in-memory projects
 /// while running the same product logic. Nothing here is global or environment-selected.
 /// </summary>
-internal sealed record HygieneDependencies(GitCommandRunner Git, MSBuildEvaluationRunner Evaluate, ProjectAcquisition Projects)
+internal sealed record HygieneDependencies(GitCommandRunner Git, MSBuildEvaluationRunner Evaluate, ProjectAcquisition Projects, Func<string, RepositoryBoundary>? Repository = null)
 {
     internal static readonly HygieneDependencies Production = new(ExternalCommandAdapters.Git, ExternalCommandAdapters.MSBuild, ProjectAcquisition.Sdk);
+
+    /// <summary>Typed repository facts for one repository root: supplied directly by controlled tests, otherwise the real Git adapter.</summary>
+    internal RepositoryBoundary RepositoryFor(string root) => Repository?.Invoke(root) ?? GitRepositoryAdapter.For(Git, root);
 }

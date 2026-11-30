@@ -35,6 +35,14 @@ internal static class ControlledDependencies
 
     internal static HygieneDependencies WithGit(GitCommandRunner git) => new(git, FailOnSdkEvaluation, InMemoryProjects);
 
+    /// <summary>
+    /// Independently specified typed repository facts for product tests. No Git command runs: the Git runner throws if
+    /// anything asks it for a process, and the SDK boundary fails as in other Unit fixtures.
+    /// </summary>
+    internal static HygieneDependencies TypedFacts(RepositoryBoundary facts) =>
+        new(static (_, _) => throw new InvalidOperationException("Unexpected Git process in a typed-facts Unit test."),
+            FailOnSdkEvaluation, InMemoryProjects, _ => facts);
+
     private static ExternalCommandResult BootstrappedEvaluation(string workingDirectory, IReadOnlyList<string> arguments)
     {
         string projectDirectory = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(workingDirectory, arguments[0])))!;

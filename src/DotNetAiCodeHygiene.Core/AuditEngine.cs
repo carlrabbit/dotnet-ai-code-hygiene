@@ -28,7 +28,7 @@ public sealed class ReadOnlyAuditEngine
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
     private readonly HygieneEngine hygiene;
     private readonly string root;
-    private readonly GitCommandRunner git;
+    private readonly HygieneDependencies dependencies;
 
     public ReadOnlyAuditEngine(string? cwd = null) : this(cwd, HygieneDependencies.Production) { }
 
@@ -36,7 +36,7 @@ public sealed class ReadOnlyAuditEngine
     {
         hygiene = new HygieneEngine(cwd, null, null, dependencies);
         root = hygiene.Root;
-        git = dependencies.Git;
+        this.dependencies = dependencies;
     }
 
     public string Start(string? reportDirectory = null, string? toolVersion = null)
@@ -480,8 +480,8 @@ public sealed class ReadOnlyAuditEngine
     {
         try
         {
-            ExternalCommandResult result = git(root, ["rev-parse", "--verify", "HEAD"]);
-            return result.ExitCode == 0 ? result.StandardOutput.Trim() : "unavailable";
+            string head = dependencies.RepositoryFor(root).Head();
+            return head == "UNBORN" ? "unavailable" : head;
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "unavailable"; }
     }
@@ -489,8 +489,7 @@ public sealed class ReadOnlyAuditEngine
     {
         try
         {
-            ExternalCommandResult result = git(root, ["status", "--porcelain=v1", "--untracked-files=all"]);
-            return result.ExitCode == 0 ? result.StandardOutput.Length == 0 ? "clean" : "dirty" : "unavailable";
+            return dependencies.RepositoryFor(root).Status().Count == 0 ? "clean" : "dirty";
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "unavailable"; }
     }
