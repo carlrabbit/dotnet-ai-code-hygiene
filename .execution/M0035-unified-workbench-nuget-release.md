@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0035
 
 **Milestone:** docs/milestones/M0035-unified-workbench-nuget-release.md
-**Updated:** 2026-11-30 (planning amendment A3; prior evidence at `cb7d2d0`)
+**Updated:** 2026-11-30 (planning amendment A4; prior A2 evidence at `cb7d2d0`)
 
 ## Planned obligations
 
@@ -34,6 +34,8 @@ Evidence is recorded at the source commit `cb7d2d0` unless stated otherwise. The
 
 | A3 (2026-11-30) | Retired development receipts and source-input lists; refined VAL-01 to require authoritative runner-independent selection and shared test execution; exact-commit publication and exact qualification set. All 15 IDs retained. |
 
+| A4 (2026-11-30) | Separate explicit Stress execution from routine gates, preserve cheap pagination/materialization regression, repair indexed lookup, expose live test execution/timing. Refines VAL-01, TEST-01, DOC-01; A3 reopened rows remain. Broad interop redesign deferred to separate project-local planning; guide unchanged. |
+
 ## Completion accounting
 
-Prior A2 disposition: COMPLETE at `cb7d2d0` for the then-effective local scope. A3 reopens ART-01, QUAL-01, PUB-01, VAL-01, TEST-01 and DOC-01; overall completion is pending A3 correction. All other outcomes retain prior evidence subject to material change. Final qualification uses one real prerelease candidate and focused checks with prior stable evidence as specified in A3.
+Prior A2 disposition: COMPLETE at `cb7d2d0` for the then-effective local scope. A3 reopens ART-01, QUAL-01, PUB-01, VAL-01, TEST-01 and DOC-01; overall completion is pending A3 correction. All other outcomes retain prior evidence subject to material change. Final qualification uses one real prerelease candidate and focused checks with prior stable evidence as specified in A3/A4. A4 additionally requires explicit Stress separation and live routine execution evidence.
