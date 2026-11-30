@@ -131,3 +131,9 @@ Source-output commits: workbench `0f16b59` (tree `f6803784…`); yadg `1e677ec` 
 The tool's own notices remain. They are emitted by both layout passes, so they overcount and are not used as the metric here. The remaining long lines are those with no supported syntax boundary, such as long string literals and single long names.
 
 **Owner-flagged shapes.** In the corrected workbench output, `GateLocalReview.AcceptedBeforeThisGate` is `observations.Any(` on its own line, with each `&&` operand continued one level deeper than the call line, as A2 specifies. The owner's other examples were not individually re-audited in this pass; they are for owner review.
+
+## A2 correction round 2 — status (2026-11-30)
+
+- Corrections implemented in the implementation branch: top-level `var` scope; missing mandatory effective settings rejected behind a nested `root = true`; argument-list wrapping measured on the invocation head; anonymous-object expansion left to the SDK; overlong-line notices reported once per file from final bytes; the real-SDK fixture corrected to a committed clean-checkpoint input.
+- SDK capability record (representative input, effective-option delta, both outputs): `docs/research/M0034-a2-sdk-capability-record.md`.
+- **Experimental regeneration is deferred.** The owner sequenced the next full regeneration after this round is accepted. The corrected generations already in PR #49 (`d4564d9`) and PR #26 (`ceeb5d3`) were produced by revision `91a8d45`. Neither contains output from round 2. Their PR descriptions now say so. CORR-07 is pending the final regeneration and is not waived.
