@@ -9,8 +9,6 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ReleaseCommon.psm1')
 
 $script:PushOperation = $null
-# Source inputs whose unchanged state lets publication run from a documentation-only descendant of the candidate commit.
-$script:ReleaseInputPaths = @('Directory.Build.props', 'DotNetAiWorkbench.slnx', 'global.json', 'src', 'tests', 'eng')
 
 function Set-WorkbenchPublicationPushOperation {
     <#
@@ -65,19 +63,16 @@ function Get-FeedIdentity {
 
 function Assert-PublicationSourceAuthority {
     <#
-    Publication consumes only a candidate whose source authority is verifiable. HEAD must be the recorded candidate
-    commit, or a clean descendant whose release inputs (build authority, sources, tests and release engineering)
-    are byte-identical to the candidate commit. Documentation-only commits after a candidate are permitted.
+    Publication requires a clean checkout whose HEAD is exactly the recorded candidate source commit, including on
+    resume. Later commits, including documentation-only ones, are not accepted as the publication checkout.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $SourceCommit)
     $checkpoint = Get-GitCheckpoint -Root $Root
     if (-not $checkpoint.Clean) { throw 'Publication requires a clean source checkout; commit or discard local changes first.' }
-    if ($checkpoint.Commit -ceq $SourceCommit) { return }
-    $ancestor = Invoke-ReleaseProcess -FilePath 'git' -Arguments @('merge-base', '--is-ancestor', $SourceCommit, $checkpoint.Commit) -WorkingDirectory $Root
-    if ($ancestor.ExitCode -ne 0) { throw "HEAD $($checkpoint.Commit) does not descend from the recorded candidate source commit $SourceCommit." }
-    $inputs = Invoke-ReleaseProcess -FilePath 'git' -Arguments (@('diff', '--quiet', $SourceCommit, $checkpoint.Commit, '--') + @($script:ReleaseInputPaths)) -WorkingDirectory $Root
-    if ($inputs.ExitCode -ne 0) { throw "Release inputs changed after candidate $SourceCommit; publish from that candidate revision or prepare a new candidate." }
+    if ($checkpoint.Commit -cne $SourceCommit) {
+        throw "HEAD $($checkpoint.Commit) is not the recorded candidate source commit $SourceCommit. Publish from a clean checkout or worktree at exactly that commit."
+    }
 }
 
 function Assert-RemoteReconciliationEvidence {
@@ -176,6 +171,9 @@ function Assert-CandidateManifest {
     foreach ($tool in $registered) {
         $result = @($m.qualification.tools | Where-Object { $_.key -ceq $tool.Key })
         if ($result.Count -ne 1) { throw "The candidate has no single qualification result for registered tool '$($tool.Key)'." }
+    }
+    if (@($m.qualification.tools).Count -ne $registered.Count) {
+        throw 'The candidate qualification set is not exactly the registered tool set; foreign or duplicate results were refused.'
     }
 
     $packageDirectory = Join-Path $ManifestRecord.Directory 'packages'

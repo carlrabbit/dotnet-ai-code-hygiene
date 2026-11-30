@@ -189,7 +189,7 @@ try {
 
     $stale = Copy-Candidate $prereleaseDir 'stale-candidate'
     Update-Manifest $stale { param($m) $m.sourceCommit = '0000000000000000000000000000000000000000' }
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stale 'manifest.json') -Source $feedGuard } 'produced for source|does not descend from the recorded candidate source commit' 'a candidate from another source commit is refused'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $stale 'manifest.json') -Source $feedGuard } 'produced for source|is not the recorded candidate source commit' 'a candidate from another source commit is refused'
     Assert-Check ($script:pushCalls.Count -eq 0) 'no guard refusal reached a push'
 
     $diagnostic = Copy-Candidate $prereleaseDir 'diagnostic-kind-candidate'
@@ -215,6 +215,14 @@ try {
     $wrongIdentity = Copy-Candidate $prereleaseDir 'qualification-other-identity-candidate'
     Update-Manifest $wrongIdentity { param($m) $m.qualification.tools[0].packageId = 'Other.Tool' }
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $wrongIdentity 'manifest.json') -Source $feedGuard } 'different package identity|single qualification' 'a qualification result naming another package identity is refused'
+    $extraResult = Copy-Candidate $prereleaseDir 'extra-qualification-result-candidate'
+    Update-Manifest $extraResult { param($m) $copy = $m.qualification.tools[0] | ConvertTo-Json -Depth 32 | ConvertFrom-Json; $copy.key = 'foreign-tool'; $m.qualification.tools = @($m.qualification.tools) + $copy }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $extraResult 'manifest.json') -Source $feedGuard } 'foreign or duplicate results' 'an extra foreign qualification result is refused before any push'
+
+    $parentCommit = (& git -C $root rev-parse 'HEAD~1').Trim()
+    $descendant = Copy-Candidate $prereleaseDir 'documentation-descendant-candidate'
+    Update-Manifest $descendant { param($m) $m.sourceCommit = $parentCommit; foreach ($tool in $m.qualification.tools) { $tool.sourceCommit = $parentCommit } }
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $descendant 'manifest.json') -Source $feedGuard } 'is not the recorded candidate source commit' 'a checkout that is not exactly the candidate commit is refused, even as a descendant'
     Assert-Check ($script:pushCalls.Count -eq 0) 'the official-candidate refusals reach no push'
 
     Assert-Throws { Get-FeedIdentity -Source 'http://feed.invalid/v3/index.json' } 'https' 'a non-HTTPS remote feed is refused'

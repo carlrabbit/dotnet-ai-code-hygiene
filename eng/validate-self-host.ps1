@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
+dotnet build .\src\DotNetAiCodeHygiene.Cli\DotNetAiCodeHygiene.Cli.csproj -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Repository self-host CLI build failed.' }
 $selfCheck = & dotnet .\src\DotNetAiCodeHygiene.Cli\bin\Release\net11.0\DotNetAiCodeHygiene.Cli.dll check --output json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Repository self-host hygiene check failed.' }
 $portfolioIds = @('architecture.abstraction.necessity','architecture.indirection.value','architecture.responsibility.cohesion','architecture.boundary.ownership','architecture.authority.uniqueness','architecture.lifecycle.binding','architecture.mechanism.explicitness','behavior.error.contract','behavior.validation.boundary','behavior.state.consistency','behavior.resource.ownership','tests.assertion.effectiveness','tests.change-contract.coverage','tests.isolation.coupling','docs.summary.quality.review','docs.summary.language.german.review','comments.intent.review')

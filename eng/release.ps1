@@ -30,6 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'release/ReleaseCommon.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'WorkbenchTests.psm1') -Force
 Set-Location $root
 
 $registry = Get-RegistryDefinition -Root $root
@@ -87,10 +88,11 @@ try {
     Write-Output 'PASS solution build (fresh, Release)'
     $stages.Add([ordered]@{ name = 'solution-build'; status = 'passed' })
 
-    # 2. Focused tests for every registered tool and the shared AgentSkills source, against the same build.
+    # 2. Complete unfiltered tests for every registered tool and the shared AgentSkills source, against the same build,
+    #    through the shared execution mechanism that the development validation scripts use.
     $testProjects = @($plan | ForEach-Object { $_.TestProjects }) + @($registry.SharedTestProjects) | Sort-Object -Unique
     foreach ($project in $testProjects) {
-        Invoke-ReleaseCommand -Description "Test $project" -FilePath 'dotnet' -Arguments (@('test', (Join-Path $root $project), '-c', 'Release', '--no-build') + $globals) -WorkingDirectory $root | Out-Null
+        Invoke-WorkbenchTestProject -Root $root -Project $project -NoBuild -GlobalArguments $globals
         Write-Output "PASS tests $project"
     }
     $stages.Add([ordered]@{ name = 'tests'; status = 'passed' })

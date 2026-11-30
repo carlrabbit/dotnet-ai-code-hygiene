@@ -99,7 +99,7 @@ Do **not** add synthetic `good code`/`bad code` corpora whose asserted outcome i
 
 Optional real-repository semantic assessments are **investigative**, not ordinary Core/CLI tests or milestone gates unless specifically planned to answer a material policy question. Record real changes, scope, provenance, observed actionable versus legitimate/no-change outcomes, review effort, overlap, uncertainty and evidence limitations; do not claim repeatable model truth or population-wide accuracy. A concrete detector defect discovered during exploration should produce a deterministic regression for that defect, not a frozen LLM judgment.
 
-During broad parallel rule implementation, use focused tests while editing and the milestone-declared checks at completion. Use the existing resumable receipts and sharding when the active milestone or release boundary calls for them, without re-running unrelated full validation after every rule. Reconcile planner-seeded material obligations for completeness; focused checks should credibly verify behavior without requiring a separate evidence case for each obligation.
+During broad parallel rule implementation, use focused tests while editing and the milestone-declared checks at completion. Use focused selections while editing, and run the complete tool validation only when the active milestone or release boundary calls for it, without re-running unrelated full validation after every rule. Reconcile planner-seeded material obligations for completeness; focused checks should credibly verify behavior without requiring a separate evidence case for each obligation.
 
 ## Profile fixtures
 
@@ -189,51 +189,36 @@ M0027 keeps ordinary Autoformat feedback inexpensive: `./eng/autoformat/validate
 
 Validation has four distinct uses; the required evidence comes from the active milestone, not from a single default depth:
 
-- **Development feedback** is a quick, affected check used to guide the current change. A focused test filter or shard proves only the cases it ran and does not create a complete-suite receipt.
+- **Development feedback** is a quick, affected check used to guide the current change. A focused selection proves only the tests it ran and is never complete-suite evidence.
 - **Investigative execution** includes historical simulations, profiling and experiments. Run these only when the investigation calls for them; they are not ordinary regression tests or milestone gates unless the milestone explicitly declares them.
 - **Milestone acceptance** performs the checks declared by the ready milestone. Completion requires those declared checks, not every historical suite or consumer scenario. If a milestone explicitly requires a full suite or installed-consumer validation, that check remains mandatory. Reconcile planner-seeded material obligation IDs for completeness and truthful disposition; do not require an evidence-case registry, one test or receipt per obligation, or infer full-suite validation from focused checks.
-- **Release qualification** is the coordinated M0035 path `./eng/release.ps1`, which prepares and qualifies a complete candidate. `./eng/validate.ps1` is the ordinary development aggregate; it builds, tests and self-checks but does not package or install tools. The aggregate reuses only receipts whose recorded provenance still proves them current.
+- **Release qualification** is the coordinated M0035 path `./eng/release.ps1`, which prepares and qualifies a complete candidate. `./eng/validate.ps1` is the ordinary development aggregate; it builds, tests and self-checks but does not package or install tools. Every invocation runs its checks; nothing is cached or reused between runs.
 
-For the ordinary development aggregate, discover stable stage IDs and commands with:
-
-```powershell
-./eng/validate.ps1 -PlanJson
-```
-
-The development stages are `autoformat-tool`, `hygiene-tool` (Core and CLI tests), `agenttrace-tool`, `agentskills-tests`, `readme-policy` and `self-host`. Run a bounded stage by ID. A shard requires current receipts for its prerequisites and does not run unrelated stages:
+The development aggregate runs the four tool validations, the README lifecycle policy and the repository self-host check, in order, and stops at the first failure:
 
 ```powershell
-./eng/validate.ps1 -Shard autoformat-tool
-./eng/validate.ps1 -Shard hygiene-tool
-./eng/validate.ps1 -Shard agenttrace-tool
+./eng/validate.ps1
 ```
 
-Test stages call the actual TUnit/Microsoft.Testing.Platform projects and print their slowest tests. Aggregate stages do not accept filters; select a focused group by invoking the project directly with the MTP tree filter, for example:
+Each tool has one authoritative entrypoint with the same selection vocabulary: `eng/autoformat/validate.ps1`, `eng/hygiene/validate.ps1`, `eng/agenttrace/validate.ps1` and `eng/agentskills/validate.ps1`. Implementers use these scripts for every repository test run, including focused runs. Do not construct raw `dotnet test` commands. Run `-Help` on any of them for its project aliases:
 
 ```powershell
-dotnet test tests/DotNetAiCodeHygiene.Cli.Tests/DotNetAiCodeHygiene.Cli.Tests.csproj -c Release --no-build --treenode-filter '/*/*/CliProcessTests/VersionUsesProductVersionOnStandardOutput'
+./eng/hygiene/validate.ps1
+./eng/hygiene/validate.ps1 -Project Cli -Class ReleaseVersionTests
+./eng/hygiene/validate.ps1 -Project Cli -Class ReleaseVersionTests -Method PreviewInstallationNeverProposesAutomaticReplacement
+./eng/autoformat/validate.ps1 -Help
 ```
 
-A filtered run is development feedback only and never creates a complete-suite receipt. The no-argument command runs missing or invalidated stages, reuses only current independent stage receipts, and reports aggregate success only after the full receipt verifier accepts every stage. `-Verify` checks the complete evidence set without executing tests. `-Fresh` invalidates all stage receipts, reruns the full qualification and reconstructs the pinned prior-version package fixture.
+Project aliases are derived from the release registry (`eng/release/registry.psd1`): Hygiene has `Core` and `Cli`; the other tools have one implicit project. `-Class` takes an exact class name, or a namespace-qualified name when a short name would be ambiguous. `-Method` requires `-Class` and selects every case of that method. Wildcards and filter expressions are rejected. An unknown project, class or method, a selection that runs zero tests, a build failure and a test failure all return a nonzero status. `./eng/validate-readme.ps1` and `./eng/validate-self-host.ps1` can also be run directly; the self-host check builds its own CLI first.
 
-Receipts fingerprint the active .NET SDK and Git versions, PowerShell/OS identity, each stage's relevant inputs and command, current prerequisite receipt identities, and declared output hashes. The solution receipt includes production assemblies and every test project's compiled runtime artifacts; Core and CLI stages run with `--no-build`, so changing or removing those artifacts invalidates build evidence and dependent receipts. Source, project, test, build configuration, validation-script, toolchain and package changes invalidate stages that depend on them. Documentation changes invalidate self-host evidence through its merge-base change-set fingerprint, including tracked changes and non-ignored untracked inputs, without needlessly invalidating unrelated test stages. Current package output and installed-consumer evidence are coupled by the pack-stage output hash: a stale current binary or package cannot validate the consumer boundary.
+A focused selection proves only the tests it ran and is never complete-suite evidence. Release preparation runs the same test-execution mechanism over every registered test project and the shared AgentSkills suite, unfiltered, after its fresh solution build.
 
-Historical (M0020): the pinned 0.9.0 previous-version package was immutable test input; it is not part of the current ordinary aggregate. Its optional cache is outside the repository and is keyed by pinned commit/tree, exact SDK version, package ID and version; a sidecar records and rechecks its SHA-256. Reuse requires this identity and content verification. Missing, malformed or changed cache evidence triggers clean worktree reconstruction. Release candidates are not development receipts: since M0035 they are produced only by `./eng/release.ps1` and are never written under the receipt directory. `-Fresh` bypasses fixture-cache reads, reconstructs the fixture and refreshes the cache. Consumer repositories, feeds, package installs and caches remain isolated per consumer stage.
+Historical (M0020): the pinned 0.9.0 previous-version package was immutable test input; it is not part of the current ordinary aggregate. Its optional cache is outside the repository and is keyed by pinned commit/tree, exact SDK version, package ID and version; a sidecar records and rechecks its SHA-256. Reuse requires this identity and content verification. Missing, malformed or changed cache evidence triggers clean worktree reconstruction. Release candidates are not development validation records: since M0035 they are produced only by `./eng/release.ps1` and are kept under `artifacts/release/candidates`. Consumer repositories, feeds, package installs and caches remain isolated per consumer stage.
 
 The M0013 and M0015 research entrypoints under `eng/` are investigative tools, not part of the ordinary Core/CLI test projects or the canonical M0020 stage list. Do not run historical simulations as default regression or release validation; preserve the independent research records and execute a simulation only when an active task asks for it.
 
 Existing Windows 11/.NET 11, Git and PowerShell tools, dependency restores and disposable isolated project/tool paths may be used for authorized repository work. This execution authority does not grant permission to provision persistent host software, change CI/workflows, or modify remote infrastructure.
 
-Each receipt reports actual stage wall time and whether evidence was freshly executed or reused. Cached elapsed time is historical execution cost, not time spent in the current command. Test stages report slowest cases where supported; concurrently executed case durations can overlap and must not be summed as suite wall time.
-
-After a cold or warm baseline has produced current receipts, the M0020 final-boundary and test-output provenance regressions can be exercised with:
-
-```powershell
-./eng/test-validation-final-verification.ps1
-./eng/test-validation-test-outputs.ps1
-```
-
-These scripts require a complete current receipt set, temporarily corrupt and restore evidence under the validation lock, and verify rejection and recovery without leaving altered evidence behind. They are M0020 validator checks, not automatically required for every milestone. M0020's full release qualification remains available and authoritative whenever release readiness or a milestone requires that evidence; milestone-scoped acceptance does not silently replace, weaken, or universally rerun it.
 ## Regression expectations
 
 Architecture/refactoring work must preserve:

@@ -48,7 +48,7 @@ A real observed failure may motivate a **deterministic** regression for a faulty
 
 ## Validation strategy and completion boundary
 
-Use focused deterministic checks and shared fixtures during broad implementation. Keep investigative execution separate from routine regression tests. Shard costly validations, reuse proven-current receipts, and run only the milestone's declared complete acceptance gates at the final boundary; if a release/consumer gate is required, its evidence remains necessary. Aggregate green tests do not prove individual acceptance criteria unless the scenarios establish those criteria.
+Use focused deterministic checks and shared fixtures during broad implementation. Keep investigative execution separate from routine regression tests. Use focused selections of the authoritative validation scripts, and run only the milestone's declared complete acceptance gates at the final boundary; if a release/consumer gate is required, its evidence remains necessary. Aggregate green tests do not prove individual acceptance criteria unless the scenarios establish those criteria.
 
 Review cost is a separate production constraint. Rule inclusion and gate budgets must consider expensive agent attention, not just fast C# detector execution. A legitimate `acceptable; no code change` outcome is useful evidence, not a failed experiment.
 
