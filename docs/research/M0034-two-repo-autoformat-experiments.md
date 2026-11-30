@@ -187,3 +187,7 @@ Remedy options for the owner (not implemented): make length decisions in the fin
 **Other residual limitations.** The spec's illustrative logical-chain example (about 105 columns) remains inline under the 120-column rule; owner interpretation pending. Overlong lines without a supported boundary remain. The policy checkpoint and source-output commit SHAs recorded above (`57e0cd1`, `585f274`, `7310bce`, `9a9d3d0`) were produced by the disposable runs; the corresponding PR commits contain their trees.
 
 **Deferred.** Release qualification, packaging and installed-consumer checks were not run, as the milestone requires.
+
+## A3 planning decision — 2026-11-30
+
+Owner authorized the single final custom layout architecture in M0034 A3: modernizations only before SDK style/whitespace, one custom readability pass afterward. No initial full layout is justified by existing evidence. Preserve the A2 final generations and their build results; no full target regeneration or target builds in this focused round. Further generation requires owner decision after focused implementation review. The binding requirements are in the milestone, not this research note.
