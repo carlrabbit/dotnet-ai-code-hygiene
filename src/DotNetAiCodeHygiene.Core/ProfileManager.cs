@@ -15,21 +15,25 @@ public sealed record ProfileResult(string Command, int FindingCount, IReadOnlyLi
 /// <summary>Owns the fixed dotnet-11 profile and its explicitly delimited repository artifacts.</summary>
 public sealed class ProfileManager
 {
-    private static readonly ConcurrentDictionary<string, (string Fingerprint, string Output)> Evaluations = new(StringComparer.OrdinalIgnoreCase);
     private const string Import = "<!-- hygiene profile import:begin -->";
     private const string ImportEnd = "<!-- hygiene profile import:end -->";
     private readonly string root;
     private readonly Action<int>? afterReplace;
+    // Command-scoped evaluation memo: owned by this manager instance, never shared across invocations.
+    private readonly ConcurrentDictionary<string, (string Fingerprint, string Output)> evaluations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly MSBuildEvaluationRunner evaluator;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly string Marker = "{\n  \"schemaVersion\": 1,\n  \"profile\": \"dotnet-11\",\n  \"version\": 3\n}\n";
     private static readonly string Props = "<Project>\n  <PropertyGroup>\n    <AnalysisLevel>11</AnalysisLevel>\n    <EnableNETAnalyzers>true</EnableNETAnalyzers>\n    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>\n  </PropertyGroup>\n</Project>\n";
     private static readonly string ImportBlock = $"{Import}\n  <Import Project=\"$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props\" Condition=\"Exists('$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props')\" />\n  {ImportEnd}";
 
     public ProfileManager(string root) : this(root, null) { }
-    internal ProfileManager(string root, Action<int>? afterReplace)
+    internal ProfileManager(string root, Action<int>? afterReplace) : this(root, afterReplace, ExternalCommandAdapters.MSBuild) { }
+    internal ProfileManager(string root, Action<int>? afterReplace, MSBuildEvaluationRunner evaluator)
     {
         this.root = Path.GetFullPath(root);
         this.afterReplace = afterReplace;
+        this.evaluator = evaluator;
     }
     private string P(string relative) => Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
 
@@ -282,22 +286,28 @@ public sealed class ProfileManager
     {
         string fingerprint = ConfigFingerprint();
         string cacheKey = project + "|" + configuration;
-        if (Evaluations.TryGetValue(cacheKey, out var cached) && cached.Fingerprint == fingerprint)
+        if (evaluations.TryGetValue(cacheKey, out var cached) && cached.Fingerprint == fingerprint)
         {
             return JsonDocument.Parse(cached.Output);
         }
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        start.ArgumentList.Add("msbuild"); start.ArgumentList.Add(project); start.ArgumentList.Add("-property:Configuration=" + configuration); start.ArgumentList.Add(properties); start.ArgumentList.Add(items);
-        using Process process = Process.Start(start) ?? throw new ProductException("Could not start MSBuild evaluation.");
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(); Task<string> stderrTask = process.StandardError.ReadToEndAsync(); process.WaitForExit();
-        Task.WaitAll(stdoutTask, stderrTask); string stdout = stdoutTask.Result; string stderr = stderrTask.Result;
-        if (process.ExitCode != 0)
+        ExternalCommandResult result;
+        try
+        {
+            result = evaluator(root, [project, "-property:Configuration=" + configuration, properties, items]);
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
+        {
+            throw new ProductException("Could not start MSBuild evaluation.");
+        }
+        string stdout = result.StandardOutput;
+        string stderr = result.StandardError;
+        if (result.ExitCode != 0)
         {
             throw new ProductException("MSBuild evaluation failed: " + stderr);
         }
         try
         {
-            Evaluations[cacheKey] = (fingerprint, stdout);
+            evaluations[cacheKey] = (fingerprint, stdout);
             return JsonDocument.Parse(stdout);
         }
         catch (JsonException) { throw new ProductException("MSBuild returned invalid evaluation data: " + stderr); }

@@ -11,6 +11,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 public sealed class LifecycleTests
 {
     [Test]
+    [Category("Unit")]
     public async Task SemanticBatchRetainsFullPopulationWhenNoTicketsAreDue()
     {
         var subject = new ReviewSubject("project/Api.cs\0T:Api", "summary", new ReviewItem("", "src/Api.cs", 1, 1, "Api", "A summary.", "Api"));
@@ -24,13 +25,14 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SessionFactsAreLazyAndSharedWithinTheSession()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-session-facts-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             int computations = 0;
             await Assert.That(session.FactCount).IsEqualTo(0);
             string first = session.GetFact("shared-fixture-fact", () => { computations++; return "value"; });
@@ -45,6 +47,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SessionLoadsProjectAndCompilationOnceForMultipleConsumers()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-session-project-" + Guid.NewGuid().ToString("N"));
@@ -54,7 +57,7 @@ public sealed class LifecycleTests
             await File.WriteAllTextAsync(Path.Combine(repo, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string source = Path.Combine(repo, "Api.cs");
             await File.WriteAllTextAsync(source, "public class Api { }");
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             await Assert.That(session.HasWorkspace).IsFalse();
             await Assert.That(session.HasProjects).IsFalse();
             string[] targets = session.ResolveTargets([source], false);
@@ -72,13 +75,14 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task TestOnlyRuleModulesRunThroughTheirRunner()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-module-seams-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             Rule rule = new("test.rule", 1, "finding", "finding", "Test module.");
             var runner = new RuleModuleRunner([new TestRuleModule(rule)]);
             Finding[] findings = runner.Run(new RuleContext(session, []), new HashSet<string>())
@@ -115,6 +119,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task ProductionLightweightRuleUsesLazyProductionContextWithoutLoadingRoslyn()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-production-lazy-rule-" + Guid.NewGuid().ToString("N"));
@@ -124,7 +129,7 @@ public sealed class LifecycleTests
             using var workspace = new AdhocWorkspace();
             Project project = workspace.AddProject("lightweight", LanguageNames.CSharp);
             Document document = workspace.AddDocument(project.Id, "Short.cs", SourceText.From("class Short { }"));
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             var context = new RuleContext(session, [document]);
             var runner = new RuleModuleRunner([new TextOnlyFixtureRule(new Rule("test.text-only", 1, "finding", "finding", "Fixture text-only rule.", true))]);
             RuleModuleExecution execution = runner.Run(context, new HashSet<string>(StringComparer.Ordinal)).Single();
@@ -139,6 +144,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SourceExceptionValidationDoesNotLoadProjectsWhenNoSourceAnnotationExists()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-source-exception-lazy-" + Guid.NewGuid().ToString("N"));
@@ -148,7 +154,7 @@ public sealed class LifecycleTests
             using var workspace = new AdhocWorkspace();
             Project project = workspace.AddProject("lightweight", LanguageNames.CSharp);
             Document document = workspace.AddDocument(project.Id, "Short.cs", SourceText.From("class Short { }"));
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             var context = new RuleContext(session, [document]);
 
             RuleModuleResult result = new ModernizationSourceExceptionRuleModule().Evaluate(context);
@@ -162,6 +168,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SourceExceptionParsingIsSharedWithinTheCommandContext()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-source-exception-cache-" + Guid.NewGuid().ToString("N"));
@@ -172,7 +179,7 @@ public sealed class LifecycleTests
             using var workspace = new AdhocWorkspace();
             Project project = workspace.AddProject("source-exception-cache", LanguageNames.CSharp);
             Document document = workspace.AddDocument(project.Id, "Short.cs", SourceText.From(source));
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             var context = new RuleContext(session, [document]);
 
             _ = context.SourceExceptions(document);
@@ -184,6 +191,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task RegisteredProductionRulesShareLazyDocumentationFactAndCompilation()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-production-shared-fact-" + Guid.NewGuid().ToString("N"));
@@ -194,7 +202,7 @@ public sealed class LifecycleTests
             Project project = workspace.AddProject("documentation", LanguageNames.CSharp)
                 .WithMetadataReferences([MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
             Document document = workspace.AddDocument(project.Id, "Api.cs", SourceText.From("/// <summary>Useful API.</summary>\npublic class Api { }"));
-            using var session = new RepositorySession(repo);
+            using var session = new RepositorySession(repo, ControlledDependencies.UnbornCleanRepository());
             var context = new RuleContext(session, [document]);
             string[] enabled = ["docs.summary.required", "docs.summary.quality.review", "docs.summary.language.german.review"];
             var disabled = RuleCatalog.All.Select(rule => rule.Id).Where(id => !enabled.Contains(id, StringComparer.Ordinal)).ToHashSet(StringComparer.Ordinal);
@@ -214,16 +222,17 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task PositionalRecordSemanticReviewFieldsRemainCompatible()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-record-review-compat-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "/// <summary>Ein gültiger Typ.</summary>\n/// <param name=\"Name\">Der Anzeigename.</param>\npublic record Person(string Name);\n");
-            CheckResult result = new HygieneEngine(repo).Check([], false);
+            CheckResult result = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false);
             ReviewItem item = result.ReviewBatches.Single(batch => batch.RuleId == "docs.summary.quality.review")
                 .PopulationItems!.Single(reviewItem => reviewItem.Symbol == "T:Person.Name");
 
@@ -241,6 +250,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task ProfileBootstrapIsIdempotentPreservesUserContentAndReportsMandatoryViolations()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-profile-" + Guid.NewGuid().ToString("N"));
@@ -274,6 +284,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task AutoformatAndHygieneInitializationWorkInEitherOrder()
     {
         foreach (bool autoformatFirst in new[] { true, false })
@@ -282,17 +293,17 @@ public sealed class LifecycleTests
             Directory.CreateDirectory(repo);
             try
             {
-                await RunGitExitCode(repo, "init", "-q");
+                await ControlledInitExitCode(repo);
                 if (autoformatFirst)
                 {
                     DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(repo);
                 }
-                new ProfileManager(repo).Bootstrap();
+                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().Evaluate).Bootstrap();
                 if (!autoformatFirst)
                 {
                     DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(repo);
                 }
-                new ProfileManager(repo).Update();
+                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().Evaluate).Update();
                 string config = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
                 await Assert.That(config).Contains("# autoformat profile:begin");
                 await Assert.That(config).Contains("dotnet_diagnostic.IDE0011.severity = error");
@@ -306,13 +317,14 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task ProfileBootstrapFaultRollsBackTheWholeProfileInstallation()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-profile-rollback-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            await RunGitExitCode(repo, "init", "-q");
+            await ControlledInitExitCode(repo);
             var manager = new ProfileManager(repo, count => { if (count == 1) { throw new OperationCanceledException("injected profile cancellation"); } });
             bool cancelled = false;
             try { manager.Bootstrap(); } catch (OperationCanceledException) { cancelled = true; }
@@ -326,16 +338,17 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task DocumentationSummaryCarriersAcceptRecordParameterAndDirectInheritdoc()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-doc-carriers-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "/// <summary>Ein gültiger Typ.</summary>\n/// <param name=\"Name\">Der Anzeigename.</param>\npublic record Person(string Name);\n/// <summary>Ein gültiger Wert.</summary>\n/// <param name=\"Name\">Der Wert.</param>\npublic record struct PersonValue(string Name);\n/// <inheritdoc/>\npublic class Derived { }\n/// <inheritdoc/>\n/// <summary>Unvollständiger Text</summary>\npublic class ExplicitInheritdoc { }\n");
-            CheckResult result = new HygieneEngine(repo).Check([], false);
+            CheckResult result = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false);
             Finding[] summaries = result.Findings.Where(f => f.RuleId == "docs.summary.required").ToArray();
             await Assert.That(summaries.Length).IsEqualTo(0);
             await Assert.That(result.Findings.Count(f => f.RuleId == "docs.text.sentence")).IsEqualTo(1);
@@ -344,17 +357,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task RuleOrderAndRepositoryLifecycleAreDeterministic()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            await Git(repo, "init");
+            await ControlledInit(repo);
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "public class Sample { public void Run() { var x = 1; if (x > 0) { x++; } } }\n");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             string[] registered = engine.ListRules().Select(x => x.Rule.Id).ToArray();
             await Assert.That(registered.Length).IsEqualTo(32);
             await Assert.That(registered).Contains(AbstractionNecessityReviewRuleModule.RuleId);
@@ -378,18 +392,19 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SemanticReviewSamplingAndExpansionAreDeterministicAndRunScoped()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-review-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string file = Path.Combine(repo, "src", "Fixture.cs");
             string source = string.Join("\n", Enumerable.Range(0, 8).Select(i => $"/// <summary>Diese Beschreibung erklärt den fachlichen Zweck {i}.</summary>\npublic class Subject{i} {{ }}")) + "\n/// <summary>   </summary>\npublic class EmptySummary { }\n/// <summary><bad>Ungültig.</summary>\npublic class InvalidSummary { }\n// ordinary comment\npublic class UndocumentedText { }\npublic class MissingSummary { }";
             await File.WriteAllTextAsync(file, source);
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             CheckResult first = engine.Check(["src/Fixture.cs"], false);
             ReviewBatch batch = first.ReviewBatches.Single(b => b.RuleId == "docs.summary.quality.review");
             await Assert.That(batch.PopulationCount).IsEqualTo(8);
@@ -443,17 +458,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task CheckPublicationFailurePreservesPreviousLatestRunAtomically()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-check-gate-state-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string sourcePath = Path.Combine(repo, "src", "Fixture.cs");
             await File.WriteAllTextAsync(sourcePath, "/// <summary>A useful description for the original API.</summary>\npublic class Reviewed { }\n");
-            CheckResult successful = new HygieneEngine(repo).Check([], false);
+            CheckResult successful = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false);
             string stateDirectory = Path.Combine(repo, ".hygiene", ".state");
             string latestPath = Path.Combine(stateDirectory, "latest-run.json");
             byte[] previousLatest = await File.ReadAllBytesAsync(latestPath);
@@ -471,17 +487,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task PortfolioRulesRemainIndependentAndGermanPolicyCanBeDisabled()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-review-split-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string source = "/// <summary>Returns the useful domain value to the caller.</summary>\npublic class Fixture { }\n/// <summary>Stellt den fachlichen Wert für den Aufrufer bereit.</summary>\npublic class DeutschesBeispiel { }";
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), source);
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             CheckResult both = engine.Check([], false);
             string[] portfolio = [AbstractionNecessityReviewRuleModule.RuleId, IndirectionValueReviewRuleModule.RuleId, ResponsibilityCohesionReviewRuleModule.RuleId,
                 BoundaryOwnershipReviewRuleModule.RuleId, AuthorityUniquenessReviewRuleModule.RuleId, LifecycleBindingReviewRuleModule.RuleId, MechanismExplicitnessReviewRuleModule.RuleId,
@@ -503,7 +520,7 @@ public sealed class LifecycleTests
             await Assert.That(engine.ExpandReview("B-35").RuleId).IsEqualTo("docs.summary.language.german.review");
             await Assert.That(engine.CreateReviewHandoff("B-35", Path.Combine(repo, "german-request.json"))).Contains("german-request.json");
 
-            var disabledEngine = new HygieneEngine(repo);
+            var disabledEngine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             string gateStatePath = Path.Combine(repo, ".hygiene", ".state", "gate-reviews.json");
             await Assert.That(File.Exists(gateStatePath)).IsFalse();
             disabledEngine.SetRule("docs.summary.language.german.review", false);
@@ -518,17 +535,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task ExplicitExpansionReturnsLazyEvidenceInBoundedPages()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-review-pages-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string source = string.Join("\n", Enumerable.Range(0, 55).Select(i => $"/// <summary>A useful caller contract for item {i}.</summary>\npublic class Subject{i} {{ }}"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), source);
-            HygieneEngine engine = new(repo);
+            HygieneEngine engine = new(repo, null, null, ControlledDependencies.Bootstrapped());
             CheckResult check = engine.Check(["src/Fixture.cs"], false);
             ReviewBatch quality = check.ReviewBatches.Single(batch => batch.RuleId == DocumentationSummaryQualityReviewRuleModule.RuleId);
             ReviewBatch first = engine.ExpandReview(quality.Handle);
@@ -545,6 +563,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-handoff-" + Guid.NewGuid().ToString("N"));
@@ -670,14 +689,15 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task RuleStateIsCamelCasePersistedAndMalformedStateIsRejected()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            await Git(repo, "init");
-            var engine = new HygieneEngine(repo);
+            await ControlledInit(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             engine.SetRule("docs.summary.required", false);
             string config = await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"));
             await Assert.That(config).Contains("\"schemaVersion\"");
@@ -714,6 +734,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task LatestRunPublishesOnlySuccessfulChecksAndStateIsGitIgnored()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -743,16 +764,17 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task DecisionWritesRejectConflictsAndCancellationWithoutLosingPreviousState()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "public class Sample { }");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             Finding finding = engine.Check([], false).Findings.Single(f => f.RuleId == "docs.summary.required");
             string decisionsPath = Path.Combine(repo, ".hygiene", "decisions.json");
             const string external = "{\"schemaVersion\":1,\"decisions\":[]}";
@@ -776,6 +798,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task TargetResolutionDeduplicatesAndChangedIncludesCurrentGitPathsOnly()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -814,6 +837,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task InvalidRepositoryTargetsFailAsProductInput()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -822,12 +846,12 @@ public sealed class LifecycleTests
         try
         {
             bool noRepository = false;
-            try { _ = new HygieneEngine(repo); } catch (ProductException) { noRepository = true; }
+            try { _ = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()); } catch (ProductException) { noRepository = true; }
             await Assert.That(noRepository).IsTrue();
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(outside, "class Outside { }");
             await File.WriteAllTextAsync(Path.Combine(repo, "README.md"), "text");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             bool outsideRejected = false;
             try { _ = engine.Check([outside], false); } catch (ProductException) { outsideRejected = true; }
             await Assert.That(outsideRejected).IsTrue();
@@ -843,6 +867,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task ProjectModelExcludesCompileRemovedFilesAndDoesNotDiscoverProjectsAboveRepositoryRoot()
     {
         string outer = Path.Combine(Path.GetTempPath(), "hygiene-outer-" + Guid.NewGuid().ToString("N"));
@@ -882,6 +907,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task ProjectCompilationUsesProjectReferencesAndConditionalSymbols()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -933,6 +959,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task SummaryRuleCoversRequiredSymbolsAndExcludesOtherCategories()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -976,13 +1003,14 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SummaryRuleRequiresNonEmptyRoslynXmlSummaryDocumentation()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), """
                 // <summary>This is an ordinary comment, not XML documentation.</summary>
@@ -997,7 +1025,7 @@ public sealed class LifecycleTests
                 public class DocumentedSummary { }
                 """);
 
-            Finding[] summaries = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.summary.required").ToArray();
+            Finding[] summaries = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.summary.required").ToArray();
             await Assert.That(summaries.Any(f => f.Symbol == "OrdinaryComment")).IsTrue();
             await Assert.That(summaries.Any(f => f.Symbol == "EmptySummary")).IsTrue();
             await Assert.That(summaries.Any(f => f.Symbol == "WhitespaceSummary")).IsTrue();
@@ -1007,17 +1035,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task FingerprintsKeepRelevantIdentityAndMarkChangedOccurrencesStale()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string file = Path.Combine(repo, "src", "Sample.cs");
             await File.WriteAllTextAsync(file, "public class Sample { public void Run() { } }");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             Finding summary = engine.Check([], false).Findings.Single(f => f.RuleId == "docs.summary.required" && f.Symbol!.Contains("Run", StringComparison.Ordinal));
             IgnoreDecision decision = engine.Ignore(summary.Id, "Reviewed missing summary");
             await File.WriteAllTextAsync(file, "public class Sample { public   void Run() { } }");
@@ -1032,17 +1061,18 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task SummaryIgnoreSurvivesSymbolMovement()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string file = Path.Combine(repo, "src", "Sample.cs");
             await File.WriteAllTextAsync(file, "public class Sample { public void Run() { } }");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             Finding method = engine.Check([], false).Findings.Single(f => f.RuleId == "docs.summary.required" && f.Symbol!.Contains("Run", StringComparison.Ordinal));
             engine.Ignore(method.Id, "Reviewed missing summary");
             engine.SetRule("docs.summary.required", false);
@@ -1055,6 +1085,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
+    [Category("Interop")]
     public async Task IgnoreRejectsSourceChangedSinceTheFindingRun()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -1118,6 +1149,20 @@ public sealed class LifecycleTests
         Task<string> error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         if (process.ExitCode != 0) { throw new InvalidOperationException($"dotnet {string.Join(' ', args)} failed: {await error}; {await output}"); }
+    }
+
+    private static async Task ControlledInit(string dir)
+    {
+        Directory.CreateDirectory(Path.Combine(dir, ".git"));
+        _ = new ProfileManager(dir, null, ControlledDependencies.Bootstrapped().Evaluate).Bootstrap();
+        await Task.CompletedTask;
+    }
+
+    private static Task<int> ControlledInitExitCode(string dir)
+    {
+        // Mirrors the original exit-code helper: a repository root only, without profile bootstrap.
+        Directory.CreateDirectory(Path.Combine(dir, ".git"));
+        return Task.FromResult(0);
     }
 
     private static void DeleteTree(string path)

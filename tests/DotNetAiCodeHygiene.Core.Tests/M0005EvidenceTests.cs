@@ -2,6 +2,7 @@ using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Interop")]
 public sealed class M0005EvidenceTests
 {
     [Test]

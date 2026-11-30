@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Interop")]
 public sealed class M0025TestDocumentationRuleTests
 {
     [Test]

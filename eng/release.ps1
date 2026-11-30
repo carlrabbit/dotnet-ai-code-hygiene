@@ -92,7 +92,7 @@ try {
     #    through the shared execution mechanism that the development validation scripts use.
     $testProjects = @($plan | ForEach-Object { $_.TestProjects }) + @($registry.SharedTestProjects) | Sort-Object -Unique
     foreach ($project in $testProjects) {
-        Invoke-WorkbenchTestProject -Root $root -Project $project -NoBuild -GlobalArguments $globals
+        Invoke-WorkbenchTestProject -Root $root -Project $project -NoBuild -GlobalArguments $globals | Out-Null
         Write-Output "PASS tests $project"
     }
     $stages.Add([ordered]@{ name = 'tests'; status = 'passed' })

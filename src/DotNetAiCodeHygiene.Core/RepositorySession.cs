@@ -12,19 +12,30 @@ namespace DotNetAiCodeHygiene.Core;
 /// <summary>Command-scoped owner for repository targets and shared Roslyn project context.</summary>
 internal sealed class RepositorySession : IDisposable
 {
-    private readonly Lazy<MSBuildWorkspace> workspace;
+    private readonly Lazy<Workspace> workspace;
     private readonly Lazy<Project[]> projects;
     private readonly ConcurrentDictionary<ProjectId, Lazy<Compilation>> compilations = new();
     private readonly ConcurrentDictionary<object, Lazy<object>> facts = new();
     private readonly ConcurrentDictionary<object, int> factComputations = new();
+    private readonly GitCommandRunner git;
+    private readonly ProjectAcquisition acquisition;
 
 /// <inheritdoc/>
-    internal RepositorySession(string root)
+    internal RepositorySession(string root) : this(root, HygieneDependencies.Production) { }
+
+    /// <summary>Creates a command-scoped session whose Git facts and Roslyn projects come from the supplied dependencies.</summary>
+    internal RepositorySession(string root, HygieneDependencies dependencies)
     {
         Root = Path.GetFullPath(root);
-        workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
+        Dependencies = dependencies;
+        git = dependencies.Git;
+        acquisition = dependencies.Projects;
+        workspace = new Lazy<Workspace>(acquisition.CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
     }
+
+    /// <summary>External dependencies for every operation in this command scope, including SDK evaluation.</summary>
+    internal HygieneDependencies Dependencies { get; }
 
 /// <inheritdoc/>
     internal static string FindRoot(string? cwd)
@@ -42,7 +53,7 @@ internal sealed class RepositorySession : IDisposable
 /// <inheritdoc/>
     internal string Root { get; }
 /// <inheritdoc/>
-    internal MSBuildWorkspace Workspace => workspace.Value;
+    internal Workspace Workspace => workspace.Value;
 /// <inheritdoc/>
     internal IReadOnlyList<Project> Projects => projects.Value;
 /// <inheritdoc/>
@@ -279,19 +290,9 @@ internal sealed class RepositorySession : IDisposable
 
     private string Git(params string[] arguments)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = Root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string argument in arguments) { psi.ArgumentList.Add(argument); }
-        using var process = System.Diagnostics.Process.Start(psi) ?? throw new IOException();
-        Task<string> outputTask = process.StandardOutput.ReadToEndAsync(); Task<string> errorTask = process.StandardError.ReadToEndAsync(); process.WaitForExit();
-        Task.WaitAll(outputTask, errorTask); string output = outputTask.Result; string error = errorTask.Result;
-        if (process.ExitCode != 0) { throw new IOException(error); }
-        return output;
-    }
-
-    private MSBuildWorkspace CreateWorkspace()
-    {
-        RoslynWorkspaceRegistration.EnsureRegistered();
-        return MSBuildWorkspace.Create(new Dictionary<string, string> { ["DesignTimeBuild"] = "true" });
+        ExternalCommandResult result = git(Root, arguments);
+        if (result.ExitCode != 0) { throw new IOException(result.StandardError); }
+        return result.StandardOutput;
     }
 
     private Project[] LoadProjects()
@@ -315,7 +316,7 @@ internal sealed class RepositorySession : IDisposable
                     }
 
                     Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
-                    Project loaded = existing ?? Workspace.OpenProjectAsync(path).GetAwaiter().GetResult();
+                    Project loaded = existing ?? acquisition.OpenProject(Workspace, path);
                     loadedProjects.Add(Workspace.CurrentSolution.GetProject(loaded.Id)!);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)

@@ -4,6 +4,7 @@ using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Interop")]
 public sealed class GateLocalReviewTests
 {
     [Test]

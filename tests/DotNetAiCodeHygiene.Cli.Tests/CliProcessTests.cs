@@ -6,6 +6,7 @@ using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
+[Category("Interop")]
 public sealed class CliProcessTests
 {
     private static readonly string CliAssemblyPath = GetCliAssemblyPath();
@@ -288,9 +289,9 @@ public sealed class CliProcessTests
     public async Task BaselineVersionContractChangesWhenToolOrRuleVersionChanges()
     {
         (string RuleId, int Version)[] rules = [("format.csharp.roslyn", 1), ("docs.summary.quality.review", 7)];
-        string current = Program.VersionContractSha256("0.12.0", rules);
-        string changedTool = Program.VersionContractSha256("0.10.1", rules);
-        string changedRule = Program.VersionContractSha256("0.12.0", [("format.csharp.roslyn", 2), ("docs.summary.quality.review", 7)]);
+        string current = HygieneCommandLine.VersionContractSha256("0.12.0", rules);
+        string changedTool = HygieneCommandLine.VersionContractSha256("0.10.1", rules);
+        string changedRule = HygieneCommandLine.VersionContractSha256("0.12.0", [("format.csharp.roslyn", 2), ("docs.summary.quality.review", 7)]);
 
         await Assert.That(changedTool).IsNotEqualTo(current);
         await Assert.That(changedRule).IsNotEqualTo(current);
@@ -834,7 +835,8 @@ public sealed class CliProcessTests
     [Test]
     public async Task UnexpectedHandlerExceptionUsesInternalFailureExitCode()
     {
-        int exitCode = Program.Run(() => throw new InvalidOperationException("synthetic internal failure"));
+        var commandLine = new HygieneCommandLine(CliInvocation.Host() with { Out = TextWriter.Null, Error = TextWriter.Null });
+        int exitCode = commandLine.Run(() => throw new InvalidOperationException("synthetic internal failure"));
         await Assert.That(exitCode).IsEqualTo(1);
     }
 
@@ -1460,36 +1462,35 @@ public sealed class CliProcessTests
     private static async Task<ProcessResult> RunCliInAsync(string workingDirectory, params string[] arguments)
         => await RunCliInAsync(workingDirectory, false, arguments);
 
+    /// <summary>
+    /// Runs the real command composition in-process with captured writers and the invocation's working directory. Git and
+    /// SDK behavior remain the production adapters; <paramref name="hideGit"/> replaces only the Git boundary with one that
+    /// cannot start Git, which is the observable condition the original process test created by hiding the executable.
+    /// </summary>
     private static async Task<ProcessResult> RunCliInAsync(string workingDirectory, bool hideGit, params string[] arguments)
     {
-        ProcessStartInfo startInfo = new("dotnet")
+        using var standardOutput = new StringWriter();
+        using var standardError = new StringWriter();
+        CliInvocation host = CliInvocation.Host();
+        var variables = new Dictionary<string, string?>(host.Variables, StringComparer.OrdinalIgnoreCase)
         {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
+            ["DOTNET_HYGIENE_SKIP_UPDATE"] = "1",
         };
+        HygieneDependencies dependencies = HygieneDependencies.Production;
         if (hideGit)
         {
-            startInfo.Environment["PATH"] = Path.GetDirectoryName(CliAssemblyPath)!;
+            dependencies = dependencies with { Git = static (_, _) => throw new System.ComponentModel.Win32Exception("git not found") };
         }
-        startInfo.Environment["DOTNET_HYGIENE_SKIP_UPDATE"] = "1";
-
-        startInfo.ArgumentList.Add(CliAssemblyPath);
-
-        foreach (string argument in arguments)
+        CliInvocation invocation = host with
         {
-            startInfo.ArgumentList.Add(argument);
-        }
-
-        using Process process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start the CLI process.");
-
-        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
-        Task<string> standardError = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-
-        return new ProcessResult(process.ExitCode, await standardOutput, await standardError);
+            Out = standardOutput,
+            Error = standardError,
+            WorkingDirectory = workingDirectory,
+            Dependencies = dependencies,
+            Variables = variables,
+        };
+        int exitCode = await HygieneCommandLine.InvokeAsync(arguments, invocation);
+        return new ProcessResult(exitCode, standardOutput.ToString(), standardError.ToString());
     }
 
     private static async Task RunProcessAsync(string executable, string workingDirectory, params string[] args)

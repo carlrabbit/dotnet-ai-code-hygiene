@@ -1,22 +1,31 @@
 # Execution Obligation Ledger — M0036
 
 **Milestone:** docs/milestones/M0036-hygiene-test-architecture.md
-**Updated:** 2026-11-30 (planning)
+**Updated:** 2026-11-30 (implementation checkpoint, partial)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
-| ARCH-01 | Explicit command-scoped Hygiene Git, MSBuild evaluation and Roslyn project acquisition boundaries; shared real composition and controlled test inputs without duplicate product logic. | pending | — |
-| ARCH-02 | In-process Hygiene CLI command handling with explicit invocation context, output and external operation dependencies; unchanged real executable composition and exit/output contracts. | pending | — |
-| CORE-01 | Migrate repository/session, lifecycle, persistence and gate/audit tests to cheap behavior verification, retaining material scope, safety, identity and atomicity guarantees. | pending | — |
-| CORE-02 | Migrate profile/configuration tests to controlled evaluated inputs and cheap files; retain effective SDK/EditorConfig interoperability and current-only profile semantics. | pending | — |
-| CORE-03 | Migrate documentation, relationship and modernization rule tests to real in-memory Roslyn and controlled project context; preserve compiler-backed semantics, effective analyzer options and rule contracts. | pending | — |
-| CLI-01 | Migrate CLI process test families to in-process parser/handler/workflow verification with real product behavior and controlled external boundaries; preserve CLI and autonomous lifecycle contracts. | pending | — |
-| INT-01 | Minimal real Hygiene interoperability coverage for Git, SDK project evaluation/workspace/analyzer settings and SDK normalization delegation, with distinct justified boundary assertions. | pending | — |
-| GATE-01 | One representative composed source Hygiene gate path exercising real command wiring, Git/project context and truthful output; no duplicated workflow matrix. | pending | — |
-| VAL-01 | Project-local Unit/Interop/Gate/Release/Stress ownership and authoritative category selection for Hygiene; preserve M0035 unfiltered routine release execution, stress exclusion, exact selector semantics and other tools. | pending | — |
-| PERF-01 | Measure baseline and final comparable Hygiene execution costs, identify expensive remaining operations, report targets and deviations without timing assertions or hiding failures. | pending | — |
-| DOC-01 | Reconcile operative architecture, engineering, agent and planning instructions with delivered test model and boundary ownership; record follow-up workbench scope and limitations; no guide changes. | pending | — |
+| ARCH-01 | Explicit command-scoped Hygiene Git, MSBuild evaluation and Roslyn project acquisition boundaries; shared real composition and controlled test inputs without duplicate product logic. | partial | Git (`GitCommandRunner`), SDK evaluation (`MSBuildEvaluationRunner`) and project acquisition (`ProjectAcquisition`) are explicit dependencies in `HygieneDependencies`, threaded through engine, session, profile, audit and CLI. Static evaluation cache narrowed to instance scope. Git-based session policy has Unit coverage (`GitBoundaryUnitTests`). Not done: NUL-delimited/hunk facts are still parsed inside `RepositorySession`, not as typed facts; checkpoint re-read not separated. |
+| ARCH-02 | In-process Hygiene CLI command handling with explicit invocation context, output and external operation dependencies; unchanged real executable composition and exit/output contracts. | partial | `Program.Main` is a thin host binding over `HygieneCommandLine` with `CliInvocation` (writers, directory, environment, dependencies). System.CommandLine output and version are routed through the invocation. Process-global `releaseUpdateState` made per-invocation. Remaining: update/tool-install process paths still start real processes when not skipped; not separately verified by a gate. |
+| CORE-01 | Migrate repository/session, lifecycle, persistence and gate/audit tests to cheap behavior verification, retaining material scope, safety, identity and atomicity guarantees. | partial | LifecycleTests: 25 Unit methods on controlled Git/SDK inputs; 8 remain Interop (real Git semantics, real dotnet build, real SDK project model, and the summary-rule compilation semantics that the in-memory compilation does not reproduce). GateLocalReviewTests and ExhaustiveAudit families not migrated (still Interop). |
+| CORE-02 | Migrate profile/configuration tests to controlled evaluated inputs and cheap files; retain effective SDK/EditorConfig interoperability and current-only profile semantics. | partial | Bootstrapped controlled evaluation (independent expectations written in the test support) used for Unit profile/bootstrap tests. M0005EvidenceTests (21) not migrated and remain Interop. |
+| CORE-03 | Migrate documentation, relationship and modernization rule tests to real in-memory Roslyn and controlled project context; preserve compiler-backed semantics, effective analyzer options and rule contracts. | partial | RoslynModernizationAnalyzerTests (16) and M0025 Architecture/Behavior-Unit methods run on in-memory Roslyn projects with real `.editorconfig` analyzer-config documents and the test runtime's trusted references. ProjectReference, framework-reference and SDK-option scenarios stay Interop (4 methods). |
+| CLI-01 | Migrate CLI process test families to in-process parser/handler/workflow verification with real product behavior and controlled external boundaries; preserve CLI and autonomous lifecycle contracts. | partial | All 43 CLI tests now run in-process through `HygieneCommandLine` with production dependencies (behavior unchanged, 43/43). Not done: no CLI workflow test uses controlled dependencies yet; all remain Interop. |
+| INT-01 | Minimal real Hygiene interoperability coverage for Git, SDK project evaluation/workspace/analyzer settings and SDK normalization delegation, with distinct justified boundary assertions. | pending | Existing real-boundary tests are still spread across families (Interop-tagged). The consolidated Git, SDK/workspace and normalization fixtures described by the milestone are not built. |
+| GATE-01 | One representative composed source Hygiene gate path exercising real command wiring, Git/project context and truthful output; no duplicated workflow matrix. | pending | No `Gate`-tagged test exists yet. |
+| VAL-01 | Project-local Unit/Interop/Gate/Release/Stress ownership and authoritative category selection for Hygiene; preserve M0035 unfiltered routine release execution, stress exclusion, exact selector semantics and other tools. | partial | `eng/hygiene/validate.ps1 -Category Unit|Interop|Gate` implemented via native tree-node `[Category=...]` filter; mutually exclusive with -Class/-Method; Stress refused; empty whole selection fails; per-project zero allowed only in aggregate. Test assembly resolved from evaluated TargetPath; one build per invocation (`--no-build` for run). Release path keeps unfiltered execution (output discarded). Verified: Unit selection (64 Core tests), error paths. Not yet done: Gate tests do not exist, so Gate selection currently fails by design. |
+| PERF-01 | Measure baseline and final comparable Hygiene execution costs, identify expensive remaining operations, report targets and deviations without timing assertions or hiding failures. | partial | See "Measurements" below. |
+| DOC-01 | Reconcile operative architecture, engineering, agent and planning instructions with delivered test model and boundary ownership; record follow-up workbench scope and limitations; no guide changes. | pending | Not started. |
 
-## Completion accounting
+## Measurements (this executor, Windows 11, .NET 11 rc.3 SDK, TUnit 1.72.16)
 
-Pending implementation. Reconcile effective IDs and actual outcomes; completion evidence belongs in the milestone note.
+| Run | Wall / runner | Result |
+|---|---|---|
+| M0035 record (`e75bbd9`) | Core 312.8 s; Cli 8m25s | historical |
+| Baseline Core, cc8e741 + started, wrapper (this session) | 414.6 s wrapper, 421.7 s wall, runner 5m55s | 102 passed |
+| Baseline Cli, wrapper (this session) | 399.9 s wrapper, 404.8 s wall, runner 6m35s | 43 passed |
+| Final Core (checkpoint), wrapper | 249.8 s wrapper | 106 passed (Unit 64 + Interop/other 42) |
+| Final Cli (checkpoint, in-process), wrapper | 261.6 s wrapper | 43 passed |
+| Core Unit category (checkpoint), wrapper | ~25 s | 64 passed (target < 30 s met for Core Unit) |
+
+Caveats: the Core and Cli baseline numbers were measured on this executor during the same session; the Cli baseline binary was built while edits were being made, so a clean-checkout re-baseline is still required before comparison is final. Core test count is 106 vs 102 baseline (new Git boundary and migrated tests added). Interop+Gate and routine-total targets are not met: most of the routine time is still in Interop-tagged process/SDK families.
