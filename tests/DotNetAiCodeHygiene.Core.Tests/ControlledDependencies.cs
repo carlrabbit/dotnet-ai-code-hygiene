@@ -39,6 +39,10 @@ internal static class ControlledDependencies
     /// Independently specified typed repository facts for product tests. No Git command runs: the Git runner throws if
     /// anything asks it for a process, and the SDK boundary fails as in other Unit fixtures.
     /// </summary>
+    /// <summary>Supplies independently specified formatter operation outcomes (changed paths and counts) instead of running Autoformat.</summary>
+    internal static HygieneDependencies WithFormatterOutcome(HygieneDependencies dependencies, Func<string, string[], RewriteResult> outcome) =>
+        dependencies with { Formatter = _ => outcome };
+
     internal static HygieneDependencies TypedFacts(RepositoryBoundary facts) =>
         new(static (_, _) => throw new InvalidOperationException("Unexpected Git process in a typed-facts Unit test."),
             FailOnSdkEvaluation, InMemoryProjects, _ => facts);

@@ -122,7 +122,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             var command = new Command(name, name == "format" ? "Apply the SDK whitespace formatter to selected eligible C# source." : "Apply the approved SDK style fixes and finish with SDK whitespace formatting.");
             var pathsArg = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
             command.Arguments.Add(pathsArg); command.Options.Add(output);
-            command.SetAction(parse => Run(() => RenderRewrite(new RewriteEngine(invocation.WorkingDirectory), name, parse.GetValue(pathsArg) ?? [], parse.GetValue(output) ?? "text")));
+            command.SetAction(parse => Run(() => RenderRewrite(RepositorySession.FindRoot(invocation.WorkingDirectory), name, parse.GetValue(pathsArg) ?? [], parse.GetValue(output) ?? "text")));
             root.Subcommands.Add(command);
         }
         var agentHelp = new Command("help", "Show coding-agent workflow guidance."); var agent = new Option<bool>("--agent") { Description = "Show stable coding-agent guidance." }; agentHelp.Options.Add(agent);
@@ -503,7 +503,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Bootstrap failed during restricted formatting. No baseline was accepted or installed as complete.");
                 return 0;
             }
-            RewriteResult normalized = new RewriteEngine(invocation.WorkingDirectory).Rewrite("normalize", []);
+            RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -601,7 +601,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
                 return 0;
             }
-            RewriteResult normalized = new RewriteEngine(invocation.WorkingDirectory).Rewrite("normalize", []);
+            RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -622,7 +622,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(failed, output, "Gate failed during restricted formatting. The gate is incomplete.");
             return 0;
         }
-        RewriteResult normalizedGate = new RewriteEngine(invocation.WorkingDirectory).Rewrite("normalize", []);
+        RewriteResult normalizedGate = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
         transaction.Verify();
         RewriteResult formattedGate = new("format", normalizedGate.TargetCount, 0, normalizedGate.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
@@ -707,7 +707,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle }, output, "Baseline preparation failed during restricted formatting.");
             return 0;
         }
-        RewriteResult normalized = new RewriteEngine(invocation.WorkingDirectory).Rewrite("normalize", []);
+        RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
         transaction.Verify();
         RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
@@ -1116,7 +1116,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         The 17 focused architecture, behavior, test, summary-documentation and comment rules share at most ten independently judged rule-subject obligations per normal gate. Changed subjects have priority; at most two slots may go to genuinely context-affected subjects, and unrelated background work is not selected. Explicit paths and --review-all remain within the ten-slot limit. Each selected item includes its fixed question, source-backed signal, legitimate-case boundary, stable anchors and up to eight excerpts/24,000 UTF-8 bytes; missing or truncated context is explicit. Expansion and handoff can inspect larger populations in bounded pages. The nine modernization families retain their separate five-package budget. Modern syntax is preferred; retain an occurrence with a meaningful native pragma for an SDK-suppressible diagnostic or a narrow `// hygiene:retain modernization.<rule-id> -- <reason>` source comment for hygiene-only candidates. Previous local modernization verdicts are not approval and are not migrated. Each independent semantic question is judged on its own evidence; the CLI never decides semantic quality. Acceptance revalidates source identity; changed evidence becomes new work. Visual-block is a contextual review candidate, never an automatic formatting request. Review batches are opportunities, not findings or population certification.
         Output: --output text|json. Exit 0 means command execution succeeded; inspect the lifecycle or audit status. An incomplete audit report returns exit 5; exit 2 means invalid invocation, 3 authorization or unusable input/state/safety prerequisite, 4 missing required dependency. Normal review state is under .hygiene/.state; audit checkpoints are separate under .hygiene/audits. The CLI invokes no model/provider. The old bare hygiene command and former CLI shapes have no pre-1.0 compatibility guarantee.
         """;
-    private int RenderRewrite(RewriteEngine engine, string command, string[] paths, string output)
+    private int RenderRewrite(string root, string command, string[] paths, string output)
     {
         if (output is not ("text" or "json"))
         {
@@ -1125,23 +1125,29 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
 
         // Manual formatter calls are the recovery boundary. Autonomous lifecycle
         // formatting uses the adapter directly after its own checkpoint/authorization.
-        if (string.IsNullOrWhiteSpace(GitLine(engine.Root, "rev-parse", "--verify", "HEAD^{commit}")))
+        // HEAD and worktree facts come from the typed repository boundary of this command scope.
+        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(root);
+        string head;
+        try { head = repository.Head(); }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { head = ""; }
+        if (string.IsNullOrWhiteSpace(head) || head == "UNBORN")
         {
             throw new ProductException("Manual format and normalize commands require a valid Git HEAD recovery checkpoint. Create an initial commit or restore a valid HEAD, then rerun.");
         }
 
-        (int statusExitCode, string statusOutput, _) = RunProcess("git", engine.Root, "status", "--porcelain=v1", "--untracked-files=all");
-        if (statusExitCode != 0)
+        IReadOnlyList<RepositoryPathStatus> status;
+        try { status = repository.Status(); }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
         {
             throw new ProductException("Manual format and normalize commands could not verify Git worktree/index cleanliness for the recovery checkpoint. Repair Git status and rerun.");
         }
 
-        if (statusOutput.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Length > 0)
+        if (status.Count > 0)
         {
             throw new ProductException("Mutating format and normalize commands require a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun.");
         }
 
-        RewriteResult r = engine.Rewrite(command, paths);
+        RewriteResult r = invocation.Dependencies.FormatterFor(root)(command, paths);
         if (output == "json")
         {
             Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.TargetCount, r.ChangedCount, r.UnchangedCount, r.ChangedPaths, r.SelectedRuleIds }, Json));
