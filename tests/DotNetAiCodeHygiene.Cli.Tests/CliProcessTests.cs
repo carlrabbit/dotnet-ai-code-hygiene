@@ -916,7 +916,8 @@ public sealed class CliProcessTests
             await File.WriteAllTextAsync(whitespace, "public class Space{ public void Run(){ } }\n");
             await File.WriteAllTextAsync(both, "static public class Both{ public object Value=new object(); }\n");
             await File.WriteAllTextAsync(otherBatchStyle, "public class OtherStyle { public int Value = default(int); }\n");
-            await File.WriteAllTextAsync(clean, "using System.Collections.Generic;\npublic class Clean { public IReadOnlyList<string> Values => new List<string>(); public string Greeting => $\"hello\"; public string Display(int value) => $\"{value.ToString()}\"; }\n");
+            // Already canonical under the M0034 A2 member-boundary contract, so normalize leaves it unchanged.
+            await File.WriteAllTextAsync(clean, "using System.Collections.Generic;\npublic class Clean\n{\n    public IReadOnlyList<string> Values => new List<string>();\n\n    public string Greeting => $\"hello\";\n\n    public string Display(int value) => $\"{value.ToString()}\";\n}\n");
             await File.WriteAllTextAsync(modern, "sealed file class Modern { required public string Name { get; init; } }\n");
             _ = new ProfileManager(repo).Bootstrap();
             await CommitAllAsync(repo, "normalization batch fixture");
@@ -929,7 +930,10 @@ public sealed class CliProcessTests
             await Assert.That(changedPaths).IsEquivalentTo(["one/Style.cs", "one/Whitespace.cs", "one/Both.cs", "two/OtherStyle.cs", "two/Modern.cs"]);
             await Assert.That(normalizeJson.RootElement.TryGetProperty("checkOnly", out _)).IsFalse();
             await Assert.That(await File.ReadAllTextAsync(style)).Contains("new();");
-            await Assert.That(await File.ReadAllTextAsync(whitespace)).Contains("class Space {");
+            // The M0034 A2 single-line block settings make the SDK expand the compact type and member bodies.
+            string spaceAfterNormalize = await File.ReadAllTextAsync(whitespace);
+            await Assert.That(spaceAfterNormalize).Contains("public class Space");
+            await Assert.That(spaceAfterNormalize).DoesNotContain("class Space {");
             await Assert.That(await File.ReadAllTextAsync(both)).Contains("public static class Both");
             await Assert.That(await File.ReadAllTextAsync(otherBatchStyle)).Contains("= default;");
             string modernAfterNormalize = await File.ReadAllTextAsync(modern);

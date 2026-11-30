@@ -19,6 +19,7 @@ public class CanonicalizerTests
             """);
         string fixtureSource = "using System.Collections.Generic;\nclass Sample { int _value; public Sample(int value) { _value = value; } int Value() { return 1; } IReadOnlyList<int> Items() { return new List<int> { 1, 2, 3 }; } void Process(int first, string second, bool third) { }\n // autoformat:retain readability.comments -- keep the annotated member's layout\n void KeepComments() {\n // keep this comment's indentation\n Call();\n CallAgain();\n }\n}";
         await File.WriteAllTextAsync(sourcePath, fixtureSource);
+        _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
             await restore.WaitForExitAsync();
@@ -57,6 +58,7 @@ public class CanonicalizerTests
             """);
         const string fixture = "class Sample { static void Run(string[] args) { var count = 0; for (int i = 0; i < args.Length; i++) { if (args[i].Length == 0) { continue; } count++; } if (count > 1) { count--; } } }\n";
         await File.WriteAllTextAsync(source, fixture);
+        _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
             await restore.WaitForExitAsync();
@@ -282,7 +284,10 @@ public class CanonicalizerTests
         await Assert.That(result).Contains("IReadOnlyList<int> collectionInterface = [13, 14]");
         await Assert.That(result).Contains("object Local() { return new[] { 1, 2 }; }");
         await Assert.That(result).Contains("IEnumerable<int> LocalItems() { return [3, 4]; }");
-        await Assert.That(result).Contains("Func<object> callback = () => { return new[] { 5, 6 }; }");
+        // Block-lambda bodies expand to their own lines (the exact brace placement is asserted by the layout contract tests).
+        await Assert.That(result).Contains("Func<object> callback = () =>");
+        await Assert.That(result).Contains("return new[] { 5, 6 };");
+        await Assert.That(result).DoesNotContain("() => { return");
         await Assert.That(result).Contains("return [7, 8];");
     }
 
@@ -309,7 +314,7 @@ public class CanonicalizerTests
 
         string first = CSharpCanonicalizer.Normalize(source, null, out _);
         string second = CSharpCanonicalizer.Normalize(first, null, out _);
-        string finalLayout = CSharpCanonicalizer.NormalizeLayout(first, out _);
+        string finalLayout = CSharpCanonicalizer.ApplyReadabilityLayout(first, out _);
         static bool HasBlankLineBeforeDot(string text)
         {
             string[] lines = Regex.Split(text, "\\r\\n|\\r|\\n");
@@ -389,7 +394,10 @@ public class CanonicalizerTests
         const string source = """
             namespace Example;
             public sealed record Workspace(string Root, IReadOnlyList<string> Sources, IReadOnlyList<string> Templates, Document Document, Values Values, IReadOnlyList<string> Diagnostics);
-            public sealed class Service { public void Process(string first, string second, string third) { } }
+            public sealed class Service
+            {
+                public void Process(string first, string second, string third) { }
+            }
             """;
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
         string normalized = result.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -402,7 +410,7 @@ public class CanonicalizerTests
     public async Task ReducesOnlyExcessWhitespaceBeforeMethods()
     {
         const string source = "class Sample {\n    void First() { }\n\n\n    // preserve the comment and its attachment\n    void Second() { }\n    void Third() { }\n\n\n    void Fourth() { }\n}";
-        string result = CSharpCanonicalizer.NormalizeLayout(source, out _).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string result = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _).Replace("\r\n", "\n", StringComparison.Ordinal);
 
         await Assert.That(result).Contains("class Sample {\n    void First()");
         await Assert.That(result).Contains("// preserve the comment and its attachment\n    void Second()");

@@ -71,7 +71,8 @@ public sealed class RewriteEngine
                     retainedCommentIndentation[path] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source);
 
                     bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                    string normalized = CSharpCanonicalizer.Normalize(source, assigned[path].Project.ParseOptions as Microsoft.CodeAnalysis.CSharp.CSharpParseOptions, out IReadOnlyList<string> fileNotices);
+                    // Production phase 1 (A3): custom modernizations only. No readability layout precedes the SDK phases.
+                    string normalized = CSharpCanonicalizer.Modernize(source, assigned[path].Project.ParseOptions as Microsoft.CodeAnalysis.CSharp.CSharpParseOptions, out IReadOnlyList<string> fileNotices);
                     notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
                     if (!string.Equals(source, normalized, StringComparison.Ordinal))
                     {
@@ -107,8 +108,8 @@ public sealed class RewriteEngine
                 if (whitespaceExit != 0) { throw Failure("whitespace", whitespaceExit, output, eligible, bytes); }
             }
 
-            // Reapply only syntax layout after SDK whitespace so the SDK formatter cannot undo
-            // opinionated layouts such as a complete vertical parameter list.
+            // Production phase 4 (A3): the single custom readability layout, run once per file after SDK style and SDK
+            // whitespace, so the SDK formatter cannot undo opinionated layouts such as a complete vertical parameter list.
             if (command == "normalize")
             {
                 foreach (string path in eligible)
@@ -123,7 +124,7 @@ public sealed class RewriteEngine
                     }
 
                     bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                    string normalized = CSharpCanonicalizer.NormalizeLayout(source, out IReadOnlyList<string> fileNotices);
+                    string normalized = CSharpCanonicalizer.ApplyReadabilityLayout(source, out IReadOnlyList<string> fileNotices);
                     notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
                     if (!string.Equals(source, normalized, StringComparison.Ordinal))
                     {
@@ -156,6 +157,19 @@ public sealed class RewriteEngine
                     bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
                     byte[] body = sourceEncoding.GetBytes(restored);
                     File.WriteAllBytes(path, hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body);
+                }
+            }
+
+            if (command == "normalize")
+            {
+                // One long-line notice per file, computed from the final bytes after every phase and comment restoration.
+                foreach (string path in eligible)
+                {
+                    string? remaining = CSharpCanonicalizer.RemainingLongLineNotice(File.ReadAllText(path));
+                    if (remaining is not null)
+                    {
+                        notices.Add(session.Relative(path) + ": " + remaining);
+                    }
                 }
             }
 

@@ -248,10 +248,10 @@ Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
 ## M0034 — Two-Repository Autoformat Review Experiments
-**State:** ready for execution; explicit project-owner PR review required before closure  
-**Mode:** AI-executed investigation; two disposable target PRs left open and unmerged
+**State:** A3 implemented on PR #51 — preliminary custom layout removed; focused Autoformat verification 57/57; awaiting owner review; CORR-07 deferred; REVIEW-01 pending; DOC-01 partial; M0034 not closed  
+**Mode:** AI-executed investigation plus bounded Autoformat correction; two disposable target PRs left open and unmerged
 
-Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The project owner uses inline/general PR comments to identify optional corrections; the executor publishes evidence and stops at `AWAITING HUMAN REVIEW` until the owner decides what (if anything) to include. No automatic formatter fixes, repeat runs, test suite, or release qualification.
+Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The initial experiments are complete. On 2026-11-29 the owner explicitly authorized a first bounded correction: nullable-safe var modernization, SDK capability comparison with bounded normalize-only fallback and safe owned-policy upgrades, canonical member/nested-expression layout and final custom indentation, avoidance of redundant `init` project scans, and focused verification. A2 regenerated both Draft PRs and completed diagnostic builds. A3 corrects premature readability wrapping with one post-SDK layout pass; further regeneration is deferred until the owner reviews the focused correction. No additional speculative rule families, broad tests or release qualification.
 
 Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.  
 Planner-seeded ledger: `.execution/M0034-two-repo-autoformat-review-experiments.md`.

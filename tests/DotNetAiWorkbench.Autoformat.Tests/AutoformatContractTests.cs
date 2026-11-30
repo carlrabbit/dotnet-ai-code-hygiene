@@ -63,6 +63,35 @@ public class AutoformatContractTests
     }
 
     [Test]
+    public async Task SdkStylePhaseReceivesModernizedSourceWithoutReadabilityLayout()
+    {
+        string root = CreateRepo();
+        string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
+        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await File.WriteAllTextAsync(source, "class Sample { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
+        _ = AutoformatPolicy.Initialize(root);
+        await RestoreProjectAsync(root, project);
+        try
+        {
+            string? styleInput = null;
+            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
+            {
+                if (phase == "style") { styleInput = File.ReadAllText(files[0]); }
+                return (0, string.Empty);
+            });
+            RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
+            await Assert.That(styleInput).IsNotNull();
+            // Phase 1 (modernizations only): the SDK style phase must see the compact source, not a preliminary layout.
+            await Assert.That(styleInput!).Contains("class Sample { static void Run(string[] args) {");
+            // Phase 4 (single readability layout): the custom layout's own blank-line ownership is applied once after
+            // SDK whitespace. Brace expansion is SDK-owned and this stubbed run has no SDK, so the braces stay compact.
+            await Assert.That(await File.ReadAllTextAsync(source)).Contains("int count = 0;\n\nif (count > 1)");
+            await Assert.That(result.ChangedCount).IsEqualTo(1);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
     public async Task FailedSdkPhaseReportsPartialEditsWithoutRollingThemBack()
     {
         string root = CreateRepo();
