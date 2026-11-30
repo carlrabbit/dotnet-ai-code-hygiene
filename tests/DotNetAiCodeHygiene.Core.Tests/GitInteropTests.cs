@@ -67,6 +67,40 @@ public sealed class GitInteropTests
     }
 
     /// <summary>Creates base, main-only and feature commits, then the dirty working-tree state; returns the base commit.</summary>
+    /// <summary>
+    /// Real Git interpretation of the state-ignore rule Hygiene uses: runtime state under <c>.hygiene/.state</c> is ignored, while the
+    /// durable review handoff directory is not. Verified with real <c>git check-ignore</c> in a fresh disposable repository.
+    /// </summary>
+    [Test]
+    public async Task StateIgnoreRuleIsInterpretedByGitAndHandoffsRemainVisible()
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-git-ignore-interop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(repo);
+        try
+        {
+            Git(repo, "init", "-q", "-b", "main");
+            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "**/bin/\n**/obj/\n**/.hygiene/.state/\n");
+            await Assert.That(GitExitCode(repo, "check-ignore", "--quiet", ".hygiene/.state/latest-run.json")).IsEqualTo(0);
+            await Assert.That(GitExitCode(repo, "check-ignore", "--quiet", ".hygiene/reviews/B-34/request.json")).IsEqualTo(1);
+        }
+        finally { DeleteTree(repo); }
+    }
+
+    private static int GitExitCode(string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
     private static string BuildRepository(string repo)
     {
         Directory.CreateDirectory(Path.Combine(repo, "src", "nested"));

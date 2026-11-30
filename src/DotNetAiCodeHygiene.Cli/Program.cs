@@ -323,13 +323,13 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         {
             Directory.CreateDirectory(stage);
             var isolatedEnvironment = new Dictionary<string, string?> { ["NUGET_PACKAGES"] = cache, ["DOTNET_CLI_HOME"] = cliHome };
-            (int installCode, string installOut, string installErr) = RunProcess("dotnet", root, isolatedEnvironment, "tool", "install", packageId, "--tool-path", stage, "--verbosity", "quiet");
+            (int installCode, string installOut, string installErr) = RunDotNet(root, isolatedEnvironment, "tool", "install", packageId, "--tool-path", stage, "--verbosity", "quiet");
             if (installCode != 0)
             {
                 releaseUpdateState = new { status = "unavailable", currentVersion, detail = JoinOutput(installOut, installErr), action = "The configured NuGet sources did not provide a stable package for release discovery. Continue with this compatible installation or use the documented dotnet tool update command when online." };
                 return new(0, null, "Release discovery was unavailable; continuing with the compatible installed tool.");
             }
-            (int listCode, string installedList, string listError) = RunProcess("dotnet", root, isolatedEnvironment, "tool", "list", "--tool-path", stage, "--format", "json");
+            (int listCode, string installedList, string listError) = RunDotNet(root, isolatedEnvironment, "tool", "list", "--tool-path", stage, "--format", "json");
             string? stagedVersion = null;
             if (listCode == 0)
             {
@@ -376,12 +376,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = installed.ToString() };
             File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
             File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
-            var helper = new ProcessStartInfo("powershell.exe") { WorkingDirectory = invocationDirectory, UseShellExecute = false, CreateNoWindow = true };
-            helper.ArgumentList.Add("-NoProfile"); helper.ArgumentList.Add("-NonInteractive"); helper.ArgumentList.Add("-File"); helper.ArgumentList.Add(helperPath); helper.ArgumentList.Add(requestPath);
-            using (Process? background = Process.Start(helper))
-            {
-                if (background is null) { throw new EnvironmentException("Could not start the out-of-process release update helper."); }
-            }
+            invocation.Dependencies.StartDetached(invocationDirectory, "-NoProfile", "-NonInteractive", "-File", helperPath, requestPath);
             handoffStarted = true;
             return new(0, null, "A stable release is available. The updater will wait for this process to exit, update the tool, restart it, and revalidate the lifecycle.", Handoff: true);
         }
@@ -431,26 +426,22 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
 
     private sealed class AutonomousGitCheckpoint : IDisposable
     {
-        private readonly HygieneCommandLine owner;
-        private readonly string root;
+        private readonly RepositoryBoundary repository;
         private readonly string head;
         private readonly string index;
 
-        public AutonomousGitCheckpoint(HygieneCommandLine owner, string root)
+        public AutonomousGitCheckpoint(RepositoryBoundary repository)
         {
-            this.root = root;
-            this.owner = owner;
-            head = owner.GitLine(root, "rev-parse", "--verify", "HEAD");
-            if (head.Length == 0) { throw new ProductException("Autonomous hygiene requires an identifiable Git HEAD checkpoint."); }
-            index = string.Join(Environment.NewLine, owner.GitLines(root, "diff", "--cached", "--binary"));
-            string status = string.Join(Environment.NewLine, owner.GitLines(root, "status", "--porcelain=v1", "--untracked-files=all"));
-            if (index.Length != 0 || status.Length != 0) { throw new ProductException("Autonomous mutation requires a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun dotnet hygiene."); }
+            this.repository = repository;
+            head = repository.Head();
+            if (head.Length == 0 || head == "UNBORN") { throw new ProductException("Autonomous hygiene requires an identifiable Git HEAD checkpoint."); }
+            index = repository.StagedIdentity();
+            if (index.Length != 0 || repository.Status().Count != 0) { throw new ProductException("Autonomous mutation requires a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun dotnet hygiene."); }
         }
 
         public void Verify()
         {
-            if (owner.GitLine(root, "rev-parse", "--verify", "HEAD") != head
-                || string.Join(Environment.NewLine, owner.GitLines(root, "diff", "--cached", "--binary")) != index)
+            if (repository.Head() != head || repository.StagedIdentity() != index)
             { throw new ProductException("Git HEAD or index changed during autonomous hygiene. The run is incomplete; inspect and recover the worktree explicitly."); }
         }
 
@@ -472,11 +463,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     private int RunAutonomousLifecycle(string output, bool explicitBootstrap = false)
     {
         var engine = Engine();
-        using var transaction = new AutonomousGitCheckpoint(this, engine.Root);
+        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(engine.Root);
+        using var transaction = new AutonomousGitCheckpoint(repository);
         try { return RunAutonomousLifecycleCore(output, engine, transaction, explicitBootstrap); }
         catch (Exception error)
         {
-            string[] changed = GitLines(engine.Root, "status", "--porcelain=v1", "--untracked-files=all");
+            string[] changed = repository.Status().Select(entry => entry.Path).ToArray();
             throw new ProductException($"Autonomous hygiene stopped incomplete. The worktree remains inspectable; inspect or explicitly recover these paths: {string.Join(", ", changed)}. Original error: {error.Message}");
         }
     }
@@ -503,7 +495,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Bootstrap failed during restricted formatting. No baseline was accepted or installed as complete.");
                 return 0;
             }
-            RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
+            RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -601,7 +593,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
                 return 0;
             }
-            RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
+            RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -622,19 +614,20 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(failed, output, "Gate failed during restricted formatting. The gate is incomplete.");
             return 0;
         }
-        RewriteResult normalizedGate = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
+        RewriteResult normalizedGate = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
         transaction.Verify();
         RewriteResult formattedGate = new("format", normalizedGate.TargetCount, 0, normalizedGate.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
         string[] changedPaths = normalizedGate.ChangedPaths.Concat(formattedGate.ChangedPaths).Distinct(StringComparer.Ordinal).ToArray();
-        string[] changedSources = GitLines(engine.Root, "status", "--porcelain", "--", "*.cs");
-        string branch = GitLine(engine.Root, "branch", "--show-current");
-        string defaultBase = DetectLocalDefaultBase(engine.Root);
+        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(engine.Root);
+        string[] changedSources = repository.Status().Select(entry => entry.Path).Where(path => path.EndsWith(".cs", StringComparison.Ordinal)).ToArray();
+        string branch = repository.Branch();
+        string defaultBase = RepositoryReferences.DefaultBase(repository);
         string defaultBranch = defaultBase.StartsWith("origin/", StringComparison.Ordinal) ? defaultBase["origin/".Length..] : "";
         CheckResult check;
         string gate;
         bool defaultBranchCurrent = branch.Length > 0 && branch == defaultBranch;
-        bool hasValidFeatureBase = !defaultBranchCurrent && defaultBase.Length > 0 && GitExit(engine.Root, "merge-base", defaultBase, "HEAD") == 0;
+        bool hasValidFeatureBase = !defaultBranchCurrent && defaultBase.Length > 0 && repository.HasMergeBase(defaultBase);
         if (!defaultBranchCurrent && !hasValidFeatureBase)
         {
             var incomplete = new { schemaVersion = 1, status = "incomplete", lifecycle = "gate", action = "Identify an existing trusted comparison base for this feature branch (for example, dotnet hygiene check --base <trusted-ref>). Committed feature changes may be unreviewed; worktree-only inspection is unsafe and no remote or branch was inferred.", gate = (string?)null };
@@ -707,7 +700,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle }, output, "Baseline preparation failed during restricted formatting.");
             return 0;
         }
-        RewriteResult normalized = invocation.Dependencies.FormatterFor(invocation.WorkingDirectory)("normalize", []);
+        RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
         transaction.Verify();
         RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
@@ -786,7 +779,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         if (projects.Length == 0) { return []; }
         return projects.Select(project =>
         {
-            (int exitCode, string stdout, string stderr) = RunProcess("dotnet", root, "format", project, "whitespace", "--verify-no-changes", "--no-restore");
+            (int exitCode, string stdout, string stderr) = RunDotNet(root, null, "format", project, "whitespace", "--verify-no-changes", "--no-restore");
             string status = exitCode == 0 ? "clean" : exitCode == 2 ? "drift" : "assessment-unavailable";
             string details = string.Join(Environment.NewLine, new[] { stdout, stderr }.Where(value => !string.IsNullOrWhiteSpace(value)));
             return new FormatObservation(Path.GetRelativePath(root, project).Replace('\\', '/'), status, details.Trim(), []);
@@ -1005,62 +998,17 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
     }
 
-    private string[] GitLines(string root, params string[] args)
+    private (int ExitCode, string Stdout, string Stderr) RunDotNet(string root, IReadOnlyDictionary<string, string?>? environment, params string[] args)
     {
-        (int code, string stdout, _) = RunProcess("git", root, args);
-        if (code != 0) { return []; }
-        return stdout.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
-    }
-
-    private string GitLine(string root, params string[] args) => GitLines(root, args).FirstOrDefault() ?? "";
-    private int GitExit(string root, params string[] args) => RunProcess("git", root, args).ExitCode;
-
-    private string DetectLocalDefaultBase(string root)
-    {
-        string symbolic = GitLine(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD");
-        if (symbolic.StartsWith("origin/", StringComparison.Ordinal)
-            && GitExit(root, "show-ref", "--verify", "--quiet", "refs/remotes/" + symbolic) == 0)
+        try
         {
-            return symbolic;
+            ExternalCommandResult result = invocation.Dependencies.RunDotNet(root, environment, args);
+            return (result.ExitCode, result.StandardOutput, result.StandardError);
         }
-        string[] candidates = ["origin/main", "origin/master"];
-        var available = candidates.Select(reference => (Reference: reference, Commit: GitLine(root, "rev-parse", "--verify", reference + "^{commit}")))
-            .Where(candidate => !string.IsNullOrWhiteSpace(candidate.Commit)).ToArray();
-        var remote = available.Where(candidate => candidate.Reference.StartsWith("origin/", StringComparison.Ordinal)).ToArray();
-        if (remote.Length == 1) { return remote[0].Reference; }
-        if (remote.Length > 1) { return ""; }
-        return "";
-    }
-
-    private (int ExitCode, string Stdout, string Stderr) RunProcess(string executable, string workingDirectory, params string[] args) => RunProcess(executable, workingDirectory, null, args);
-
-    private (int ExitCode, string Stdout, string Stderr) RunProcess(string executable, string workingDirectory, IReadOnlyDictionary<string, string?>? environment, params string[] args)
-    {
-        if (executable == "git" && environment is null)
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
         {
-            // Git facts come from the command scope's explicit Git boundary (controlled in tests, real in production).
-            try
-            {
-                ExternalCommandResult git = invocation.Dependencies.Git(workingDirectory, args);
-                return (git.ExitCode, git.StandardOutput, git.StandardError);
-            }
-            catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
-            {
-                throw new EnvironmentException($"Could not start '{executable}'.");
-            }
+            throw new EnvironmentException("Could not start 'dotnet'.");
         }
-
-        var start = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        if (environment is not null) { foreach ((string key, string? value) in environment) { if (value is null) { start.Environment.Remove(key); } else { start.Environment[key] = value; } } }
-        foreach (string arg in args) { start.ArgumentList.Add(arg); }
-        using Process process = Process.Start(start) ?? throw new EnvironmentException($"Could not start '{executable}'.");
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        process.WaitForExit();
-        Task.WaitAll(stdoutTask, stderrTask);
-        string stdout = stdoutTask.Result;
-        string stderr = stderrTask.Result;
-        return (process.ExitCode, stdout, stderr);
     }
 
     private int RenderCheck(HygieneEngine engine, string[] paths, bool changed, string output, string? baseRef, bool reviewAll)

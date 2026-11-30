@@ -2,7 +2,7 @@ using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
-[Category("Interop")]
+[Category("Unit")]
 public sealed class M0005EvidenceTests
 {
     [Test]
@@ -13,15 +13,15 @@ public sealed class M0005EvidenceTests
         try
         {
             bool missingRejected = false;
-            try { new ProfileManager(repo).RequireCurrent(); }
+            try { new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).RequireCurrent(); }
             catch (ProductException e) { missingRejected = e.Message.Contains("bootstrap", StringComparison.OrdinalIgnoreCase); }
             await Assert.That(missingRejected).IsTrue();
-            _ = new ProfileManager(repo).Bootstrap();
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
             string marker = Path.Combine(repo, ".hygiene", "profile.json");
             string future = "{\n  \"schemaVersion\": 1,\n  \"profile\": \"dotnet-11\",\n  \"version\": 4\n}\n";
             await File.WriteAllTextAsync(marker, future);
             bool futureRejected = false;
-            try { new ProfileManager(repo).Update(); }
+            try { new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update(); }
             catch (ProductException e) { futureRejected = e.Message.Contains("Unsupported", StringComparison.OrdinalIgnoreCase); }
             await Assert.That(futureRejected).IsTrue();
             await Assert.That(await File.ReadAllTextAsync(marker)).IsEqualTo(future);
@@ -42,8 +42,8 @@ public sealed class M0005EvidenceTests
             string historical = Snapshot(repo);
 
             string? updateMessage = null, bootstrapMessage = null;
-            try { _ = new ProfileManager(repo).Update(); } catch (ProductException e) { updateMessage = e.Message; }
-            try { _ = new ProfileManager(repo).Bootstrap(); } catch (ProductException e) { bootstrapMessage = e.Message; }
+            try { _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update(); } catch (ProductException e) { updateMessage = e.Message; }
+            try { _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap(); } catch (ProductException e) { bootstrapMessage = e.Message; }
 
             await Assert.That(updateMessage).Contains("Unsupported hygiene profile");
             await Assert.That(bootstrapMessage).Contains("Unsupported hygiene profile");
@@ -63,13 +63,13 @@ public sealed class M0005EvidenceTests
             string beforeRetired = Snapshot(repo);
 
             string? message = null;
-            try { _ = new ProfileManager(repo).Update(); } catch (ProductException e) { message = e.Message; }
+            try { _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update(); } catch (ProductException e) { message = e.Message; }
 
             await Assert.That(message).Contains("style.braces.required");
             await Assert.That(Snapshot(repo)).IsEqualTo(beforeRetired);
 
             await File.WriteAllTextAsync(config, "{\n  \"schemaVersion\": 1,\n  \"disabledRules\": [\"docs.summary.quality.review\"],\n  \"userData\": \"preserve\"\n}\n");
-            _ = new ProfileManager(repo).Update();
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update();
             string retained = await File.ReadAllTextAsync(config);
             await Assert.That(retained).Contains("docs.summary.quality.review");
             await Assert.That(retained).Contains("userData");
@@ -91,7 +91,7 @@ public sealed class M0005EvidenceTests
         string repo = await NewProfileRepo(withProject: true);
         try
         {
-            var manager = new ProfileManager(repo);
+            var manager = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo));
             _ = manager.Bootstrap();
             string nested = Path.Combine(repo, "src", ".editorconfig");
             await File.WriteAllTextAsync(nested, "[*.cs]\ncsharp_style_implicit_object_creation_when_type_is_apparent = false\ncsharp_preferred_modifier_order = static,public,private,protected,internal\n");
@@ -116,32 +116,8 @@ public sealed class M0005EvidenceTests
         string repo = await NewProfileRepo(withProject: true);
         try
         {
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
             await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required")).IsFalse();
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
-    public async Task EC05TopLevelSdkElementProjectParticipatesInProfileAnalysis()
-    {
-        string repo = await NewProfileRepo();
-        try
-        {
-            string source = Path.Combine(repo, "src");
-            Directory.CreateDirectory(source);
-            await File.WriteAllTextAsync(Path.Combine(source, "App.csproj"), "<Project><Sdk Name=\"Microsoft.NET.Sdk\" /><PropertyGroup><TargetFramework>net11.0</TargetFramework><AnalysisLevel>10</AnalysisLevel><EnableNETAnalyzers>false</EnableNETAnalyzers><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"Api.cs\" /><PackageReference Include=\"StyleCop.Analyzers\" /></ItemGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(source, "Api.cs"), "public class Api { }\n");
-            await File.WriteAllTextAsync(Path.Combine(source, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
-
-            foreach (string setting in new[] { "AnalysisLevel", "EnableNETAnalyzers", "EnforceCodeStyleInBuild" })
-            {
-                await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/App.csproj" && f.Message.Contains(setting, StringComparison.Ordinal))).IsTrue();
-            }
-            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
-            await Assert.That(findings.Any(f => f.RuleId == "profile.stylecop.prohibited" && f.Path == "src/App.csproj")).IsTrue();
         }
         finally { DeleteTree(repo); }
     }
@@ -155,36 +131,14 @@ public sealed class M0005EvidenceTests
         {
             await File.WriteAllTextAsync(Path.Combine(repo, ".editorconfig"), "root = false\n[*.cs]\nindent_size = 2\n");
             await File.WriteAllTextAsync(Path.Combine(repo, "Directory.Build.props"), "<Project><PropertyGroup><UserSetting>keep</UserSetting></PropertyGroup></Project>\n");
-            _ = new ProfileManager(repo).Bootstrap();
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
             string editor = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
             string props = await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"));
             await Assert.That(editor.Contains("indent_size = 2", StringComparison.Ordinal)).IsTrue();
             await Assert.That(editor.Contains("root = false", StringComparison.Ordinal)).IsTrue();
             await Assert.That(props.Contains("<UserSetting>keep</UserSetting>", StringComparison.Ordinal)).IsTrue();
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
             await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == ".editorconfig")).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
-    public async Task EC05EffectiveImportedMsbuildPropertiesAndWarningPromotionAreReported()
-    {
-        string repo = await NewProfileRepo();
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(repo, "src"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Directory.Build.targets"), "<Project><PropertyGroup><AnalysisLevel>10</AnalysisLevel><EnableNETAnalyzers>false</EnableNETAnalyzers><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><TreatWarningsAsErrors>true</TreatWarningsAsErrors><WarningsAsErrors>CS0168</WarningsAsErrors></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
-            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/App.csproj" && f.Message.Contains("AnalysisLevel", StringComparison.Ordinal))).IsTrue();
-            foreach (string setting in new[] { "TreatWarningsAsErrors", "WarningsAsErrors" })
-            {
-                await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/Directory.Build.targets" && f.Message.Contains(setting, StringComparison.Ordinal))).IsTrue();
-            }
-            await Assert.That(findings.Any(f => f.Path == "src/App.csproj" && f.Message.Contains("EnableNETAnalyzers", StringComparison.Ordinal))).IsTrue();
-            await Assert.That(findings.Any(f => f.Path == "src/App.csproj" && f.Message.Contains("EnforceCodeStyleInBuild", StringComparison.Ordinal))).IsTrue();
         }
         finally { DeleteTree(repo); }
     }
@@ -202,10 +156,10 @@ public sealed class M0005EvidenceTests
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"nested/Api.cs\" /></ItemGroup></Project>");
             string config = Path.Combine(nested, ".editorconfig");
             await File.WriteAllTextAsync(config, "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-            IReadOnlyList<ProfileFinding> inherited = new ProfileManager(repo).Analyze();
+            IReadOnlyList<ProfileFinding> inherited = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
             await Assert.That(inherited.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
             await File.WriteAllTextAsync(config, "root = true\n[*.cs]\ndotnet_diagnostic.IDE0040.severity = none\n");
-            IReadOnlyList<ProfileFinding> cutoff = new ProfileManager(repo).Analyze();
+            IReadOnlyList<ProfileFinding> cutoff = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
             await Assert.That(cutoff.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0040", StringComparison.Ordinal))).IsTrue();
             await Assert.That(cutoff.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
         }
@@ -224,7 +178,7 @@ public sealed class M0005EvidenceTests
             await File.WriteAllTextAsync(Path.Combine(nested, "Projected.cs"), "public class Projected { }\n");
             await File.WriteAllTextAsync(Path.Combine(nested, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"nested/Projected.cs\" /></ItemGroup></Project>");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
             await Assert.That(findings.Any(f => f.Path == "src/nested/Loose.cs")).IsFalse();
             await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Projected.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
         }
@@ -239,7 +193,7 @@ public sealed class M0005EvidenceTests
         Directory.CreateDirectory(repo);
         try
         {
-            await RunGit(repo, "init", "-q");
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
             await File.WriteAllTextAsync(Path.Combine(container, ".editorconfig"), "root = true\n[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
@@ -247,28 +201,12 @@ public sealed class M0005EvidenceTests
             string before = Snapshot(repo);
 
             string? message = null;
-            try { _ = new ProfileManager(repo).Bootstrap(); } catch (ProductException e) { message = e.Message; }
+            try { _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap(); } catch (ProductException e) { message = e.Message; }
 
             await Assert.That(message).Contains("IDE0011");
             await Assert.That(Snapshot(repo)).IsEqualTo(before);
         }
         finally { DeleteTree(container); }
-    }
-
-    [Test]
-    public async Task EC09PackageCentralAndPathAnalyzerInputsAreDetectedWithoutDuplicateSourceFindings()
-    {
-        string repo = await NewProfileRepo(withProject: true);
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(repo, "lib"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "Directory.Packages.props"), "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup><PackageVersion Include=\"StyleCop.Analyzers\" Version=\"1.2.0\" /></ItemGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"StyleCop.Analyzers\" /><Analyzer Include=\"../lib/StyleCop.Analyzers.Custom.dll\" /></ItemGroup></Project>");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
-            await Assert.That(findings.Count(f => f.Path == "src/App.csproj")).IsEqualTo(1);
-            await Assert.That(findings.Count(f => f.Path == "Directory.Packages.props")).IsEqualTo(1);
-        }
-        finally { DeleteTree(repo); }
     }
 
     [Test]
@@ -279,13 +217,13 @@ public sealed class M0005EvidenceTests
         {
             string project = Path.Combine(repo, "src", "App.csproj");
             await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><Analyzer Include=\"..\\lib\\StyleCop.Custom.dll\" /></ItemGroup></Project>");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
             await Assert.That(findings.Count(f => f.Path == "src/App.csproj")).IsEqualTo(1);
             await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string assets = Path.Combine(repo, "src", "obj", "project.assets.json");
             Directory.CreateDirectory(Path.GetDirectoryName(assets)!);
             await File.WriteAllTextAsync(assets, "{\"targets\":{\"net11.0\":{\"StyleCop.Analyzers/1.2.0\":{\"analyzers\":{\"analyzers/dotnet/cs/StyleCop.Analyzers.dll\":{\"codeLanguage\":\"cs\"}}}}}}");
-            IReadOnlyList<ProfileFinding> resolved = new ProfileManager(repo).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
+            IReadOnlyList<ProfileFinding> resolved = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze().Where(f => f.RuleId == "profile.stylecop.prohibited").ToArray();
             await Assert.That(resolved.Count(f => f.Path == "src/App.csproj")).IsEqualTo(1);
         }
         finally { DeleteTree(repo); }
@@ -321,7 +259,7 @@ public sealed class M0005EvidenceTests
                 }
                 """;
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), code);
-            Finding[] structural = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
+            Finding[] structural = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
             await Assert.That(structural.Length).IsEqualTo(1);
             await Assert.That(structural[0].Message.Contains("declaration type parameter", StringComparison.Ordinal)).IsTrue();
 
@@ -342,7 +280,7 @@ public sealed class M0005EvidenceTests
                 }
                 """;
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), refs);
-            Finding[] validReferences = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
+            Finding[] validReferences = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
             await Assert.That(validReferences.Length).IsEqualTo(0);
         }
         finally { DeleteTree(repo); }
@@ -374,7 +312,7 @@ public sealed class M0005EvidenceTests
                     public T Empty<V>(int target) => default!;
                 }
                 """);
-            CheckResult result = new HygieneEngine(repo).Check([], false);
+            CheckResult result = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false);
             await Assert.That(result.Findings.Any(f => f.RuleId == "docs.summary.required" && f.Symbol!.Contains("other", StringComparison.Ordinal))).IsFalse();
             Finding[] structural = result.Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
             await Assert.That(structural.Length >= 4).IsTrue();
@@ -410,7 +348,7 @@ public sealed class M0005EvidenceTests
                     public void Invalid() { }
                 }
                 """);
-            Finding[] references = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent" && f.Message.Contains("must reference", StringComparison.Ordinal)).ToArray();
+            Finding[] references = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent" && f.Message.Contains("must reference", StringComparison.Ordinal)).ToArray();
             await Assert.That(references.Length).IsEqualTo(3);
             await Assert.That(references.Single(f => f.Observation == "missing name").Observation).IsEqualTo("missing name");
         }
@@ -449,7 +387,7 @@ public sealed class M0005EvidenceTests
                     public int UndocumentedReturn() => 0;
                 }
                 """);
-            Finding[] structural = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
+            Finding[] structural = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.xml.consistent").ToArray();
             await Assert.That(structural.Length).IsEqualTo(4);
             await Assert.That(structural.Any(f => f.Message.Contains("value-returning callable", StringComparison.Ordinal))).IsTrue();
             await Assert.That(structural.Any(f => f.Message.Contains("must contain prose", StringComparison.Ordinal))).IsTrue();
@@ -475,7 +413,7 @@ public sealed class M0005EvidenceTests
                 /// <custom>custom prose</custom>
                 public class Permissive { }
                 """);
-            Finding[] sentences = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.text.sentence").ToArray();
+            Finding[] sentences = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.text.sentence").ToArray();
             await Assert.That(sentences.Length).IsEqualTo(1);
             await Assert.That(sentences[0].Symbol!.Contains("Unpunctuated", StringComparison.Ordinal)).IsTrue();
         }
@@ -499,7 +437,7 @@ public sealed class M0005EvidenceTests
                 /// <param name="optional">This is optional parameter prose.</param>
                 public class Api { public void Run(int optional) { } }
                 """);
-            ReviewBatch batch = new HygieneEngine(repo).Check([], false).ReviewBatches.Single(b => b.RuleId == "docs.summary.quality.review");
+            ReviewBatch batch = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).ReviewBatches.Single(b => b.RuleId == "docs.summary.quality.review");
             string[] subjects = batch.PopulationItems!.Select(item => item.Symbol!).ToArray();
             await Assert.That(subjects.Any(name => name.Contains("Container", StringComparison.Ordinal))).IsTrue();
             await Assert.That(subjects.Any(name => name.Contains("Value", StringComparison.Ordinal))).IsTrue();
@@ -516,7 +454,7 @@ public sealed class M0005EvidenceTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "/// <remarks><inheritdoc/></remarks>\npublic class NestedInheritdoc { }\n");
-            Finding[] findings = new HygieneEngine(repo).Check([], false).Findings.Where(f => f.RuleId == "docs.summary.required").ToArray();
+            Finding[] findings = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped()).Check([], false).Findings.Where(f => f.RuleId == "docs.summary.required").ToArray();
             await Assert.That(findings.Length).IsEqualTo(1);
         }
         finally { DeleteTree(repo); }
@@ -532,11 +470,11 @@ public sealed class M0005EvidenceTests
             await File.WriteAllTextAsync(props, "<Project />\n");
             string rootProps = Path.Combine(repo, "Directory.Build.props");
             await File.AppendAllTextAsync(rootProps, "<!-- user-owned -->\n");
-            ProfileResult update = new ProfileManager(repo).Update();
+            ProfileResult update = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update();
             await Assert.That(update.ChangedPaths.Contains(".hygiene/profile/Hygiene.props")).IsTrue();
             await Assert.That((await File.ReadAllTextAsync(props)).Contains("<AnalysisLevel>11</AnalysisLevel>", StringComparison.Ordinal)).IsTrue();
             await Assert.That((await File.ReadAllTextAsync(rootProps)).Contains("user-owned", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(new ProfileManager(repo).Update().ChangedPaths.Count).IsEqualTo(0);
+            await Assert.That(new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update().ChangedPaths.Count).IsEqualTo(0);
         }
         finally { DeleteTree(repo); }
     }
@@ -545,31 +483,17 @@ public sealed class M0005EvidenceTests
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-m0005-evidence-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
-        await RunGit(repo, "init", "-q");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
         if (withProject)
         {
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
         }
-        _ = new ProfileManager(repo).Bootstrap();
+        _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
         return repo;
     }
 
-    private static async Task RunGit(string cwd, params string[] args)
-    {
-        var start = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-        using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)!;
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException(await process.StandardError.ReadToEndAsync());
-        }
-    }
 
     private static void DeleteTree(string path)
     {

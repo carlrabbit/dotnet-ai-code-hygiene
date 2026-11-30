@@ -7,9 +7,10 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
 /// Controlled external dependencies for ordinary Unit tests. Product logic runs unchanged; only the expensive boundaries
-/// are replaced: Git answers a clean repository with no commits from scripted outcomes, SDK evaluation fails if reached,
-/// and Roslyn projects are real in-memory workspaces whose documents are the fixture's real files on disk.
-/// Any unscripted Git command or SDK evaluation fails the test, so a Unit test cannot silently start a process.
+/// are replaced: Git answers from scripted repository facts or a clean unborn repository, SDK evaluation returns a supplied
+/// result, formatter operations return supplied outcomes, <c>dotnet</c> and detached helper processes answer only the
+/// identities a test names, and Roslyn projects are real in-memory workspaces whose documents are real files on disk.
+/// Any unscripted Git command, SDK evaluation, formatter operation or process fails the test, so a Unit test cannot start one silently.
 /// </summary>
 internal static class ControlledDependencies
 {
@@ -22,30 +23,52 @@ internal static class ControlledDependencies
     }
 
     /// <summary>Unborn HEAD, no working-tree or index changes, no merge base. Other Git invocations are not scripted.</summary>
-    internal static HygieneDependencies UnbornCleanRepository() =>
-        new(new UnbornCleanGit().Run, FailOnSdkEvaluation, InMemoryProjects);
+    internal static HygieneDependencies UnbornCleanRepository() => Fixture(new UnbornCleanGit().Run, FailOnSdkEvaluation);
 
     /// <summary>
     /// Unborn clean repository whose SDK evaluation returns the effective result of a bootstrapped dotnet-11 profile for any
     /// project: the three profile properties at their supported values, and the project's own .cs files as Compile items.
     /// Independent of MSBuild: the expectation is written here, not derived from the project's XML.
     /// </summary>
-    internal static HygieneDependencies Bootstrapped() =>
-        new(new UnbornCleanGit().Run, BootstrappedEvaluation, InMemoryProjects);
+    internal static HygieneDependencies Bootstrapped() => Fixture(new UnbornCleanGit().Run, BootstrappedEvaluation);
 
-    internal static HygieneDependencies WithGit(GitCommandRunner git) => new(git, FailOnSdkEvaluation, InMemoryProjects);
+    internal static HygieneDependencies WithGit(GitCommandRunner git) => Fixture(git, FailOnSdkEvaluation);
+
+    /// <summary>
+    /// Independently scripted repository facts for a CLI workflow (see <see cref="ScriptedRepository"/>): the bootstrapped SDK
+    /// evaluation, the in-memory Roslyn projects, a formatter whose normalize pass changes nothing unless the test supplies
+    /// another outcome, and format verification that reports a clean SDK whitespace check.
+    /// </summary>
+    internal static HygieneDependencies Scripted(ScriptedRepository repository, Func<string, string[], RewriteResult>? formatter = null) => new(
+        FailOnGit, BootstrappedEvaluation, InMemoryProjects,
+        Repository: _ => repository.Boundary,
+        Formatter: _ => formatter ?? CleanFormatter,
+        DotNet: BootstrappedDotNet,
+        DetachedStart: FailOnDetachedProcess);
+
+    /// <summary>Supplies independently specified formatter operation outcomes (changed paths and counts) instead of running Autoformat.</summary>
+    internal static HygieneDependencies WithFormatterOutcome(HygieneDependencies dependencies, Func<string, string[], RewriteResult> outcome) =>
+        dependencies with { Formatter = _ => outcome };
 
     /// <summary>
     /// Independently specified typed repository facts for product tests. No Git command runs: the Git runner throws if
     /// anything asks it for a process, and the SDK boundary fails as in other Unit fixtures.
     /// </summary>
-    /// <summary>Supplies independently specified formatter operation outcomes (changed paths and counts) instead of running Autoformat.</summary>
-    internal static HygieneDependencies WithFormatterOutcome(HygieneDependencies dependencies, Func<string, string[], RewriteResult> outcome) =>
-        dependencies with { Formatter = _ => outcome };
+    internal static HygieneDependencies TypedFacts(RepositoryBoundary facts) => new(
+        FailOnGit, FailOnSdkEvaluation, InMemoryProjects, _ => facts);
 
-    internal static HygieneDependencies TypedFacts(RepositoryBoundary facts) =>
-        new(static (_, _) => throw new InvalidOperationException("Unexpected Git process in a typed-facts Unit test."),
-            FailOnSdkEvaluation, InMemoryProjects, _ => facts);
+    private static HygieneDependencies Fixture(GitCommandRunner git, MSBuildEvaluationRunner evaluate) => new(
+        git, evaluate, InMemoryProjects,
+        Formatter: _ => FailOnFormatter,
+        DotNet: FailOnDotNet,
+        DetachedStart: FailOnDetachedProcess);
+
+    private static RewriteResult CleanFormatterOutcome(string command, string[] paths) => new(command, 0, 0, 0, [], []);
+
+    private static readonly Func<string, string[], RewriteResult> CleanFormatter = CleanFormatterOutcome;
+
+    private static readonly Func<string, string[], RewriteResult> FailOnFormatter = (command, _) =>
+        throw new InvalidOperationException("Unexpected formatter operation in a Unit test: " + command);
 
     private static ExternalCommandResult BootstrappedEvaluation(string workingDirectory, IReadOnlyList<string> arguments)
     {
@@ -66,6 +89,24 @@ internal static class ControlledDependencies
         };
         return new ExternalCommandResult(0, System.Text.Json.JsonSerializer.Serialize(evaluation), "");
     }
+
+    /// <summary>
+    /// Format verification of an SDK project reports a clean whitespace check. Any other <c>dotnet</c> invocation is unscripted
+    /// (tool discovery and installation, restore or build) and fails the test.
+    /// </summary>
+    private static ExternalCommandResult BootstrappedDotNet(string workingDirectory, IReadOnlyDictionary<string, string?>? environment, IReadOnlyList<string> arguments) =>
+        arguments.Count > 0 && arguments[0] == "format" && arguments.Contains("--verify-no-changes")
+            ? new ExternalCommandResult(0, "", "")
+            : throw new InvalidOperationException("Unexpected dotnet invocation in a Unit test: " + string.Join(' ', arguments));
+
+    private static readonly DotNetCommandRunner FailOnDotNet = (_, _, arguments) =>
+        throw new InvalidOperationException("Unexpected dotnet invocation in a Unit test: " + string.Join(' ', arguments));
+
+    private static readonly DetachedProcessStarter FailOnDetachedProcess = (_, arguments) =>
+        throw new InvalidOperationException("Unexpected detached process in a Unit test: " + string.Join(' ', arguments));
+
+    private static readonly GitCommandRunner FailOnGit = (_, arguments) =>
+        throw new InvalidOperationException("Unexpected Git process in a Unit test: " + string.Join(' ', arguments));
 
     /// <summary>Real Roslyn projects in memory; each documented source file keeps its real path under the fixture root.</summary>
     internal static readonly ProjectAcquisition InMemoryProjects = new(
@@ -117,6 +158,7 @@ internal static class ControlledDependencies
     private sealed class UnbornCleanGit
     {
         private static readonly ExternalCommandResult UnbornHead = new(128, "", "fatal: Needed a single revision");
+        private static readonly ExternalCommandResult NoReference = new(128, "", "fatal: ambiguous argument");
         private static readonly ExternalCommandResult Clean = new(0, "", "");
 
         public ExternalCommandResult Run(string workingDirectory, IReadOnlyList<string> arguments)
@@ -124,7 +166,9 @@ internal static class ControlledDependencies
             string command = string.Join(' ', arguments);
             if (command == "rev-parse --verify HEAD") { return UnbornHead; }
             if (command.StartsWith("status --porcelain", StringComparison.Ordinal)) { return Clean; }
+            if (command == "branch --show-current" || command == "diff --cached --binary") { return Clean; }
             if (command.StartsWith("merge-base ", StringComparison.Ordinal)) { return new ExternalCommandResult(128, "", "fatal: invalid ref"); }
+            if (command.StartsWith("symbolic-ref ", StringComparison.Ordinal) || command.StartsWith("rev-parse --verify ", StringComparison.Ordinal)) { return NoReference; }
             throw new InvalidOperationException("Unscripted Git invocation in a Unit test: " + command);
         }
     }

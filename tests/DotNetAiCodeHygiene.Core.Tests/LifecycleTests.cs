@@ -250,15 +250,15 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task ProfileBootstrapIsIdempotentPreservesUserContentAndReportsMandatoryViolations()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-profile-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(repo);
         try
         {
-            await RunGitExitCode(repo, "init", "-q");
-            var manager = new ProfileManager(repo);
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
+            var manager = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo));
             await Assert.That(manager.Bootstrap().ChangedPaths.Count).IsEqualTo(4);
             await File.AppendAllTextAsync(Path.Combine(repo, "Directory.Build.props"), "\n<!-- user-owned -->\n");
             await File.WriteAllTextAsync(Path.Combine(repo, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup><ItemGroup><PackageReference Include=\"StyleCop.Analyzers\" Version=\"1.0.0\" /></ItemGroup></Project>");
@@ -267,7 +267,7 @@ public sealed class LifecycleTests
             await Assert.That((await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"))).Contains("user-owned", StringComparison.Ordinal)).IsTrue();
             await Assert.That(manager.Bootstrap().FindingCount).IsEqualTo(2);
             await Assert.That(manager.Update().ChangedPaths.Count).IsEqualTo(0);
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             IRuleModule[] profileModules = RuleCatalog.Modules.Where(module => module.Descriptor.Id.StartsWith("profile.", StringComparison.Ordinal)).ToArray();
             await Assert.That(profileModules.Length).IsEqualTo(2);
             await Assert.That(profileModules[0].GetType() == profileModules[1].GetType()).IsFalse();
@@ -563,7 +563,7 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-handoff-" + Guid.NewGuid().ToString("N"));
@@ -571,8 +571,7 @@ public sealed class LifecycleTests
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "**/bin/\n**/obj/\n**/.hygiene/.state/\n");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string aPath = Path.Combine(repo, "src", "A.cs");
             string bPath = Path.Combine(repo, "src", "B.cs");
@@ -584,7 +583,7 @@ public sealed class LifecycleTests
             await File.WriteAllTextAsync(bPath, bSource);
             await File.WriteAllTextAsync(unrelatedPath, unrelatedSource);
 
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             ReviewBatch batch = engine.Check([], false).ReviewBatches.Single(b => b.RuleId == "docs.summary.quality.review");
             string statePath = Path.Combine(repo, ".hygiene", ".state", "latest-run.json");
             string stateBefore = await File.ReadAllTextAsync(statePath);
@@ -595,7 +594,6 @@ public sealed class LifecycleTests
             string expectedId = "HR-" + batch.Handle.Split('/')[0][2..] + "-B34";
             await Assert.That(Path.GetRelativePath(repo, defaultPath).Replace('\\', '/')).IsEqualTo(".hygiene/reviews/" + expectedId + "/request.json");
             await Assert.That(Regex.IsMatch(expectedId, "^HR-[A-Z0-9-]+$", RegexOptions.CultureInvariant)).IsTrue();
-            await Assert.That(await RunGitExitCode(repo, "check-ignore", "--quiet", ".hygiene/reviews/" + expectedId + "/request.json")).IsEqualTo(1);
 
             using (JsonDocument request = JsonDocument.Parse(await File.ReadAllTextAsync(defaultPath)))
             {
@@ -734,18 +732,17 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    [Category("Interop")]
+    [Category("Unit")]
     public async Task LatestRunPublishesOnlySuccessfulChecksAndStateIsGitIgnored()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src"));
         try
         {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), ".hygiene/.state/\n");
+            await ControlledInit(repo);
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "public class Sample { }");
-            var engine = new HygieneEngine(repo);
+            var engine = new HygieneEngine(repo, null, null, ControlledDependencies.Bootstrapped());
             CheckResult first = engine.Check([], false);
             string statePath = Path.Combine(repo, ".hygiene", ".state", "latest-run.json");
             string firstState = await File.ReadAllTextAsync(statePath);
@@ -758,7 +755,6 @@ public sealed class LifecycleTests
             try { _ = engine.Check(["missing.cs"], false); } catch (ProductException) { failed = true; }
             await Assert.That(failed).IsTrue();
             await Assert.That(await File.ReadAllTextAsync(statePath)).IsEqualTo(secondState);
-            await Git(repo, "check-ignore", ".hygiene/.state/latest-run.json");
         }
         finally { DeleteTree(repo); }
     }
@@ -1046,50 +1042,6 @@ public sealed class LifecycleTests
             await Assert.That(findings.Any(f => f.Message.Contains("for Debug", StringComparison.Ordinal))).IsFalse();
         }
         finally { DeleteTree(repo); }
-    }
-
-    private static async Task Git(string dir, params string[] args)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-
-        using Process p = Process.Start(start)!; await p.WaitForExitAsync();
-        if (p.ExitCode != 0)
-        {
-            throw new InvalidOperationException(await p.StandardError.ReadToEndAsync());
-        }
-
-        if (args.Length > 0 && args[0] == "init")
-        {
-            _ = new ProfileManager(dir).Bootstrap();
-        }
-    }
-
-    private static async Task<int> RunGitExitCode(string dir, params string[] args)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-
-        using Process process = Process.Start(start)!;
-        await process.WaitForExitAsync();
-        return process.ExitCode;
-    }
-
-    private static async Task RunDotnet(string dir, params string[] args)
-    {
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string arg in args) { start.ArgumentList.Add(arg); }
-        using Process process = Process.Start(start)!;
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string> error = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0) { throw new InvalidOperationException($"dotnet {string.Join(' ', args)} failed: {await error}; {await output}"); }
     }
 
     private static async Task ControlledInit(string dir)

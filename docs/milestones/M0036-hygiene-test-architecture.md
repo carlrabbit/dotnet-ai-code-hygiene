@@ -88,6 +88,31 @@ Verify category selection (Unit no expensive real adapter invocations, Interop/G
 
 **Required authority:** AGENTS.md, PROJECT-GUIDANCE.md (new local test ownership policy), ENGINEERING.md, ARCHITECTURE.md, current specs PROFILE, HYGIENE, AUTONOMOUS-WORKFLOW, SEMANTIC-REVIEWS, SAMPLING, REVIEW-HANDOFFS, DOCUMENTATION, REWRITES and RULE-CAPABILITIES as relevant, M0035 final validation contract. Update engineering/architecture and AGENTS test execution instructions to actual implementation; directly reconcile old topology and raw/obsolete examples. Planning owns the policy; implementer realizes it, does not update guide or redesign the next milestone. Preserve history.
 
-## Completion note (filled after implementation)
+## Completion note
 
-Record delivered boundaries, concise family disposition and remaining distinct real fixtures, actual commands/results and measured wall times, meaningful deviations and limitations, and follow-up recommendations. Reconcile all obligations before COMPLETE; no per-test evidence register.
+**Status: AWAITING HUMAN REVIEW** (implementation on PR #54, not merged). The obligation ledger is `.execution/M0036-hygiene-test-architecture.md`.
+
+**Delivered boundaries.** Typed repository facts (`RepositoryBoundary`, Git only through `GitRepositoryAdapter`) with the fail-closed base policy in `RepositoryReferences`; typed MSBuild evaluation (`MSBuildEvaluationAdapter`); Roslyn project acquisition (`ProjectAcquisition`); a formatter seam keyed by repository root; `dotnet` and detached-helper process seams for formatter verification and external tool update; `HygieneDependencies` threaded through the engine, sessions, profile, audit and CLI. `Program.cs` has no raw Git command and no direct process start.
+
+**Family disposition.**
+- Unit on controlled inputs: `LifecycleTests`, `GateLocalReviewTests`, `GateScriptedTests` (Git-dependent gate tests moved here), `M0005EvidenceTests`, `GitBoundaryUnitTests`, the Roslyn and modernization checks, and every CLI workflow family (`CliWorkflowUnitTests*`, `CliCommandUnitTests`, `CliUpdatePolicyUnitTests`, `CliFormatterRootUnitTests`). `CliProcessTests.cs` is removed.
+- Interop, one real fixture per contract: `GitInteropTests` (repository facts and `check-ignore` semantics), `SdkInteropTests` plus `M0005SdkEffectiveInteropTests` (real evaluation, imports, central packages), `CliNormalizationInteropTests` (real Autoformat delegation, protected native suppression).
+- Gate: `GateTests` (one built CLI process).
+- Stress: `ExhaustiveAuditStressTests` (explicit only, not run here).
+
+**Commands and results (this executor).**
+- Complete routine run, `eng/hygiene/validate.ps1` unfiltered, Stress excluded: Core 112 passed, 130.9 s; CLI 46 passed, 128.9 s; wall 4 m 32 s; exit 0.
+- Category runs: Core Unit 78 passed (37.6 s); CLI Unit 44 passed (about 18–22 s); Core Interop 13 passed (60.6 s); Git Interop 2 passed (5.4 s); CLI normalization Interop 1 passed (105 s).
+- Selector error paths verified: `-Category` with `-Class` refused; `-Category Stress` refused; unknown category refused; `-Category Gate -Project Core` fails with zero matches.
+- Baselines (earlier, same executor): cc8e741 Core 414.6 s and CLI 399.9 s wrapper.
+
+**Deviations and limitations.**
+- Three M0025 project-reference checks and `M0025BehaviorRuleTests` stay Interop. The in-memory provider does not model project references, and one serializer-boundary subject the real SDK produces was not produced on controlled projects. That difference is unexplained, so the equivalence is not verified.
+- In-memory Roslyn checks cost about 2.5 s each, so the Unit objective of 30 s is not met. The Interop plus Gate objective of 60 s is not met either: the normalization fixture alone takes about 105 s.
+- Routine wall time fell from about 814 s (baseline, Core plus CLI) to about 272 s (final routine run). The comparison is not a like-for-like sequential cost.
+
+**Follow-up recommendations.**
+- Explain the `M0025BehaviorRuleTests` serializer-boundary difference between in-memory and real SDK projects, then decide whether that test can move to Unit.
+- Reduce in-memory Roslyn cost (for example, a smaller reference set per fixture) before tightening the Unit objective.
+- Split the normalization fixture only if a cheaper bootstrap becomes available without duplicating the real delegation.
+- Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.

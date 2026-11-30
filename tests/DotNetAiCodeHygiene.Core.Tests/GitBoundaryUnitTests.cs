@@ -28,7 +28,12 @@ public sealed class GitBoundaryUnitTests
                     new RepositoryPathStatus("src/Gone.cs", IsUntracked: false, IsDeleted: true)],
                 MergeBase: reference => throw new ProductException("unexpected merge base " + reference),
                 PathsChangedSince: _ => [],
-                Hunks: (reference, relative) => reference == head && relative == "src/Old.cs" ? [new ChangedHunk(3, 1)] : throw new InvalidOperationException("unexpected hunk request"));
+                Hunks: (reference, relative) => reference == head && relative == "src/Old.cs" ? [new ChangedHunk(3, 1)] : throw new InvalidOperationException("unexpected hunk request"),
+                Branch: () => "main",
+                StagedIdentity: () => "",
+                HasMergeBase: _ => false,
+                RemoteHead: () => "",
+                ReferenceCommit: _ => "");
             using var session = new RepositorySession(root, ControlledDependencies.TypedFacts(facts));
 
             // Deleted status entries never become targets; the untracked and modified .cs files do.

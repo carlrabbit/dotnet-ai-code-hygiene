@@ -9,16 +9,43 @@ internal sealed record RepositoryPathStatus(string Path, bool IsUntracked, bool 
 internal sealed record ChangedHunk(int NewStart, int NewCount);
 
 /// <summary>
-/// Typed repository facts consumed by product decisions (target selection, changed-line attribution, checkpoint identity).
-/// Command construction, process execution and output decoding belong to <see cref="GitRepositoryAdapter"/>; tests supply
-/// independently specified facts directly and never reproduce Git semantics.
+/// Typed repository facts consumed by product decisions (target selection, changed-line attribution, checkpoint identity,
+/// autonomous base selection). Command construction, process execution and output decoding belong to
+/// <see cref="GitRepositoryAdapter"/>; tests supply independently specified facts directly and never reproduce Git semantics.
+/// Reference lookups return an empty string when the reference does not resolve; invalid requests throw instead.
 /// </summary>
 internal sealed record RepositoryBoundary(
     Func<string> Head,
     Func<IReadOnlyList<RepositoryPathStatus>> Status,
     Func<string, string> MergeBase,
     Func<string, IReadOnlyList<string>> PathsChangedSince,
-    Func<string, string, IReadOnlyList<ChangedHunk>> Hunks);
+    Func<string, string, IReadOnlyList<ChangedHunk>> Hunks,
+    Func<string> Branch,
+    Func<string> StagedIdentity,
+    Func<string, bool> HasMergeBase,
+    Func<string> RemoteHead,
+    Func<string, string> ReferenceCommit);
+
+/// <summary>
+/// Product policy for choosing the comparison base of an autonomous feature-branch gate, built only from typed facts.
+/// The remote default is origin/HEAD when it resolves; otherwise the single resolvable origin/main or origin/master.
+/// Absence and ambiguity both return no base, which makes the gate fail closed.
+/// </summary>
+internal static class RepositoryReferences
+{
+    internal static string DefaultBase(RepositoryBoundary repository)
+    {
+        string symbolic = repository.RemoteHead();
+        if (symbolic.StartsWith("origin/", StringComparison.Ordinal) && repository.ReferenceCommit("refs/remotes/" + symbolic).Length > 0)
+        {
+            return symbolic;
+        }
+        string[] remote = new[] { "origin/main", "origin/master" }
+            .Where(reference => repository.ReferenceCommit(reference + "^{commit}").Length > 0)
+            .ToArray();
+        return remote.Length == 1 ? remote[0] : "";
+    }
+}
 
 /// <summary>
 /// The real Git adapter: builds the Git commands, runs them through the explicit runner, and decodes their output into
@@ -35,13 +62,38 @@ internal static class GitRepositoryAdapter
         Status: () => ReadStatus(git, root),
         MergeBase: reference => ReadMergeBase(git, root, reference),
         PathsChangedSince: merge => ReadPathsChangedSince(git, root, merge),
-        Hunks: (reference, relative) => ReadHunks(git, root, reference, relative));
+        Hunks: (reference, relative) => ReadHunks(git, root, reference, relative),
+        Branch: () => Output(git, root, "branch", "--show-current"),
+        StagedIdentity: () => Output(git, root, "diff", "--cached", "--binary"),
+        HasMergeBase: reference => Invoke(git, root, ["merge-base", reference, "HEAD"]).ExitCode == 0,
+        RemoteHead: () => Output(git, root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"),
+        ReferenceCommit: specification => Output(git, root, "rev-parse", "--verify", specification));
+
+    /// <summary>
+    /// The only place a Git process start failure is classified: a missing or unstartable executable is the environment
+    /// condition (exit 4), distinct from a failed Git command, which callers interpret from its exit status.
+    /// </summary>
+    private static ExternalCommandResult Invoke(GitCommandRunner git, string root, IReadOnlyList<string> arguments)
+    {
+        try { return git(root, arguments); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            throw new EnvironmentException("Git is unavailable.");
+        }
+    }
 
     private static string Run(GitCommandRunner git, string root, params string[] arguments)
     {
-        ExternalCommandResult result = git(root, arguments);
+        ExternalCommandResult result = Invoke(git, root, arguments);
         if (result.ExitCode != 0) { throw new IOException(result.StandardError); }
         return result.StandardOutput;
+    }
+
+    /// <summary>Non-throwing lookup: a failed reference or query yields an empty fact rather than a process error.</summary>
+    private static string Output(GitCommandRunner git, string root, params string[] arguments)
+    {
+        ExternalCommandResult result = Invoke(git, root, arguments);
+        return result.ExitCode == 0 ? result.StandardOutput.Trim() : "";
     }
 
     private static string ReadHead(GitCommandRunner git, string root)
