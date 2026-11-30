@@ -1,7 +1,7 @@
 # Milestone — M0034: Two-Repository Autoformat Review Experiments
 
 **ID:** M0034  
-**State:** A2 correction round 2 implemented and focused-verified; implementation corrections ready for review; experiment regeneration pending and deferred; M0034 not complete  
+**State:** Milestone status: AWAITING HUMAN REVIEW. A2 implementation and verification are complete; final regeneration of both Draft PRs performed; one material formatter defect returned for owner decision; M0034 not closed  
 **Type:** investigation with bounded product correction  
 **Planning base:** workbench `main` at `33f438a3c4507ea5ad86ac12bb587adacc682273`  
 **Methodology:** pinned Agentic Project Guides **1.1.1** in `.guide/system/` and project `docs/PROJECT-GUIDANCE.md`  

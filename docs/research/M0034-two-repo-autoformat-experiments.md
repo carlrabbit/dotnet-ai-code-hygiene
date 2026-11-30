@@ -2,7 +2,7 @@
 
 ## Status
 
-**AWAITING HUMAN REVIEW.** Both experimental Draft PRs were regenerated under A2 with the corrected CLI (see the A2 corrected regeneration section below) and remain unmerged. The initial raw-output commits are preserved; corrected generations are appended. Milestone closure requires the project owner's review decision. Nothing here authorizes merging, repairing generated source or release qualification.
+**AWAITING HUMAN REVIEW.** Both experimental Draft PRs were regenerated under A2 with the corrected CLI (final A2 generation: see "Final A2 generation (CORR-07, 2026-11-30)" below) and remain unmerged. The initial raw-output commits are preserved; corrected generations are appended. Milestone closure requires the project owner's review decision. Nothing here authorizes merging, repairing generated source or release qualification.
 
 ## Experiment PRs
 
@@ -136,4 +136,54 @@ The tool's own notices remain. They are emitted by both layout passes, so they o
 
 - Corrections implemented in the implementation branch: top-level `var` scope; missing mandatory effective settings rejected behind a nested `root = true`; argument-list wrapping measured on the invocation head; anonymous-object expansion left to the SDK; overlong-line notices reported once per file from final bytes; the real-SDK fixture corrected to a committed clean-checkpoint input.
 - SDK capability record (representative input, effective-option delta, both outputs): `docs/research/M0034-a2-sdk-capability-record.md`.
-- **Experimental regeneration is deferred.** The owner sequenced the next full regeneration after this round is accepted. The corrected generations already in PR #49 (`d4564d9`) and PR #26 (`ceeb5d3`) were produced by revision `91a8d45`. Neither contains output from round 2. Their PR descriptions now say so. CORR-07 is pending the final regeneration and is not waived.
+- (Historical, superseded by "Final A2 generation (CORR-07, 2026-11-30)".) **Experimental regeneration was deferred at that point.** The owner sequenced the next full regeneration after this round is accepted. The corrected generations already in PR #49 (`d4564d9`) and PR #26 (`ceeb5d3`) were produced by revision `91a8d45`. Neither contains output from round 2. Their PR descriptions now say so. CORR-07 is pending the final regeneration and is not waived.
+
+## Final A2 generation (CORR-07, 2026-11-30)
+
+Three generations now exist for each target. They are distinct and must not be conflated:
+
+| Generation | Revision / CLI | Workbench PR #49 | YADG PR #26 |
+|---|---|---|---|
+| Initial (2026-11-29, historical) | `33f438a` / `33f438a` CLI | `6504bbe` (no policy commit) | `ec5a03f` policy + `8ed4ec9` output (CS8600 build failure) |
+| First corrected (round 1) | CLI `91a8d45` | `d4564d9` | `ceeb5d3` |
+| **Final A2 (this round)** | **CLI `66eb444`** (product source `8bd7ad3`) | **`2f82400`** | **`a880cab`** |
+
+**Final CLI artifact.** Release publish of `DotNetAiWorkbench.Autoformat.Cli` from a detached worktree at `66eb444`, outside both targets. SDK `11.0.100-rc.3.26522.148`. `DotNetAiWorkbench.Autoformat.Cli.dll` SHA-256 `42848d221436f065b7e506df604bfb03b0b16bd43aad9aaac3c8b3073ec8ce38`. Product source of `66eb444` equals `8bd7ad3`; the newer commit changes only tests and the ledger.
+
+**Procedure (both targets, identical).** Fresh detached checkout at the original baseline; `dotnet restore` of the root solution; one `init --output json`; policy checkpoint commit (disposable, not on the PR branch); clean checkpoint; one full `normalize --output json` with no path filter; source commit (disposable); one root-solution `dotnet build -c Release`. No hand repair. Then the source tree was appended to the existing PR branch as a fast-forward commit (`read-tree` to the generation tree). Trees of the appended commits were verified equal to the generation trees.
+
+| Target | `init` | `normalize` (selected / changed) | Wall time (normalize) | Diagnostic build | PR commit |
+|---|---|---|---:|---|---|
+| Workbench `33f438a` | `upgraded`, `.editorconfig` only | 97 / 92 | 384 s | succeeded; 0 errors; 10 pre-existing `EnableGenerateDocumentationFile` configuration warnings; 14 s | `2f82400` |
+| YADG `1d3342e` | `initialized`, `.editorconfig` only | 36 / 33 | 75 s | succeeded; 0 errors; 0 warnings; 10 s | `a880cab` |
+
+Timing caveat: the machine was under lower load for this run than for round 1 (round 1 normalize: 1 300 s workbench, 133 s YADG). Durations are observations only, not benchmarks, and are not comparable with the initial 299.858 s and 79.088 s.
+
+**Diagnostics.** No CS-coded error or warning in either final build. Both original CS8600 sites are gone: workbench `src/DotNetAiWorkbench.Autoformat.Cli/Program.cs` `FindRoot` keeps `var directory = new DirectoryInfo(...)` (reassigned via `directory = directory.Parent`); YADG `tests/Yadg.IntegrationTests/M0019FocusedTests.cs` `FindRepositoryRoot` keeps `var current = new DirectoryInfo(...)`, where the initial generation had `DirectoryInfo current = new(...)`.
+
+**Overlong lines** (physical `.cs` lines > 120 characters, comment-only lines excluded): workbench 2 950 at base → 759 (round 1) → **762** (final, 3 more than round 1); YADG 1 945 → 1 410 → **265**. Files with a final long-line notice: workbench 79; YADG 28. Each file has exactly one notice.
+
+**Focused inspection of the final generation (implementation-agent review, not a semantic review or owner approval).**
+
+- Constructor argument with initializer (owner-flagged `Program.cs` `yoloAll`): correct. `Option<bool> yoloAll = new("--yolo-all")` stays on one line; the initializer follows on its own block. No hanging constructor argument.
+- Boolean and conditional continuations (owner-flagged `GateLocalReview.AcceptedBeforeThisGate`): correct. `observations.Any(` on its own line, operands one level deeper, closing `);` at the call indentation. Conditional `?`/`:` levels in `ModernizationSourceExceptions` are one level per nesting.
+- Nested invocations, lambdas and anonymous objects (`Program.cs`): correct. SDK-expanded anonymous members keep `new` / `{` / `}` at the anchor, and interiors shift with reflowed enclosing calls.
+- Declaration groups and registrations (`Program.cs` `Build()`): correct. Option declarations are grouped; a blank line separates them from registrations and from `Command` declarations.
+
+**Defect found — sticky over-wrap of constructor calls (material; returned for review, not fixed in this round).**
+
+Mechanism. Pre-SDK canonicalization expands `var x = new T(...)` into an explicit `T x = new T(...)`, which lengthens the physical line. The pre-SDK layout pass then wraps the constructor argument list on that canonical text. The SDK's later implicit-object-creation fix shortens the call back to `new(...)`. Line breaks already in the input are sticky, so the wrap survives even though the call now fits. The round-2 contract ("short expressions that fit ... need not be wrapped") is not met for these.
+
+Traced instances (file:line in the final generation; base form from `33f438a`):
+
+- `src/DotNetAiCodeHygiene.Core/RepositorySession.cs:` `Dictionary<…> assigned = new(` / `StringComparer.OrdinalIgnoreCase` / `);`. Base: `var assigned = new Dictionary<…>(StringComparer.OrdinalIgnoreCase);` on one line. The call fits within 120 columns.
+- `src/DotNetAiCodeHygiene.Core/Rules/SemanticReview/SharedModernizationBudget.cs:` `List<…> selected = new(` / `MaximumPackages` / `);`. Base: `var selected = new List<…>(MaximumPackages);`.
+- `src/DotNetAiCodeHygiene.Cli/ToolInstallationScope.cs:41` `return new(` / `null,` / `null,` / `null` / `);`. Base: `if (…) { return new(null, null, null); }` on one line. The pre-SDK line was over 120 columns only because the `if` was not yet expanded.
+
+Other candidates of the same measurable class (head ≤ 120 columns at their final column; not individually traced): workbench `src/DotNetAiCodeHygiene.Cli/Program.cs` `new("check", …)` and `new("expand", …)` on the line before `audit`/`check`; and several `new(StringComparer.OrdinalIgnoreCase)` sites in `ModernizationSourceExceptions.cs` and `Autoformat.Core/RepositorySession.cs`. A full count of such sites is pending the owner's decision. Wraps that are legitimate (block lambdas or multiline content as arguments) are not defects.
+
+Remedy options for the owner (not implemented): make length decisions in the final pass only, so pre-SDK canonicalization geometry does not become sticky; or decide that SDK-shortened constructs should be re-measured after style. Either changes the layout architecture and is therefore not authorized in this round.
+
+**Other residual limitations.** The spec's illustrative logical-chain example (about 105 columns) remains inline under the 120-column rule; owner interpretation pending. Overlong lines without a supported boundary remain. The policy checkpoint and source-output commit SHAs recorded above (`57e0cd1`, `585f274`, `7310bce`, `9a9d3d0`) were produced by the disposable runs; the corresponding PR commits contain their trees.
+
+**Deferred.** Release qualification, packaging and installed-consumer checks were not run, as the milestone requires.

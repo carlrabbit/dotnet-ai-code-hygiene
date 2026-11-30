@@ -248,7 +248,7 @@ Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
 ## M0034 — Two-Repository Autoformat Review Experiments
-**State:** A2 correction round 2 implemented on PR #51, ready for review; experiment regeneration (PR #49, PR #26) deferred and pending; the existing corrected generations predate round 2; M0034 not complete  
+**State:** Milestone status: AWAITING HUMAN REVIEW (A2 final regeneration of PR #49 and PR #26 performed; one material formatter defect returned for owner decision; M0034 not closed)  
 **Mode:** AI-executed investigation plus bounded Autoformat correction; two disposable target PRs left open and unmerged
 
 Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The initial experiments are complete. On 2026-11-29 the owner explicitly authorized a first bounded correction: nullable-safe var modernization, SDK capability comparison with bounded normalize-only fallback and safe owned-policy upgrades, canonical member/nested-expression layout and final custom indentation, avoidance of redundant `init` project scans, and focused verification. The implementer will append regenerated raw output to the **same** two Draft experiment PRs and run a diagnostic build of each, then request review again. No additional speculative rule families, broad tests or release qualification.
