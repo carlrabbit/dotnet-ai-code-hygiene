@@ -42,12 +42,19 @@ internal static class CSharpCanonicalizer
         SyntaxNode rewritten = new BlankLineRewriter().Visit(root)!;
         rewritten = CSharpLayoutEngine.Apply(rewritten, newline);
         string result = rewritten.ToFullString();
-        int remainingLongLines = Microsoft.CodeAnalysis.Text.SourceText.From(result).Lines
-            .Count(line => line.Span.Length > 120 && !result[line.Start..line.End].TrimStart().StartsWith("//", StringComparison.Ordinal));
-        notices = remainingLongLines > 0
-            ? [$"{remainingLongLines} source line(s) remain over the 120-character soft target where no supported syntax wrapping boundary was applied."]
-            : [];
+        // Long-line reporting is produced once per file from the final output (RemainingLongLineNotice), not per phase.
+        notices = [];
         return result;
+    }
+
+    /// <summary>Reports the overlong-line count of a file's final text, or null when none remain.</summary>
+    internal static string? RemainingLongLineNotice(string text)
+    {
+        int remainingLongLines = Microsoft.CodeAnalysis.Text.SourceText.From(text).Lines
+            .Count(line => line.Span.Length > 120 && !text[line.Start..line.End].TrimStart().StartsWith("//", StringComparison.Ordinal));
+        return remainingLongLines > 0
+            ? $"{remainingLongLines} source line(s) remain over the 120-character soft target where no supported syntax wrapping boundary was applied."
+            : null;
     }
 
     internal static IReadOnlyList<RetainedCommentIndentation> CaptureRetainedCommentIndentation(string source)
@@ -207,7 +214,13 @@ internal static class CSharpCanonicalizer
         private static bool MayBeReassignedOrExposed(LocalDeclarationStatementSyntax declaration, string name)
         {
             SyntaxNode? parent = declaration.Parent;
-            SyntaxNode scope = parent is SwitchSectionSyntax section && section.Parent is not null ? section.Parent : parent ?? declaration;
+            // Top-level statements are wrapped in GlobalStatement siblings; their scope is the whole compilation unit.
+            SyntaxNode scope = parent switch
+            {
+                SwitchSectionSyntax section when section.Parent is not null => section.Parent,
+                GlobalStatementSyntax { Parent: { } unit } => unit,
+                _ => parent ?? declaration
+            };
             int declarations = 0;
             foreach (SyntaxNode node in scope.DescendantNodesAndSelf())
             {

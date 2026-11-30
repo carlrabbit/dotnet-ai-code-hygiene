@@ -28,7 +28,7 @@ internal static class CSharpLayoutEngine
     internal static SyntaxNode Apply(SyntaxNode root, string newline)
     {
         string text = root.ToFullString();
-        var planner = new Planner(root, NewlineFlags(root));
+        var planner = new Planner(root, text, NewlineFlags(root));
         return new Walker(text, newline, planner).Run(root);
     }
 
@@ -53,11 +53,13 @@ internal static class CSharpLayoutEngine
         private sealed class Planner
     {
         private readonly bool[] newlineBefore;
+        private readonly string sourceText;
         private readonly Dictionary<int, int> indexes = new();
 
-        public Planner(SyntaxNode root, bool[] newlineBefore)
+        public Planner(SyntaxNode root, string sourceText, bool[] newlineBefore)
         {
             this.newlineBefore = newlineBefore;
+            this.sourceText = sourceText;
             int index = 0;
             foreach (SyntaxToken token in root.DescendantTokens())
             {
@@ -135,6 +137,8 @@ internal static class CSharpLayoutEngine
 
         private static bool Long(SyntaxNode node, int column) => column + Flat(node) > SoftLimit;
 
+        private bool HeadLong(int start, int end, int column) => column + Flat(sourceText[start..end]) > SoftLimit;
+
         /// <summary>True when the input already spans multiple physical lines inside the node.</summary>
         private bool SourceNewline(SyntaxNode node)
         {
@@ -179,8 +183,10 @@ internal static class CSharpLayoutEngine
 
             Defer(list.OpenParenToken, columns =>
             {
+                // Length is measured on the invocation head only (through the closing parenthesis). An object initializer
+                // or other trailing syntax belongs to its own boundary and must not force this argument list to wrap.
                 bool wraps = list.Arguments.Any(IsMultilineContent) || IsMultilineContent(list)
-                    || list.Parent is { } owner && Long(owner, columns(owner.GetFirstToken().SpanStart));
+                    || list.Parent is { } owner && HeadLong(owner.SpanStart, list.CloseParenToken.Span.End, columns(owner.GetFirstToken().SpanStart));
                 if (!wraps)
                 {
                     return;
@@ -277,25 +283,14 @@ internal static class CSharpLayoutEngine
                 return;
             }
 
+            // The SDK owns the one-member-per-line expansion and brace placement of anonymous objects once the
+            // fixed setting is present (M0034 A2 capability experiment). Custom layout only shifts their interior
+            // when an enclosing construct it reflows moves the `new` anchor, so it does not duplicate that expansion.
             Region(anonymous);
             foreach (AnonymousObjectMemberDeclaratorSyntax member in anonymous.Initializers)
             {
                 Region(member);
             }
-
-            if (Protected(anonymous))
-            {
-                return;
-            }
-
-            // Anonymous objects always use one member per line, with braces at the new-expression anchor.
-            Break(anonymous.OpenBraceToken, anonymous.NewKeyword, 0);
-            foreach (AnonymousObjectMemberDeclaratorSyntax member in anonymous.Initializers)
-            {
-                Break(member.GetFirstToken(), anonymous.NewKeyword, 1);
-            }
-
-            Break(anonymous.CloseBraceToken, anonymous.NewKeyword, 0);
         }
 
         private void PlanConditional(ConditionalExpressionSyntax conditional)

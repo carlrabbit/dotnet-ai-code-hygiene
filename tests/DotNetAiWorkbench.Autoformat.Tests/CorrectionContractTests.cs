@@ -318,10 +318,10 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
-    // Real SDK regression (CORR-06): the one reusable fixture. format is SDK-whitespace-only and therefore leaves the
-    // compact catch clause and block lambda alone; normalize expands them and reaches a byte-identical fixed point.
+    // Real SDK regression (CORR-06): one reusable committed fixture. format and normalize start from the same committed input
+    // under the clean-checkpoint rule; committed normalized output is a byte-identical fixed point; protected boundaries survive.
     [Test]
-    public async Task SdkFixtureFormatStaysSdkOnlyAndNormalizeReachesAFixedPoint()
+    public async Task SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint()
     {
         const string fixture = """
             using System;
@@ -330,46 +330,78 @@ public sealed class CorrectionContractTests
             {
                 public void Run(int value)
                 {
+                    int a = 1; int b = 2;
                     try { value++; } catch (Exception) { Work(); } finally { value = 0; }
                     Action act = () => { Work(); };
                     var items = new int[4];
                     items[0] = value;
+                    Configure(value, a, b);
+                    Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
+                    Console.WriteLine(value, /* keep this note */ a, b);
+            #if DEBUG
+                    Work();
+            #endif
+                    // autoformat:retain readability.visual-block -- keep this adjacent statement
+                    Work();
                 }
 
+                private static void Configure(int first, string second, bool third) { }
+                private static string Serialize(object payload, int value) => "";
                 private static void Work() { }
             }
 
             """;
-        string root = CreateRepository();
+        string root = await CreateGitRepositoryAsync();
         try
         {
             string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Probe.cs");
             File.WriteAllText(source, fixture);
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-qm", "fixture input");
             _ = AutoformatPolicy.Initialize(root);
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-qm", "policy checkpoint");
             using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
             {
                 await restore.WaitForExitAsync();
                 await Assert.That(restore.ExitCode).IsEqualTo(0);
             }
 
-            var engine = new RewriteEngine(root, requireCleanCheckpoint: false);
-            _ = engine.Rewrite("format", [source]);
-            string formatted = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
-            await Assert.That(formatted).Contains("catch (Exception) { Work(); }");
-            await Assert.That(formatted).Contains("Action act = () => { Work(); };");
+            // format: SDK whitespace only. It must leave compact catch clauses and block lambdas alone.
+            var engine = new RewriteEngine(root);
+            RewriteResult formatted = engine.Rewrite("format", [source]);
+            string formattedText = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+            await Assert.That(formatted.Notices.Count).IsEqualTo(0);
+            await Assert.That(formattedText).Contains("catch (Exception) { Work(); }");
+            await Assert.That(formattedText).Contains("Action act = () => { Work(); };");
+            await Assert.That(formattedText).DoesNotContain("Configure(\n");
 
+            // Restore the committed input so normalize starts from exactly the same bytes.
+            await GitAsync(root, "checkout", "--", "Probe.cs");
             RewriteResult normalized = engine.Rewrite("normalize", [source]);
-            // The SDK whitespace phase writes the platform newline; compare canonical LF text and the byte fixed point below.
-            string normalizedText = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+            string text = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
             await Assert.That(normalized.ChangedCount).IsEqualTo(1);
-            await Assert.That(normalizedText).Contains("catch (Exception)\n        {\n            Work();\n        }");
-            await Assert.That(normalizedText).Contains("Action act = () =>\n        {\n            Work();\n        };");
-            await Assert.That(normalizedText).Contains("int[] items = new int[4];");
+            await Assert.That(text).Contains("private static void Configure(\n        int first,\n        string second,\n        bool third\n    )");
+            await Assert.That(text).Contains("catch (Exception)\n        {\n            Work();\n        }");
+            await Assert.That(text).Contains("Action act = () =>\n        {\n            Work();\n        };");
+            await Assert.That(text).Contains("int[] items = new int[4];");
+            // Nested invocation with an anonymous object: the SDK expands the members; final layout keeps the enclosing
+            // vertical argument list and the anonymous object's anchor-relative braces and members.
+            await Assert.That(text).Contains("        Console.WriteLine(\n            Serialize(\n                new\n                {\n                    status = \"report-complete\",\n");
+            await Assert.That(text).Contains("                },\n                value\n            )\n        );");
+            await Assert.That(text).Contains("#if DEBUG");
+            await Assert.That(text).Contains("Console.WriteLine(value, /* keep this note */ a, b);");
+            await Assert.That(text).Contains("/* keep this note */");
+            await Assert.That(text).Contains("#if DEBUG");
+            await Assert.That(text).Contains("// autoformat:retain readability.visual-block -- keep this adjacent statement");
 
-            byte[] firstBytes = File.ReadAllBytes(source);
+            // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-qm", "normalized output");
+            byte[] committed = File.ReadAllBytes(source);
             RewriteResult second = engine.Rewrite("normalize", [source]);
             await Assert.That(second.ChangedCount).IsEqualTo(0);
-            await Assert.That(File.ReadAllBytes(source)).IsEquivalentTo(firstBytes);
+            await Assert.That(File.ReadAllBytes(source)).IsEquivalentTo(committed);
         }
         finally { DeleteTree(root); }
     }
@@ -399,6 +431,124 @@ public sealed class CorrectionContractTests
         dotnet_diagnostic.IDE0090.severity = warning
         # autoformat profile:end
         """;
+
+    // Final-output notices (CORR-04/08): one overlong-line notice per file, from the final bytes, and no phase duplicates.
+    [Test]
+    public async Task FinalOutputLongLineNoticeIsReportedOncePerFile()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Long.cs");
+            string literal = new string('x', 150);
+            await File.WriteAllTextAsync(file, "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty));
+
+            RewriteResult result = engine.Rewrite("normalize", [file]);
+
+            await Assert.That(result.Notices.Count(notice => notice.Contains("remain over the 120-character", StringComparison.Ordinal))).IsEqualTo(1);
+            await Assert.That(result.Notices.Count(notice => notice.StartsWith("Long.cs: ", StringComparison.Ordinal))).IsEqualTo(1);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    private static async Task<string> CreateGitRepositoryAsync()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(root, ".gitignore"), "obj/\nbin/\n");
+        await GitAsync(root, "init", "-q", "-b", "main");
+        await GitAsync(root, "config", "user.email", "test@example.invalid");
+        await GitAsync(root, "config", "user.name", "Test");
+        return root;
+    }
+
+    private static async Task GitAsync(string root, params string[] args)
+    {
+        using Process process = Process.Start(new ProcessStartInfo("git", args) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) { throw new InvalidOperationException(await process.StandardError.ReadToEndAsync()); }
+    }
+
+    // Top-level statements (CORR-01): reassignment anywhere in the top-level scope keeps var; a stable top-level local converts.
+    [Test]
+    public async Task TopLevelReassignedLocalKeepsVarWhileStableTopLevelLocalConverts()
+    {
+        const string source = """
+            var directory = new DirectoryInfo(path);
+            Use(directory);
+            directory = directory.Parent;
+            var stable = new Widget();
+            Use(stable);
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(result).Contains("var directory = new DirectoryInfo(path);");
+        await Assert.That(result).Contains("Widget stable = new Widget();");
+    }
+
+    // Effective policy (CORR-02/05): a nested root = true boundary that removes the managed keys is rejected, and the
+    // existing root policy bytes are unchanged.
+    [Test]
+    public async Task NestedRootBoundaryMissingManagedKeysRejectsUpgradeWithoutChangingPolicyBytes()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string config = Path.Combine(root, ".editorconfig");
+            string original = "root = true\n" + PreviousBlock + "\n";
+            File.WriteAllText(config, original);
+            string nested = Path.Combine(root, "src");
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, ".editorconfig"), "root = true\n[*.cs]\nindent_style = space\n");
+            File.WriteAllText(Path.Combine(nested, "Nested.cs"), "class Nested {}\n");
+
+            ProductException? rejected = null;
+            try { _ = AutoformatPolicy.Initialize(root); }
+            catch (ProductException error) { rejected = error; }
+
+            await Assert.That(rejected).IsNotNull();
+            await Assert.That(rejected!.Message).Contains("Missing effective mechanical setting");
+            await Assert.That(File.ReadAllText(config)).IsEqualTo(original);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Argument wrapping (CORR-04): an object initializer's length does not wrap a short constructor argument list;
+    // a genuinely long argument list still uses the vertical layout.
+    [Test]
+    public async Task InitializerLengthDoesNotWrapAShortConstructorArgumentList()
+    {
+        const string source = """
+            class Sample {
+                void Run() {
+                    Option<bool> yoloAll = new("--yolo-all") { Description = "A lengthy description that is deliberately long enough to exceed the soft target on its own line" };
+                }
+            }
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(result).Contains("new(\"--yolo-all\")");
+        await Assert.That(result).DoesNotContain("new(\n");
+        await Assert.That(result).Contains("Description = \"A lengthy description");
+    }
+
+    [Test]
+    public async Task GenuinelyLongArgumentListStillUsesTheVerticalLayout()
+    {
+        const string source = """
+            class Sample {
+                void Run() {
+                    Console.WriteLine("first argument with enough words to make this invocation exceed the soft target", "second argument with enough words to make it longer still");
+                }
+            }
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(result).Contains("Console.WriteLine(\n");
+        await Assert.That(result).Contains("        \"first argument with enough words");
+    }
 
     private static string CreateRepository()
     {

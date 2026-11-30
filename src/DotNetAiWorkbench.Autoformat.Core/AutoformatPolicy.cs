@@ -199,8 +199,14 @@ public static class AutoformatPolicy
 
     private static void ValidateEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective)
     {
-        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective).Where(finding => finding.Actual is not null))
+        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective))
         {
+            // A missing mandatory setting is as fatal as a conflicting one: an applicable root = true boundary can stop inheritance.
+            if (finding.Actual is null)
+            {
+                throw new ProductException($"Missing effective mechanical setting '{finding.Key}' for '{finding.Path}'. The applicable configuration does not inherit the managed policy; add the setting or remove the blocking override before Autoformat.");
+            }
+
             throw new ProductException($"Effective mechanical setting conflict for '{finding.Key}' on '{finding.Path}': '{finding.Actual}'. Resolve this applicable override before Autoformat.");
         }
     }

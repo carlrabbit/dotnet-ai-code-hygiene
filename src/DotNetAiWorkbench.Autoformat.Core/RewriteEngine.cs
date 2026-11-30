@@ -159,6 +159,19 @@ public sealed class RewriteEngine
                 }
             }
 
+            if (command == "normalize")
+            {
+                // One long-line notice per file, computed from the final bytes after every phase and comment restoration.
+                foreach (string path in eligible)
+                {
+                    string? remaining = CSharpCanonicalizer.RemainingLongLineNotice(File.ReadAllText(path));
+                    if (remaining is not null)
+                    {
+                        notices.Add(session.Relative(path) + ": " + remaining);
+                    }
+                }
+            }
+
             string[] changedPaths = eligible.Where(path => !bytes[path].AsSpan().SequenceEqual(File.ReadAllBytes(path)))
                     .Select(session.Relative).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             string afterHead = head.Length == 0 ? "" : Git(root, "rev-parse", "--verify", "HEAD").Trim();
