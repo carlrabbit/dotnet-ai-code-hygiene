@@ -206,9 +206,9 @@ A4 refines existing VAL-01, TEST-01 and DOC-01; it does not add a new ledger or 
 
 ## Completion note
 
-**Status: COMPLETE for the local implementation and local release qualification (AI-executed; no formal acceptance gate).** No public NuGet publication, remote Git tag, GitHub release, workflow or CI change was performed, as authorized. Remote-feed behavior is verified through seams and disposable local feeds only.
+**Status: COMPLETE for the local implementation and local release qualification after A3 and A4 (AI-executed; no formal acceptance gate).** No public NuGet publication, remote Git tag, GitHub release, workflow or CI change was performed, as authorized. Remote-feed behavior is verified through seams and disposable local feeds only.
 
-**Exact implementation commit:** `cb7d2d0f0fe74a47799c116a88c6dc4b04ea78e5` (the source of both official candidates). Commits after it on the branch are documentation-only; publication authority accepts them because the release inputs are unchanged (see below).
+**Final implementation checkpoint (A3 and A4):** `e75bbd99a190c6c009cb14d89cd7a6794b488d84` (the source of the final official prerelease candidate `0.13.0-preview.20261130121418`). Under A3, publication requires HEAD to equal the recorded candidate source commit exactly; check out that commit (or a clean worktree at it) before publishing that candidate. The earlier A2 candidates (source `cb7d2d0`) remain valid historical evidence for the stable channel and the unchanged package behavior.
 
 **Command surface (unchanged):** `.\eng\release.ps1 -List` (read-only), `.\eng\release.ps1` (prerelease), `.\eng\release.ps1 -Stable`, `.\eng\publish.ps1 -Manifest <manifest> -Source <feed> [-Stable] [-OperatorReconciledPackage <id> -ReconciliationEvidence <file>]`.
 
@@ -261,3 +261,29 @@ Additional product corrections found while executing the suites: the MSBuild loc
 - Stable live update discovery against a real feed remains unverified, as before; the stable scenario deliberately does not query discovery.
 - No tag or GitHub release exists for `0.13.0-preview.20261130004050` or `0.13.0`. Finalization remains the documented manual operator step after complete publication.
 - The superseded candidates from earlier commits (`d220e60`, and an earlier flawed run) were moved out of the repository's artifacts folder and are not evidence for this note.
+
+## A3 and A4 completion (2026-11-30)
+
+**Final official candidate:** `artifacts/release/candidates/0.13.0-preview.20261130121418/manifest.json`, prepared by `eng/release.ps1` at clean checkpoint `e75bbd9`. All eight preparation stages passed; the release ran every registered test project unfiltered through the shared executor.
+
+**Test results of the candidate (runner-native totals and durations):**
+
+- Cli: 43 passed. Core: 102 passed, 312.8 s wall time. AgentSkills: 16 passed. AgentTrace: 12 passed. Autoformat: 36 passed. Failures: 0.
+- The explicit `ExhaustiveAuditStressTests` class is absent from the candidate's Core run (Core count 102 = prior 101 − 1 stress + 2 routine), and the TUnit report contains no Stress entries.
+- Slowest Core tests (TUnit JSON report, per-test durations): `GateLocalReviewTests.RealGitBaseGateAdmitsCurrentSourceChangesAndPersistsAcceptanceAcrossRestart` 287.0 ms, `LifecycleTests.DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic` 277.8 ms, `LifecycleTests.SemanticReviewSamplingAndExpansionAreDeterministicAndRunScoped` 272.6 ms, `GateLocalReviewTests.ChangedMergeBaseRejectsOldExpansionHandoffAndAcceptanceWithSamePopulation` 272.4 ms, `GateLocalReviewTests.ExhaustivePopulationIncludesMultipleProjectsAndExcludesGeneratedSubjects` 254.0 ms. By class, `LifecycleTests` (31 tests) and `M0005EvidenceTests` (21 tests) account for the most summed test time, which exceeds wall time because tests run in parallel.
+
+**Stress and scale:** `ExhaustiveAuditStressTests` runs only when named (`eng/hygiene/validate.ps1 -Project Core -Class ExhaustiveAuditStressTests`). One explicit run passed in 12.5 s after the indexed identity lookup. No pre-fix baseline was measured (not rerun, as A4 directs); the earlier quadratic cost was a source-level analysis, not a measured duration.
+
+**Release harness:** `eng/release/test-release-infrastructure.ps1 -PrereleaseCandidate ...` passed 71 of 71 against the final prerelease candidate. The stable-candidate argument was omitted by design. The stable-mode invocation passes `-p:WorkbenchStable=true -p:WorkbenchPrereleaseSequence=0` through the same global arguments as the shared executor; verified by argument comparison, with no redundant stable preparation.
+
+**Local publication:** `eng/publish.ps1 -Manifest <final manifest> -Source <disposable folder feed>` published the exact candidate as `complete` (three packages). A rerun confirmed every package as a no-op. No public feed, tag, release or CI change.
+
+**Validation interface (A3):** exact class and method selectors run only the selected tests; unknown project, wildcard, method without class, an unmatched class (runner exit 8) and a real failing test all exit nonzero, with the real failure exiting 2. Output streams during the run with project scope and elapsed time.
+
+**Deferred performance findings (for the dedicated testing workstream, not changed in M0035):**
+
+- Routine Core costs about 5.2 minutes of wall time, dominated by real Git, MSBuild and Roslyn fixtures spread across many classes (the `LifecycleTests`, `M0005EvidenceTests` and `GateLocalReviewTests` classes carry most of the summed time).
+- `ReadOnlyAuditEngine.SelectNextObligations` still rescans from the beginning across successive pages; this is a separate scaling item and was deliberately not changed.
+- The stress scenario is a candidate for the separate project-local test-architecture plan, which may replace its synthetic population with cheaper boundary checks.
+
+**Limitations:** no public NuGet publication, remote tag, GitHub release, workflow or CI change was performed. Remote-feed behavior is verified through seams and disposable local feeds only. Stable live update discovery against a real feed remains unverified. The historical M0019 acceptance evidence is unchanged.
