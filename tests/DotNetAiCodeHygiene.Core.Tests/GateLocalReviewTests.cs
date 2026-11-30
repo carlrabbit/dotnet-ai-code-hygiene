@@ -210,7 +210,8 @@ public sealed class GateLocalReviewTests
     [Test]
     public async Task ExhaustiveReviewMaterializationPagesEverySubjectOnceInPopulationOrder()
     {
-        // Small deterministic population: 41 subjects give three audit pages (20, 20, 1). The 50,000-boundary
+        // Small deterministic population: 41 subjects, of which three are recorded up front (non-prefix identities),
+        // so the remaining 38 pending subjects are paged as 20 and 18. The 50,000-boundary
         // scale check lives in ExhaustiveAuditStressTests and is run only by explicit request.
         const int populationSize = 41;
         ReviewSubject[] subjects = Enumerable.Range(0, populationSize).Select(index => new ReviewSubject(

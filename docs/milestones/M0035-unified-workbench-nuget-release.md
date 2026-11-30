@@ -265,7 +265,7 @@ Additional product corrections found while executing the suites: the MSBuild loc
 
 **Decisions and limitations (for the owner):**
 
-- Publication source authority accepts the candidate commit or a clean descendant whose release inputs (`Directory.Build.props`, `DotNetAiWorkbench.slnx`, `global.json`, `src`, `tests`, `eng`) are unchanged. This is a deliberate extension of the "require the recorded commit" simplification, so documentation-only commits do not force a new candidate.
+- [Historical A2 decision, superseded by A3: publication requires the exact recorded commit.] Publication source authority accepted the candidate commit or a clean descendant whose release inputs (`Directory.Build.props`, `DotNetAiWorkbench.slnx`, `global.json`, `src`, `tests`, `eng`) are unchanged. This is a deliberate extension of the "require the recorded commit" simplification, so documentation-only commits do not force a new candidate.
 - Bootstrap does not rewrite an existing user `.editorconfig` that has no root cutoff or sets `root = false`; it reports the mandatory violation for the owner to resolve.
 - The autonomous unsupported-profile path now exits 3 (previously 0 with an `incomplete` report).
 - No real remote feed or NuGet.org push was performed; remote behavior is verified with seams and disposable local feeds.
@@ -273,28 +273,53 @@ Additional product corrections found while executing the suites: the MSBuild loc
 - No tag or GitHub release exists for `0.13.0-preview.20261130004050` or `0.13.0`. Finalization remains the documented manual operator step after complete publication.
 - The superseded candidates from earlier commits (`d220e60`, and an earlier flawed run) were moved out of the repository's artifacts folder and are not evidence for this note.
 
-## A3 and A4 completion (2026-11-30)
+## A3 and A4 completion (2026-11-30; historical for current HEAD, current evidence at `e75bbd9`)
 
 **Final official candidate:** `artifacts/release/candidates/0.13.0-preview.20261130121418/manifest.json`, prepared by `eng/release.ps1` at clean checkpoint `e75bbd9`. All eight preparation stages passed; the release ran every registered test project unfiltered through the shared executor.
 
-**Test results of the candidate (runner-native totals and durations):**
+**Test results of the candidate (runner-reported totals and durations, wall times from the release log):**
 
-- Cli: 43 passed. Core: 102 passed, 312.8 s wall time. AgentSkills: 16 passed. AgentTrace: 12 passed. Autoformat: 36 passed. Failures: 0.
-- The explicit `ExhaustiveAuditStressTests` class is absent from the candidate's Core run (Core count 102 = prior 101 − 1 stress + 2 routine), and the TUnit report contains no Stress entries.
-- Slowest Core tests (TUnit JSON report, per-test durations): `GateLocalReviewTests.RealGitBaseGateAdmitsCurrentSourceChangesAndPersistsAcceptanceAcrossRestart` 287.0 ms, `LifecycleTests.DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic` 277.8 ms, `LifecycleTests.SemanticReviewSamplingAndExpansionAreDeterministicAndRunScoped` 272.6 ms, `GateLocalReviewTests.ChangedMergeBaseRejectsOldExpansionHandoffAndAcceptanceWithSamePopulation` 272.4 ms, `GateLocalReviewTests.ExhaustivePopulationIncludesMultipleProjectsAndExcludesGeneratedSubjects` 254.0 ms. By class, `LifecycleTests` (31 tests) and `M0005EvidenceTests` (21 tests) account for the most summed test time, which exceeds wall time because tests run in parallel.
+- Cli: 43 passed, runner duration 8m 25s. Core: 102 passed, runner duration 5m 11s; orchestrator wall time 312.8 s including process overhead. AgentSkills: 16 passed. AgentTrace: 12 passed. Autoformat: 36 passed. Failures: 0.
+- The explicit `ExhaustiveAuditStressTests` class is absent from the candidate's Core run (102 = 101 prior − 1 stress + 2 routine); the runner's report contains no Stress entries.
 
-**Stress and scale:** `ExhaustiveAuditStressTests` runs only when named (`eng/hygiene/validate.ps1 -Project Core -Class ExhaustiveAuditStressTests`). One explicit run passed in 12.5 s after the indexed identity lookup. No pre-fix baseline was measured (not rerun, as A4 directs); the earlier quadratic cost was a source-level analysis, not a measured duration.
+**Timing evidence (corrected in A5).** The A4 note reported per-test durations as milliseconds, for example "287.0 ms". The TUnit report stores `durationMs` in milliseconds, so those values were 287.0 seconds (287,005.7 ms) and the labels were wrong. Units were verified against other reports from the same candidate run: the Cli report's `totalDurationMs` (502,409.5 ms) matches the release log's 8m 25s, and its single longest case (502.0 s) accounts for almost the whole project wall time; the Autoformat report's longest case (89.6 s) is consistent with its 91.7 s wall time. The Core wall time is confirmed: runner duration 5m 11s, report `totalDurationMs` 309,118.7 ms, orchestrator 312.8 s. The Core report was overwritten by later focused runs, so the individual Core figures below can be restated only from the values recorded during A4; they are not re-verifiable from a retained artifact:
 
-**Release harness:** `eng/release/test-release-infrastructure.ps1 -PrereleaseCandidate ...` passed 71 of 71 against the final prerelease candidate. The stable-candidate argument was omitted by design. The stable-mode invocation passes `-p:WorkbenchStable=true -p:WorkbenchPrereleaseSequence=0` through the same global arguments as the shared executor; verified by argument comparison, with no redundant stable preparation.
+- Slowest Core cases as recorded during A4, now in seconds: `GateLocalReviewTests.RealGitBaseGateAdmitsCurrentSourceChangesAndPersistsAcceptanceAcrossRestart` 287.0 s; `LifecycleTests.DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic` 277.8 s; `LifecycleTests.SemanticReviewSamplingAndExpansionAreDeterministicAndRunScoped` 272.6 s; `GateLocalReviewTests.ChangedMergeBaseRejectsOldExpansionHandoffAndAcceptanceWithSamePopulation` 272.4 s; `GateLocalReviewTests.ExhaustivePopulationIncludesMultipleProjectsAndExcludesGeneratedSubjects` 254.0 s.
+- **Retracted:** the per-class sums from the A4 note (they add overlapping durations of parallel cases and do not measure sequential cost); the statement that Core time is dominated by Git, MSBuild and Roslyn fixtures (the retained evidence does not establish a cause for any case); and the reading of these durations as milliseconds.
+- The overlap between cases is expected from parallel execution. Measuring per-case cost without overlap belongs to the later test redesign.
 
-**Local publication:** `eng/publish.ps1 -Manifest <final manifest> -Source <disposable folder feed>` published the exact candidate as `complete` (three packages). A rerun confirmed every package as a no-op. No public feed, tag, release or CI change.
+**Stress and scale:** `ExhaustiveAuditStressTests` runs only when named (`eng/hygiene/validate.ps1 -Project Core -Class ExhaustiveAuditStressTests`). One explicit run passed in 12.5 s after the indexed identity lookup. No pre-fix baseline was measured.
 
-**Validation interface (A3):** exact class and method selectors run only the selected tests; unknown project, wildcard, method without class, an unmatched class (runner exit 8) and a real failing test all exit nonzero, with the real failure exiting 2. Output streams during the run with project scope and elapsed time.
+**Release harness:** `eng/release/test-release-infrastructure.ps1 -PrereleaseCandidate ...` passed 71 of 71 against the final prerelease candidate; the stable argument was omitted by design. The stable-mode invocation passes `-p:WorkbenchStable=true -p:WorkbenchPrereleaseSequence=0` through the same global arguments as the shared executor (argument comparison, no stable preparation rerun).
+
+**Local publication:** `eng/publish.ps1` published the exact final candidate to a disposable folder feed: `complete`, three packages; a rerun was a no-op. No public feed, tag, release or CI change.
+
+**Validation interface (A3):** exact class and method selectors run only the selected tests; unknown project, wildcard, method without class, an unmatched class or method, and a real failing test all exit nonzero (a real failure exits 2). Output streams with project scope and elapsed time. Class-selector ambiguity was corrected in A5 (see below).
 
 **Deferred performance findings (for the dedicated testing workstream, not changed in M0035):**
 
-- Routine Core costs about 5.2 minutes of wall time, dominated by real Git, MSBuild and Roslyn fixtures spread across many classes (the `LifecycleTests`, `M0005EvidenceTests` and `GateLocalReviewTests` classes carry most of the summed time).
-- `ReadOnlyAuditEngine.SelectNextObligations` still rescans from the beginning across successive pages; this is a separate scaling item and was deliberately not changed.
-- The stress scenario is a candidate for the separate project-local test-architecture plan, which may replace its synthetic population with cheaper boundary checks.
+- `ReadOnlyAuditEngine.SelectNextObligations` still rescans from the beginning across successive pages; a separate scaling item deliberately left unchanged.
+- The stress scenario is a candidate for the separate project-local test-architecture plan.
 
-**Limitations:** no public NuGet publication, remote tag, GitHub release, workflow or CI change was performed. Remote-feed behavior is verified through seams and disposable local feeds only. Stable live update discovery against a real feed remains unverified. The historical M0019 acceptance evidence is unchanged.
+## A5 final correction (2026-11-30)
+
+**Class selector ambiguity (VAL-01).** The shared executor now resolves a class selector against the built test assembly's own discovery, `dotnet <assembly> --list-tests json`, which reports namespace and class identity for each test. The SDK's aggregated listing omits that identity, so the assembly is queried directly. Nothing is executed for discovery. A short class name shared by two classes in one project is refused before any run, even with `-Method`, and the error lists the namespace-qualified names. A qualified name selects exactly its class; a unique short name resolves to its namespace. Unknown classes and methods are refused by discovery. The Help examples now include `-Project` in multi-project method examples.
+
+Focused verification (temporary fixture of two same-named classes in different namespaces plus one unique class, deleted afterwards; no permanent duplicates):
+
+- `-Project Core -Class SameNameSelectorFixture` (with and without `-Method`): refused as ambiguous, exit 1, listing both qualified names.
+- `-Project Core -Class DotNetAiCodeHygiene.Core.Tests.SelectorFixtureA.SameNameSelectorFixture -Method DeliberatelyPassingCase`: one actual named test ran and passed (total 1, exit 0).
+- `-Project Core -Class UniqueSelectorFixture`: one test ran and passed (exit 0).
+- `-Project Core -Class DotNetAiCodeHygiene.Core.Tests.SelectorFixtureB.SameNameSelectorFixture -Method NoSuchMethod`: refused (no such method), exit 1.
+- `-Project Core -Class NoSuchSelector`: refused (no such class), exit 1.
+- `-Project Nope -Class LifecycleTests`, `-Method DeliberatelyPassingCase` without `-Class`, `-Project Core -Class Gate*`, `-Project Core -Class LifecycleTests -Method Missing*`: refused before any build, exit 1.
+- The stress class resolves to `/*/DotNetAiCodeHygiene.Core.Tests/ExhaustiveAuditStressTests/*` (resolution only; not run).
+- Help for the multi-project Hygiene script now shows `-Project Core -Class <ClassName> -Method <MethodName>`.
+
+**Publication documentation (DOC-01).** ENGINEERING.md replaces the descendant-acceptance paragraph with the implemented rule: a clean checkout whose `HEAD` is exactly the recorded candidate source commit, with no documentation-only exception, and an exact qualification set (no foreign, duplicate or missing result). It documents publishing from a detached worktree at the recorded commit with an absolute manifest path.
+
+**Validation documentation (DOC-01, VAL-01).** The AgentSkills raw `dotnet test` instruction is replaced with `eng/agentskills/validate.ps1`. Stress documentation distinguishes ordinary class selection from explicitly naming the Stress class, and describes the 41-subject fixture accurately: three subjects recorded up front with non-prefix identities, the remaining 38 paged as 20 and 18.
+
+**Accounting (historical versus current).** A2 evidence at `cb7d2d0` (Core 101 of 101, harness 72 of 72, descendant publication accepted) is historical. The A3/A4 candidate at `e75bbd9` is current release evidence for that revision. A5 changes are verified by the focused checks above at the A5 commit; they did not rerun the full Core suite, the stress test, the aggregate, release preparation or stable qualification. The A5 commit is not a new candidate, and no new official candidate was prepared for it.
+
+**Limitations:** the per-case timings from the Core report cannot be re-verified from a retained artifact; per-case durations overlap through parallel execution, and no sequential cost is established. No public NuGet publication, remote tag, GitHub release, workflow or CI change was performed. Stable live update discovery against a real feed remains unverified.

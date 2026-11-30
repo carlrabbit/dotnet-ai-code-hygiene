@@ -40,6 +40,82 @@ function Get-WorkbenchTreeNodeFilter {
     "/*/$namespace/$($segments[-1])/$leaf"
 }
 
+function Get-WorkbenchDiscoveredTests {
+    <#
+    Asks the pinned runner which tests a built test project contains (dotnet test --list-tests json). Nothing is executed.
+    Returns namespace, class and method identity from the runner's own discovery; no source scanning or custom catalog.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Project, [string[]] $GlobalArguments = @(), [switch] $NoBuild)
+    # Discovery reads the built test assembly. The SDK's aggregated listing omits class identity, so the assembly is queried
+    # directly; it is built first unless the caller guarantees the existing build (release, -NoBuild).
+    $projectPath = Join-Path $Root $Project
+    if (-not $NoBuild) {
+        $buildOutput = @(& dotnet build $projectPath -c Release @GlobalArguments 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { $buildOutput | ForEach-Object { Write-Output $_ }; throw "Build of $Project failed with exit code $LASTEXITCODE; discovery is not evidence." }
+    }
+    $projectDirectory = Split-Path -Parent $projectPath
+    $assemblyName = [IO.Path]::GetFileNameWithoutExtension($projectPath)
+    $assembly = Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'bin/Release') -Filter "$assemblyName.dll" -Recurse -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if (-not $assembly) { throw "No built test assembly for $Project was found for discovery." }
+    $lines = @(& dotnet $assembly.FullName --list-tests json 2>&1 | ForEach-Object { "$_" })
+    $exit = $LASTEXITCODE
+    if ($exit -ne 0) { throw "Test discovery for $Project failed with exit code $exit." }
+    # The JSON document is the block delimited by a line holding only '{' and the last line holding only '}'.
+    $start = [Array]::FindIndex($lines, [Predicate[string]] { param($l) $l.Trim() -ceq '{' })
+    $end = [Array]::FindLastIndex($lines, [Predicate[string]] { param($l) $l.Trim() -ceq '}' })
+    if ($start -lt 0 -or $end -lt $start) { throw "Test discovery for $Project produced no JSON listing." }
+    $document = ($lines[$start..$end] -join "`n") | ConvertFrom-Json
+    $tests = @($document.tests | ForEach-Object {
+        [pscustomobject]@{ Namespace = [string] $_.type.namespace; ClassName = [string] $_.type.typeName; MethodName = [string] $_.type.methodName }
+    })
+    if ($tests.Count -eq 0) { throw "Test discovery for $Project found no tests." }
+    $tests
+}
+
+function Resolve-WorkbenchTreeNodeFilter {
+    <#
+    Resolves a class (and optional method) selector against runner discovery into an exact tree-node filter.
+    A short class name must identify exactly one class in the project; an ambiguous short name is refused even when a
+    method is given, and the error lists the namespace-qualified choices. A namespace-qualified class selects exactly that class.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Root,
+        [Parameter(Mandatory)][string] $Project,
+        [Parameter(Mandatory)][string] $Class,
+        [string] $Method,
+        [string[]] $GlobalArguments = @(),
+        [switch] $NoBuild
+    )
+    $syntax = Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method
+    $tests = Get-WorkbenchDiscoveredTests -Root $Root -Project $Project -GlobalArguments $GlobalArguments -NoBuild:$NoBuild
+    $segments = @($Class.Split('.'))
+    $typeName = $segments[-1]
+    if ($segments.Count -eq 1) {
+        $classes = @($tests | Where-Object { $_.ClassName -ceq $typeName } | Sort-Object Namespace, ClassName -Unique)
+        if ($classes.Count -eq 0) { throw "No class named '$Class' exists in $Project." }
+        if ($classes.Count -gt 1) {
+            $choices = ($classes | ForEach-Object { "$($_.Namespace).$($_.ClassName)" }) -join ', '
+            throw "Class name '$Class' is ambiguous in ${Project}: $choices. Select one with its namespace-qualified name, for example -Class $($classes[0].Namespace).$Class."
+        }
+        $namespace = $classes[0].Namespace
+    }
+    else {
+        $namespace = ($segments[0..($segments.Count - 2)]) -join '.'
+        $classes = @($tests | Where-Object { $_.Namespace -ceq $namespace -and $_.ClassName -ceq $typeName } | Sort-Object Namespace, ClassName -Unique)
+        if ($classes.Count -eq 0) { throw "No class '$namespace.$typeName' exists in $Project." }
+    }
+    if (-not [string]::IsNullOrEmpty($Method)) {
+        if (@($tests | Where-Object { $_.Namespace -ceq $namespace -and $_.ClassName -ceq $typeName -and $_.MethodName -ceq $Method }).Count -eq 0) {
+            throw "No test method '$Method' exists in class '$namespace.$typeName' of $Project."
+        }
+    }
+    $leaf = if ([string]::IsNullOrEmpty($Method)) { '*' } else { $Method }
+    "/*/$namespace/$typeName/$leaf"
+}
+
 function Invoke-WorkbenchTestProject {
     <#
     Runs one registered test project with a fresh build (development) or against the existing release build
@@ -54,7 +130,10 @@ function Invoke-WorkbenchTestProject {
         [switch] $NoBuild,
         [string[]] $GlobalArguments = @()
     )
-    $filter = Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method
+    $filter = if (-not [string]::IsNullOrEmpty($Class)) {
+        Resolve-WorkbenchTreeNodeFilter -Root $Root -Project $Project -Class $Class -Method $Method -GlobalArguments $GlobalArguments -NoBuild:$NoBuild
+    }
+    else { Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method }
     $arguments = @('test', (Join-Path $Root $Project), '-c', 'Release')
     if ($NoBuild) { $arguments += '--no-build' }
     $arguments += @($GlobalArguments)
@@ -142,15 +221,20 @@ function Write-WorkbenchValidationHelp {
     Write-Output ''
     Write-Output 'With no selection, builds the tool and runs every registered test project for it.'
     Write-Output ('Projects: ' + ($aliases -join ', ') + $(if ($aliases.Count -gt 1) { ' (-Class and -Method require -Project)' } else { ' (implicit)' }))
-    Write-Output '-Class     exact class name, or a namespace-qualified class name (no wildcards)'
+    Write-Output '-Class     exact class name, or a namespace-qualified class name (no wildcards). A short name must be unique in the project; if two classes share it, use the namespace-qualified name the error lists.'
     Write-Output '-Method    exact method name; requires -Class and selects all of its cases'
-    Write-Output 'Exit status is nonzero for build failure, test failure, invalid selection, or a selection that runs zero tests.'
+    Write-Output 'Exit status is nonzero for build failure, test failure, invalid or ambiguous selection, or a selection that runs zero tests.'
     Write-Output ''
     Write-Output 'Examples:'
     Write-Output "  .\$Script"
-    if ($aliases.Count -gt 1) { Write-Output "  .\$Script -Project $($aliases[0]) -Class <ClassName>" }
-    else { Write-Output "  .\$Script -Class <ClassName>" }
-    Write-Output "  .\$Script -Class <ClassName> -Method <MethodName>"
+    if ($aliases.Count -gt 1) {
+        Write-Output "  .\$Script -Project $($aliases[0]) -Class <ClassName>"
+        Write-Output "  .\$Script -Project $($aliases[0]) -Class <ClassName> -Method <MethodName>"
+    }
+    else {
+        Write-Output "  .\$Script -Class <ClassName>"
+        Write-Output "  .\$Script -Class <ClassName> -Method <MethodName>"
+    }
 }
 
 Export-ModuleMember -Function Get-WorkbenchTestProjectAlias, Get-WorkbenchTreeNodeFilter, Invoke-WorkbenchTestProject, Invoke-WorkbenchToolValidation, Write-WorkbenchValidationHelp
