@@ -298,12 +298,12 @@ public sealed class LifecycleTests
                 {
                     DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(repo);
                 }
-                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().Evaluate).Bootstrap();
+                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
                 if (!autoformatFirst)
                 {
                     DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(repo);
                 }
-                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().Evaluate).Update();
+                new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update();
                 string config = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
                 await Assert.That(config).Contains("# autoformat profile:begin");
                 await Assert.That(config).Contains("dotnet_diagnostic.IDE0011.severity = error");
@@ -1011,6 +1011,43 @@ public sealed class LifecycleTests
         finally { DeleteTree(repo); }
     }
 
+    [Test]
+    [Category("Unit")]
+    public async Task ProfileAnalysisReportsOnlyTheConflictingConfigurationFromTypedEvaluation()
+    {
+        // Independently specified effective evaluation: Release overrides AnalysisLevel, Debug keeps the profile value.
+        string repo = ControlledDependencies.CreateRepository("profile-typed");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            string project = Path.Combine(repo, "src", "App.csproj");
+            string source = Path.Combine(repo, "src", "Api.cs");
+            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(source, "public class Api { }\n");
+            ProjectEvaluator evaluate = (_, configuration) => new EffectiveEvaluation(
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["AnalysisLevel"] = configuration == "Release" ? "none" : "11",
+                    ["EnableNETAnalyzers"] = "true",
+                    ["EnforceCodeStyleInBuild"] = "true",
+                    ["ManagePackageVersionsCentrally"] = "false",
+                },
+                new Dictionary<string, IReadOnlyList<EvaluatedItem>>(StringComparer.Ordinal)
+                {
+                    ["Compile"] = [new EvaluatedItem("Api.cs", source, project)],
+                });
+
+            _ = new ProfileManager(repo, null, evaluate).Bootstrap();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, evaluate).Analyze();
+
+            string[] mismatches = findings.Where(f => f.Message.Contains("AnalysisLevel", StringComparison.Ordinal)).Select(f => f.Message).ToArray();
+            await Assert.That(mismatches.Length).IsEqualTo(1);
+            await Assert.That(mismatches[0]).Contains("must be 11 for Release (found 'none')");
+            await Assert.That(findings.Any(f => f.Message.Contains("for Debug", StringComparison.Ordinal))).IsFalse();
+        }
+        finally { DeleteTree(repo); }
+    }
+
     private static async Task Git(string dir, params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = dir, RedirectStandardError = true, UseShellExecute = false };
@@ -1058,7 +1095,7 @@ public sealed class LifecycleTests
     private static async Task ControlledInit(string dir)
     {
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
-        _ = new ProfileManager(dir, null, ControlledDependencies.Bootstrapped().Evaluate).Bootstrap();
+        _ = new ProfileManager(dir, null, ControlledDependencies.Bootstrapped().EffectiveFor(dir)).Bootstrap();
         await Task.CompletedTask;
     }
 

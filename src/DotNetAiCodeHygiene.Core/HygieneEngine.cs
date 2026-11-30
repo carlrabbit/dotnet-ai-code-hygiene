@@ -84,7 +84,7 @@ public sealed class HygieneEngine
         root = dir; hygiene = Path.Combine(root, ".hygiene");
     }
     public string Root => root;
-    private ProfileManager Profile => new(root, null, dependencies.Evaluate);
+    private ProfileManager Profile => new(root, null, dependencies.EffectiveFor(root));
     public ProfileResult Bootstrap(string output = "text") => Profile.Bootstrap(output);
     public ProfileResult UpdateProfile(string output = "text") => Profile.Update(output);
     public void RequireProfile() => Profile.RequireCurrent();

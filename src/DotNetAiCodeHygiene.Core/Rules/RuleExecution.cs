@@ -121,7 +121,7 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
         Session.GetFact(("documentation-subjects", document.Id), () => DocumentationSubjectFact.Create(Root(document), SemanticModel(document)));
     internal Dictionary<string, int> OccurrenceCounts(string ruleId, Document document) =>
         occurrenceCounts.GetValueOrDefault((ruleId, document.Id)) ?? (occurrenceCounts[(ruleId, document.Id)] = new(StringComparer.Ordinal));
-    internal ProfileManager ProfileManager => Session.GetFact("profile-manager", () => new ProfileManager(Session.Root, null, Session.Dependencies.Evaluate));
+    internal ProfileManager ProfileManager => Session.GetFact("profile-manager", () => new ProfileManager(Session.Root, null, Session.Dependencies.EffectiveFor(Session.Root)));
     internal IReadOnlyList<ModernizationRetention> SourceExceptions(Document document)
     {
         string path = RelativePath(document);

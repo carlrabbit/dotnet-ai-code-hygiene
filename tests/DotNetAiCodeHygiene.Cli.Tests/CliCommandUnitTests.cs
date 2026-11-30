@@ -151,7 +151,7 @@ public sealed class CliCommandUnitTests
         try
         {
             // A bootstrapped profile and one undocumented type: the review population for the summary-quality rule is empty.
-            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().Evaluate).Bootstrap();
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Fixture.cs"), "public class NoSummary { }");

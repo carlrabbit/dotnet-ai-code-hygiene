@@ -20,16 +20,16 @@ public sealed class ProfileManager
     private readonly string root;
     private readonly Action<int>? afterReplace;
     // Command-scoped evaluation memo: owned by this manager instance, never shared across invocations.
-    private readonly ConcurrentDictionary<string, (string Fingerprint, string Output)> evaluations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly MSBuildEvaluationRunner evaluator;
+    private readonly ConcurrentDictionary<string, (string Fingerprint, EffectiveEvaluation Output)> evaluations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ProjectEvaluator evaluator;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly string Marker = "{\n  \"schemaVersion\": 1,\n  \"profile\": \"dotnet-11\",\n  \"version\": 3\n}\n";
     private static readonly string Props = "<Project>\n  <PropertyGroup>\n    <AnalysisLevel>11</AnalysisLevel>\n    <EnableNETAnalyzers>true</EnableNETAnalyzers>\n    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>\n  </PropertyGroup>\n</Project>\n";
     private static readonly string ImportBlock = $"{Import}\n  <Import Project=\"$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props\" Condition=\"Exists('$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props')\" />\n  {ImportEnd}";
 
     public ProfileManager(string root) : this(root, null) { }
-    internal ProfileManager(string root, Action<int>? afterReplace) : this(root, afterReplace, ExternalCommandAdapters.MSBuild) { }
-    internal ProfileManager(string root, Action<int>? afterReplace, MSBuildEvaluationRunner evaluator)
+    internal ProfileManager(string root, Action<int>? afterReplace) : this(root, afterReplace, MSBuildEvaluationAdapter.For(ExternalCommandAdapters.MSBuild, Path.GetFullPath(root))) { }
+    internal ProfileManager(string root, Action<int>? afterReplace, ProjectEvaluator evaluator)
     {
         this.root = Path.GetFullPath(root);
         this.afterReplace = afterReplace;
@@ -155,27 +155,21 @@ public sealed class ProfileManager
                 var projectSources = new HashSet<string>(PathComparer);
                 foreach (string configuration in configurations)
                 {
-                    using JsonDocument evaluation = Evaluate(project, configuration, "-getProperty:AnalysisLevel,EnableNETAnalyzers,EnforceCodeStyleInBuild,ManagePackageVersionsCentrally", "-getItem:Analyzer,PackageReference,PackageVersion,Compile");
-                    JsonElement properties = evaluation.RootElement.GetProperty("Properties");
+                    EffectiveEvaluation evaluation = Evaluate(project, configuration);
                     foreach ((string property, string expected) in new[] { ("AnalysisLevel", "11"), ("EnableNETAnalyzers", "true"), ("EnforceCodeStyleInBuild", "true") })
                     {
-                        string actual = Property(properties, property);
+                        string actual = evaluation.Property(property);
                         if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
                         {
                             findings.Add(new(ProfileAnalysisRuleModule.RuleId, Rel(project), ProfileAnalysisRuleModule.PropertyMismatch(property, expected, configuration, actual), ProfileAnalysisRuleModule.PropertySuggestion));
                         }
                     }
-                    JsonElement items = evaluation.RootElement.GetProperty("Items");
-                    foreach (JsonElement item in items.GetProperty("Compile").EnumerateArray())
+                    foreach (EvaluatedItem item in evaluation.Item("Compile"))
                     {
-                        string fullPath = ItemProperty(item, "FullPath");
-                        if (fullPath.Length == 0)
+                        string fullPath = item.FullPath;
+                        if (fullPath.Length == 0 && item.Identity.Length > 0)
                         {
-                            string identity = ItemProperty(item, "Identity");
-                            if (identity.Length > 0)
-                            {
-                                fullPath = Path.GetFullPath(identity, Path.GetDirectoryName(project)!);
-                            }
+                            fullPath = Path.GetFullPath(item.Identity, Path.GetDirectoryName(project)!);
                         }
                         if (fullPath.Length > 0 && Path.GetExtension(fullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath) && IsWithinRoot(fullPath))
                         {
@@ -225,20 +219,15 @@ public sealed class ProfileManager
             {
                 foreach (string configuration in new[] { "Debug", "Release" })
                 {
-                    using JsonDocument evaluation = Evaluate(project, configuration,
-                        "-getProperty:AnalysisLevel,EnableNETAnalyzers,EnforceCodeStyleInBuild,ManagePackageVersionsCentrally",
-                        "-getItem:Analyzer,PackageReference,PackageVersion,Compile");
-                    JsonElement properties = evaluation.RootElement.GetProperty("Properties");
-                    JsonElement items = evaluation.RootElement.GetProperty("Items");
-                    foreach (JsonElement item in items.GetProperty("Analyzer").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    EffectiveEvaluation evaluation = Evaluate(project, configuration);
+                    foreach (EvaluatedItem item in evaluation.Item("Analyzer").Where(item => IsStyleCop(item.Identity)))
                     {
-                        string source = ItemProperty(item, "DefiningProjectFullPath");
-                        sources.Add(File.Exists(source) && IsWithinRoot(source) ? source : project);
+                        sources.Add(File.Exists(item.DefiningProjectFullPath) && IsWithinRoot(item.DefiningProjectFullPath) ? item.DefiningProjectFullPath : project);
                         configuredSource = true;
                     }
-                    foreach (JsonElement item in items.GetProperty("PackageReference").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    foreach (EvaluatedItem item in evaluation.Item("PackageReference").Where(item => IsStyleCop(item.Identity)))
                     {
-                        string source = ItemProperty(item, "DefiningProjectFullPath");
+                        string source = item.DefiningProjectFullPath;
                         if (File.Exists(source) && IsWithinRoot(source))
                         {
                             sources.Add(source);
@@ -246,12 +235,12 @@ public sealed class ProfileManager
 
                         configuredSource = true;
                     }
-                    bool central = Property(properties, "ManagePackageVersionsCentrally").Equals("true", StringComparison.OrdinalIgnoreCase);
-                    if (central && items.GetProperty("PackageReference").EnumerateArray().Any(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    bool central = evaluation.Property("ManagePackageVersionsCentrally").Equals("true", StringComparison.OrdinalIgnoreCase);
+                    if (central && evaluation.Item("PackageReference").Any(item => IsStyleCop(item.Identity)))
                     {
-                        foreach (JsonElement item in items.GetProperty("PackageVersion").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                        foreach (EvaluatedItem item in evaluation.Item("PackageVersion").Where(item => IsStyleCop(item.Identity)))
                         {
-                            string source = ItemProperty(item, "DefiningProjectFullPath");
+                            string source = item.DefiningProjectFullPath;
                             if (File.Exists(source) && IsWithinRoot(source))
                             {
                                 sources.Add(source);
@@ -279,38 +268,19 @@ public sealed class ProfileManager
         string relative = Path.GetRelativePath(root, path);
         return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
-    private static string Property(JsonElement properties, string key) => properties.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
-    private static string ItemProperty(JsonElement item, string key) => item.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private JsonDocument Evaluate(string project, string configuration, string properties, string items)
+    private EffectiveEvaluation Evaluate(string project, string configuration)
     {
         string fingerprint = ConfigFingerprint();
         string cacheKey = project + "|" + configuration;
         if (evaluations.TryGetValue(cacheKey, out var cached) && cached.Fingerprint == fingerprint)
         {
-            return JsonDocument.Parse(cached.Output);
+            return cached.Output;
         }
-        ExternalCommandResult result;
-        try
-        {
-            result = evaluator(root, [project, "-property:Configuration=" + configuration, properties, items]);
-        }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
-        {
-            throw new ProductException("Could not start MSBuild evaluation.");
-        }
-        string stdout = result.StandardOutput;
-        string stderr = result.StandardError;
-        if (result.ExitCode != 0)
-        {
-            throw new ProductException("MSBuild evaluation failed: " + stderr);
-        }
-        try
-        {
-            evaluations[cacheKey] = (fingerprint, stdout);
-            return JsonDocument.Parse(stdout);
-        }
-        catch (JsonException) { throw new ProductException("MSBuild returned invalid evaluation data: " + stderr); }
+
+        EffectiveEvaluation evaluation = evaluator(project, configuration);
+        evaluations[cacheKey] = (fingerprint, evaluation);
+        return evaluation;
     }
 
     private string ConfigFingerprint()
