@@ -199,3 +199,28 @@ Owner authorized the single final custom layout architecture in M0034 A3: modern
 - Two tests that failed after the removal (`EngineNormalizesDisposableSdkProjectAndSecondPassIsStable`, `EngineCanonicalizesCompactFlowBoundariesInOnePass`) were traced to their test setup, not to the layout engine: they ran without the managed `.editorconfig` policy that the CLI always requires (`init`). With the policy initialized as production does, both pass; no layout-engine change was needed for them.
 - Hygiene CLI: `NormalizeMutatesAcrossBatchedProjectsAndReportsActualChanges` passes. Three Hygiene CLI tests fail identically on the committed accepted revision `da07279`, so they predate A3: `IsolatedRepositorySupportsJsonExplainAndIgnoreLifecycle`, `ModernizationReviewDecideRecordsOneOccurrenceAndItemAcceptanceIsRejected`, `NativeSuppressionsAreValidatedSeparatelyAndDoNotDisableOtherSdkFixes`.
 - No experimental repository was regenerated, built or modified. CORR-07 (A3 regeneration) is deferred pending owner review. No new experiment output is claimed.
+
+
+## A3 focused verification (2026-11-30, `f68f12a`)
+
+**Scope.** Focused correction only. The real-SDK fixture `SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint` gained two regression inputs that reproduce the observed sticky over-wrap class (the `ToolInstallationScope` and `RepositorySession`/`SharedModernizationBudget` shapes above). No production change, no new fixture, no per-case SDK process, and no experiment regeneration, diagnostic build or branch change.
+
+**Regression cases and assertions (single fixture run).**
+
+- Intermediate explicit-type expansion: `var report = new ReportDefinitionCollectionBuilder(sourceDocument, outputPath, enabled);` expands to an explicit declaration of 126 columns before SDK implicit object creation shortens it. Final output must contain `        ReportDefinitionCollectionBuilder report = new(sourceDocument, outputPath, enabled);` and must not contain `= new(` followed by a line break.
+- Compact control flow: `if (workingDirectory.Length > 0 && selectedScope.Length > 0 && enabledForCurrentUser) { return new(null, null, null); }` (127 columns, constructor starting at column 104). Final output must contain `            return new(null, null, null);` and must not contain `return new(` followed by a line break.
+
+**Discrimination against the previous generation.** The same fixture file was run against the accepted A2 generation `9aba26a` in a temporary worktree (removed afterwards; no branch or experiment touched):
+
+| Case | A2 generation (`9aba26a`) | A3 (`f68f12a`) |
+|---|---|---|
+| Intermediate explicit type | `ReportDefinitionCollectionBuilder report = new(` with vertical arguments (assertion fails) | inline `new(sourceDocument, outputPath, enabled)` |
+| Compact control-flow return | `return new(` with vertical arguments (output inspected) | inline `return new(null, null, null);` |
+
+Earlier candidate shapes were rejected because they did not discriminate: a compact `return new(null, null, null)` with a long literal before it (A2 left it inline), and an `if` one-liner whose `Prepare(...)` call was wrapped by A2 but whose assertion was not the spec's return statement. The final shape reproduces the observed `ToolInstallationScope` defect. A2 emitted a blank line before the return in an intermediate probe, but A3 emits that blank line too, so it is not a distinguishing feature and was not asserted.
+
+**Focused verification run.** Documented command `eng/autoformat/validate.ps1` (Release build of the Autoformat CLI, then the focused Autoformat test project) at `f68f12a`: **57 / 57 passed**, including the modified fixture. The fixture alone was also run under A3 (`1 / 1`) before and after the final assertion shape.
+
+**Outcome of the verification.** No regression in the production A3 pipeline was revealed. The fixture reproduces the observed defect class and A3 resolves both cases; A2 fails them. No production defect is returned for review from this round.
+
+**Not claimed.** Experimental regeneration (CORR-07), owner review (REVIEW-01) and the completion note (DOC-01) remain outstanding. The three pre-existing Hygiene CLI failures on `da07279` are unchanged and out of scope.
