@@ -421,9 +421,13 @@ public sealed class ReadOnlyAuditEngine
             {
                 eligible = inventory.Obligations.Count,
                 assessed = judgments.Count,
-                acceptable = judgments.Values.Count(x => x.Outcome == "acceptable"),
+                acceptable = judgments.Values.Count(
+                    x => x.Outcome == "acceptable"
+                ),
                 problem = judgments.Values.Count(x => x.Outcome == "problem"),
-                uncertain = judgments.Values.Count(x => x.Outcome == "uncertain"),
+                uncertain = judgments.Values.Count(
+                    x => x.Outcome == "uncertain"
+                ),
                 unassessed,
                 deterministicFindings = inventory.Findings.Count
             },
@@ -448,20 +452,12 @@ public sealed class ReadOnlyAuditEngine
             semanticProblems = inventory.Obligations.Where(
                 x => judgments.TryGetValue(x.ObligationId, out StoredAuditJudgment? j) && j.Outcome == "problem"
             ).Select(
-                x => new
-                {
-                    obligation = x,
-                    judgment = judgments[x.ObligationId]
-                }
+                x => new { obligation = x, judgment = judgments[x.ObligationId] }
             ),
             semanticUncertainties = inventory.Obligations.Where(
                 x => judgments.TryGetValue(x.ObligationId, out StoredAuditJudgment? j) && j.Outcome == "uncertain"
             ).Select(
-                x => new
-                {
-                    obligation = x,
-                    judgment = judgments[x.ObligationId]
-                }
+                x => new { obligation = x, judgment = judgments[x.ObligationId] }
             ),
             continuation = unassessed == 0
                 ? null
@@ -976,10 +972,7 @@ public sealed class ReadOnlyAuditEngine
         try
         {
             using var process = Process.Start(
-                new ProcessStartInfo(
-                    "git",
-                    "rev-parse --verify HEAD"
-                )
+                new ProcessStartInfo("git", "rev-parse --verify HEAD")
                 {
                     WorkingDirectory = root,
                     UseShellExecute = false,
@@ -1010,10 +1003,7 @@ public sealed class ReadOnlyAuditEngine
         try
         {
             using var process = Process.Start(
-                new ProcessStartInfo(
-                    "git",
-                    "status --porcelain=v1 --untracked-files=all"
-                )
+                new ProcessStartInfo("git", "status --porcelain=v1 --untracked-files=all")
                 {
                     WorkingDirectory = root,
                     UseShellExecute = false,

@@ -14,9 +14,7 @@ internal sealed class TestAssertionEffectivenessReviewRuleModule : ISemanticRevi
         "Review changed framework-recognized tests that assert observable outcomes.",
         true
     );
-    private static readonly HashSet<string> TestAttributes = new(
-        StringComparer.Ordinal
-    )
+    private static readonly HashSet<string> TestAttributes = new(StringComparer.Ordinal)
     {
         "TUnit.Core.TestAttribute",
         "Xunit.FactAttribute",
@@ -26,9 +24,7 @@ internal sealed class TestAssertionEffectivenessReviewRuleModule : ISemanticRevi
         "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute",
         "Microsoft.VisualStudio.TestTools.UnitTesting.DataTestMethodAttribute"
     };
-    private static readonly HashSet<string> OutcomeCalls = new(
-        StringComparer.OrdinalIgnoreCase
-    )
+    private static readonly HashSet<string> OutcomeCalls = new(StringComparer.OrdinalIgnoreCase)
     {
         "Assert",
         "That",

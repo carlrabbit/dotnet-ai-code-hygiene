@@ -29,10 +29,7 @@ public class CanonicalizerTests
         await File.WriteAllTextAsync(sourcePath, fixtureSource);
 
         using (Process restore = Process.Start(
-            new ProcessStartInfo(
-                "dotnet",
-                ["restore", project, "--ignore-failed-sources"]
-            )
+            new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"])
             {
                 WorkingDirectory = root,
                 UseShellExecute = false
@@ -94,10 +91,7 @@ public class CanonicalizerTests
         await File.WriteAllTextAsync(source, fixture);
 
         using (Process restore = Process.Start(
-            new ProcessStartInfo(
-                "dotnet",
-                ["restore", project, "--ignore-failed-sources"]
-            )
+            new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"])
             {
                 WorkingDirectory = root,
                 UseShellExecute = false

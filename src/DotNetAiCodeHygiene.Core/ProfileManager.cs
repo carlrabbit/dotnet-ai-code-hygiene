@@ -72,9 +72,7 @@ public sealed class ProfileManager
     )
     {
         string configPath = P(".hygiene/config.json");
-        Dictionary<string, string> changes = new(
-            StringComparer.OrdinalIgnoreCase
-        )
+        Dictionary<string, string> changes = new(StringComparer.OrdinalIgnoreCase)
         {
             [configPath] = configContent
         };
@@ -519,9 +517,7 @@ public sealed class ProfileManager
             return JsonDocument.Parse(cached.Output);
         }
 
-        ProcessStartInfo start = new(
-            "dotnet"
-        )
+        ProcessStartInfo start = new("dotnet")
         {
             WorkingDirectory = root,
             RedirectStandardOutput = true,
@@ -769,9 +765,7 @@ public sealed class ProfileManager
                     : []
             )
             .ToArray();
-        Dictionary<string, string> changes = new(
-            StringComparer.OrdinalIgnoreCase
-        )
+        Dictionary<string, string> changes = new(StringComparer.OrdinalIgnoreCase)
         {
             [profilePath] = Marker,
             [P(".hygiene/profile/Hygiene.props")] = Props,
@@ -787,9 +781,7 @@ public sealed class ProfileManager
 
         try
         {
-            Dictionary<string, string?> expected = new(
-                StringComparer.OrdinalIgnoreCase
-            )
+            Dictionary<string, string?> expected = new(StringComparer.OrdinalIgnoreCase)
             {
                 [editorPath] = editor,
                 [directoryPropsPath] = hadDirectoryProps ? props : null,

@@ -625,9 +625,7 @@ public sealed class GateLocalReviewTests
 
     private static async Task<string> Git(string cwd, params string[] args)
     {
-        ProcessStartInfo start = new(
-            "git"
-        )
+        ProcessStartInfo start = new("git")
         {
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,

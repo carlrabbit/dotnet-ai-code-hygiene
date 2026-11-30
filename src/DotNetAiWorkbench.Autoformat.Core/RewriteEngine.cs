@@ -375,9 +375,7 @@ public sealed class RewriteEngine
             );
         }
 
-        ProcessStartInfo start = new(
-            "dotnet"
-        )
+        ProcessStartInfo start = new("dotnet")
         {
             WorkingDirectory = root,
             UseShellExecute = false,
@@ -472,9 +470,7 @@ public sealed class RewriteEngine
 
     private (int ExitCode, string Output) RunSimple(params string[] arguments)
     {
-        ProcessStartInfo start = new(
-            "dotnet"
-        )
+        ProcessStartInfo start = new("dotnet")
         {
             WorkingDirectory = root,
             UseShellExecute = false,
@@ -497,9 +493,7 @@ public sealed class RewriteEngine
 
     private static string Git(string workingDirectory, params string[] arguments)
     {
-        ProcessStartInfo start = new(
-            "git"
-        )
+        ProcessStartInfo start = new("git")
         {
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,

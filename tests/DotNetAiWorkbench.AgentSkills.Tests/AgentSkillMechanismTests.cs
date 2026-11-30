@@ -367,9 +367,7 @@ public sealed class AgentSkillMechanismTests
     private static void CreateJunction(string link, string target)
     {
         using Process process = Process.Start(
-            new ProcessStartInfo(
-                "cmd.exe"
-            )
+            new ProcessStartInfo("cmd.exe")
             {
                 ArgumentList = { "/d", "/c", "mklink", "/J", link, target },
                 UseShellExecute = false,

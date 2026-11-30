@@ -249,10 +249,7 @@ public class AutoformatContractTests
     private static async Task RestoreProjectAsync(string root, string project)
     {
         using Process process = Process.Start(
-            new ProcessStartInfo(
-                "dotnet",
-                ["restore", project, "--ignore-failed-sources"]
-            )
+            new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"])
             {
                 WorkingDirectory = root,
                 UseShellExecute = false
@@ -266,10 +263,7 @@ public class AutoformatContractTests
     private static async Task GitAsync(string root, params string[] args)
     {
         using Process process = Process.Start(
-            new ProcessStartInfo(
-                "git",
-                args
-            )
+            new ProcessStartInfo("git", args)
             {
                 WorkingDirectory = root,
                 UseShellExecute = false,
@@ -320,9 +314,7 @@ public class AutoformatContractTests
     private static async Task<(int ExitCode, string Output)> RunAutoformatCliAsync(string root, string[] args)
     {
         string cli = Path.Combine(AppContext.BaseDirectory, "DotNetAiWorkbench.Autoformat.Cli.dll");
-        ProcessStartInfo start = new(
-            "dotnet"
-        )
+        ProcessStartInfo start = new("dotnet")
         {
             WorkingDirectory = root,
             UseShellExecute = false,

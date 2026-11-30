@@ -2276,9 +2276,7 @@ public sealed class LifecycleTests
 
     private static async Task Git(string dir, params string[] args)
     {
-        ProcessStartInfo start = new(
-            "git"
-        )
+        ProcessStartInfo start = new("git")
         {
             WorkingDirectory = dir,
             RedirectStandardError = true,
@@ -2307,9 +2305,7 @@ public sealed class LifecycleTests
 
     private static async Task<int> RunGitExitCode(string dir, params string[] args)
     {
-        ProcessStartInfo start = new(
-            "git"
-        )
+        ProcessStartInfo start = new("git")
         {
             WorkingDirectory = dir,
             RedirectStandardError = true,
@@ -2329,9 +2325,7 @@ public sealed class LifecycleTests
 
     private static async Task RunDotnet(string dir, params string[] args)
     {
-        ProcessStartInfo start = new(
-            "dotnet"
-        )
+        ProcessStartInfo start = new("dotnet")
         {
             WorkingDirectory = dir,
             RedirectStandardOutput = true,

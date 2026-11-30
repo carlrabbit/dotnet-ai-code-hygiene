@@ -606,19 +606,7 @@ internal sealed class ModernizationReviewRuleModule(
         int candidateStart,
         int candidateLength
     ) =>
-        new(
-            id,
-            diagnosticId,
-            path,
-            line,
-            column,
-            owner,
-            original,
-            context,
-            previewTitle,
-            preview,
-            question
-        )
+        new(id, diagnosticId, path, line, column, owner, original, context, previewTitle, preview, question)
         {
             CandidateSpan = new Microsoft.CodeAnalysis.Text.TextSpan(candidateStart, candidateLength)
         };

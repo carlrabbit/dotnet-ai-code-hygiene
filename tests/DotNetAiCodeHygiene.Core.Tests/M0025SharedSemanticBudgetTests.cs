@@ -137,9 +137,7 @@ public sealed class M0025SharedSemanticBudgetTests
     public async Task SelectedEvidenceIsBoundedAndReportsMissingOrTruncatedAnchors()
     {
         string text = "public class Api { }\n" + new string('Ä', 30_000);
-        Dictionary<string, string> sources = new(
-            StringComparer.Ordinal
-        )
+        Dictionary<string, string> sources = new(StringComparer.Ordinal)
         {
             ["Api.cs"] = text
         };
@@ -187,9 +185,7 @@ public sealed class M0025SharedSemanticBudgetTests
         string method = "public void Verify()\n{\n" + string.Concat(
             Enumerable.Range(0, 160).Select(index => $"    Assert.Equal({index}, Value{index}()); // 例示\n")
         ) + "}\n";
-        Dictionary<string, string> source = new(
-            StringComparer.Ordinal
-        )
+        Dictionary<string, string> source = new(StringComparer.Ordinal)
         {
             ["Test.cs"] = "class Tests {\n" + method + "}\n"
         };
@@ -231,9 +227,7 @@ public sealed class M0025SharedSemanticBudgetTests
             Enumerable.Range(0, 100).Select(index => $"        int assertion{index} = {index};\n")
         ) +
             "        Assert.Equal(17, actual); // MATERIAL_LATE_ASSERTION\n    }\n}\n";
-        Dictionary<string, string> available = new(
-            StringComparer.Ordinal
-        )
+        Dictionary<string, string> available = new(StringComparer.Ordinal)
         {
             ["Tests.cs"] = method
         };

@@ -14,9 +14,12 @@ internal sealed class TestIsolationCouplingReviewRuleModule : ISemanticReviewRul
         "Review changed tests where new doubles or setup abstractions intersect production seams.",
         true
     );
-    private static readonly HashSet<string> DoubleNameFragments = new(
-        StringComparer.OrdinalIgnoreCase
-    ) { "Mock", "Fake", "Stub", "Spy" };
+    private static readonly HashSet<string> DoubleNameFragments = new(StringComparer.OrdinalIgnoreCase) {
+        "Mock",
+        "Fake",
+        "Stub",
+        "Spy"
+    };
     public Rule Descriptor => RuleDescriptor;
     public int BatchNumber => 33;
     public IReadOnlyList<ReviewQuestion> Questions

@@ -242,9 +242,7 @@ public sealed class AgentSkillCliTests
         params string[] arguments
     )
     {
-        ProcessStartInfo info = new(
-            fileName
-        )
+        ProcessStartInfo info = new(fileName)
         {
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,

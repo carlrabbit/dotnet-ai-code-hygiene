@@ -889,9 +889,7 @@ internal sealed class TemporaryRepository : IDisposable
 
     private async Task<ProcessResult> RunAsync(string executable, string[] args)
     {
-        ProcessStartInfo info = new(
-            executable
-        )
+        ProcessStartInfo info = new(executable)
         {
             WorkingDirectory = Path,
             UseShellExecute = false,

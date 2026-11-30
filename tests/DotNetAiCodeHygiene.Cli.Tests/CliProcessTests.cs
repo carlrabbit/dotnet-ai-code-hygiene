@@ -2293,60 +2293,19 @@ public sealed class CliProcessTests
             string firstObligation = firstItem.GetProperty("obligationId").GetString()!;
             string judgmentsPath = Path.Combine(repo, "judgments.json");
             object[] invalidSubmissions = [
-                new
-                {
-                    auditId,
-                    judgments = new[] {
-                        new
-                        {
-                            obligationId = firstObligation,
-                            outcome = "problem",
-                            rationale = (string?)null
-                        }
-                    }
-                },
-                new
-                {
-                    auditId,
-                    judgments = new[] {
-                        new
-                        {
-                            obligationId = "unknown/rule-item",
-                            outcome = "acceptable",
-                            rationale = (string?)null
-                        }
-                    }
-                },
-                new
-                {
-                    auditId = "A-OTHER-RUN",
-                    judgments = new[] {
-                        new
-                        {
-                            obligationId = firstObligation,
-                            outcome = "acceptable",
-                            rationale = (string?)null
-                        }
-                    }
-                },
-                new
-                {
-                    auditId,
-                    judgments = new[] {
-                        new
-                        {
-                            obligationId = firstObligation,
-                            outcome = "acceptable",
-                            rationale = (string?)null
-                        },
-                        new
-                        {
-                            obligationId = firstObligation,
-                            outcome = "uncertain",
-                            rationale = (string?)"duplicate"
-                        }
-                    }
-                }
+                new { auditId, judgments = new[] {
+                    new { obligationId = firstObligation, outcome = "problem", rationale = (string?)null }
+                } },
+                new { auditId, judgments = new[] {
+                    new { obligationId = "unknown/rule-item", outcome = "acceptable", rationale = (string?)null }
+                } },
+                new { auditId = "A-OTHER-RUN", judgments = new[] {
+                    new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null }
+                } },
+                new { auditId, judgments = new[] {
+                    new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null },
+                    new { obligationId = firstObligation, outcome = "uncertain", rationale = (string?)"duplicate" }
+                } }
             ];
 
             foreach (object invalidSubmission in invalidSubmissions)
@@ -2395,12 +2354,7 @@ public sealed class CliProcessTests
             {
                 auditId,
                 judgments = new[] {
-                    new
-                    {
-                        obligationId = firstObligation,
-                        outcome = "acceptable",
-                        rationale = (string?)null
-                    }
+                    new { obligationId = firstObligation, outcome = "acceptable", rationale = (string?)null }
                 }
             };
 
@@ -2819,12 +2773,7 @@ public sealed class CliProcessTests
                     {
                         auditId = nextJson.RootElement.GetProperty("auditId").GetString(),
                         judgments = new[] {
-                            new
-                            {
-                                obligationId = item.GetProperty("obligationId").GetString(),
-                                outcome = "acceptable",
-                                rationale = (string?)null
-                            }
+                            new { obligationId = item.GetProperty("obligationId").GetString(), outcome = "acceptable", rationale = (string?)null }
                         }
                     }
                 )
@@ -2955,9 +2904,7 @@ public sealed class CliProcessTests
         params string[] arguments
     )
     {
-        ProcessStartInfo startInfo = new(
-            "dotnet"
-        )
+        ProcessStartInfo startInfo = new("dotnet")
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -2996,9 +2943,7 @@ public sealed class CliProcessTests
         params string[] args
     )
     {
-        ProcessStartInfo info = new(
-            executable
-        )
+        ProcessStartInfo info = new(executable)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardError = true,
@@ -3092,9 +3037,7 @@ public sealed class CliProcessTests
 
     private static async Task<string> GitTextAsync(string root, params string[] args)
     {
-        ProcessStartInfo info = new(
-            "git"
-        )
+        ProcessStartInfo info = new("git")
         {
             WorkingDirectory = root,
             RedirectStandardOutput = true,

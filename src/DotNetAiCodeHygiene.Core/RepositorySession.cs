@@ -468,9 +468,7 @@ internal sealed class RepositorySession : IDisposable
 
     private string Git(params string[] arguments)
     {
-        System.Diagnostics.ProcessStartInfo psi = new(
-            "git"
-        )
+        System.Diagnostics.ProcessStartInfo psi = new("git")
         {
             WorkingDirectory = Root,
             RedirectStandardOutput = true,

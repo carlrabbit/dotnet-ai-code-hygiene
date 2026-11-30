@@ -342,7 +342,9 @@ internal static class Program
             pairRows[$"{pair.Left}/{pair.Right}"] = new
             {
                 overlapCount = overlap,
-                jaccard = union == 0 ? 1d : (double)overlap / union
+                jaccard = union == 0
+                    ? 1d
+                    : (double)overlap / union
             };
         }
 
@@ -462,7 +464,10 @@ internal static class Program
             {
                 status = calibrationStatus,
                 gridVersion = GridVersion,
-                gridSearchRan = calibrationStatus.StartsWith("calibrated:", StringComparison.Ordinal),
+                gridSearchRan = calibrationStatus.StartsWith(
+                    "calibrated:",
+                    StringComparison.Ordinal
+                ),
                 trainingScope = "previously-selected-and-independently-labeled candidates only; selection-conditioned subset",
                 evaluationScope = "held-out candidates from the same selected-and-labeled subset",
                 interpretation = "conditional labeled-subset yield does not establish general policy optimization or population semantic quality",
@@ -478,9 +483,13 @@ internal static class Program
                 @base = baseData.CandidateCount,
                 head = headData.CandidateCount,
                 newOrChanged = changed.Length,
-                unchangedContextAffected = candidates.Count(x => x.Change == ChangeClass.UnchangedContextAffected),
+                unchangedContextAffected = candidates.Count(
+                    x => x.Change == ChangeClass.UnchangedContextAffected
+                ),
                 unchangedBackground = candidates.Count(x => x.Change == ChangeClass.UnchangedBackground),
-                unknownImpact = candidates.Count(x => x.Change == ChangeClass.Unknown),
+                unknownImpact = candidates.Count(
+                    x => x.Change == ChangeClass.Unknown
+                ),
                 unchangedContextOrBackground = candidates.Length - changed.Length,
                 unchangedExplorationCohort = unchanged.Length,
                 comparisonPool = pool.Length,
@@ -505,23 +514,36 @@ internal static class Program
             timing = new
             {
                 baseEnumerationColdMs = Math.Round(gate.BaseEnumerationMs, 3),
-                headEnumerationColdMs = Math.Round(gate.HeadEnumerationMs, 3),
+                headEnumerationColdMs = Math.Round(
+                    gate.HeadEnumerationMs,
+                    3
+                ),
                 selectionColdMs = Math.Round(coldMs, 3),
                 selectionWarmMs = Math.Round(warmMs, 3),
-                calibrationMode = calibrationStatus.StartsWith("calibrated:", StringComparison.Ordinal)
+                calibrationMode = calibrationStatus.StartsWith(
+                    "calibrated:",
+                    StringComparison.Ordinal
+                )
                     ? "finite-grid-calibration"
                     : "deterministic-fallback",
                 calibrationColdMs = Math.Round(calibrationColdMs, 3),
-                calibrationWarmMs = Math.Round(calibrationWarmMs, 3),
+                calibrationWarmMs = Math.Round(
+                    calibrationWarmMs,
+                    3
+                ),
                 managedHeapSnapshotBytes = memoryBytes,
                 processWorkingSetBytes = Environment.WorkingSet
             },
             history = new
             {
                 acceptedOrNegativeLabelsAdmitted = labels.Length,
-                currentEvidenceCandidates = candidates.Count(x => x.EvidenceStatus == EvidenceStatus.Current),
+                currentEvidenceCandidates = candidates.Count(
+                    x => x.EvidenceStatus == EvidenceStatus.Current
+                ),
                 staleEvidenceCandidates = candidates.Count(x => x.EvidenceStatus == EvidenceStatus.Stale),
-                missingEvidenceCandidates = candidates.Count(x => x.EvidenceStatus == EvidenceStatus.Missing),
+                missingEvidenceCandidates = candidates.Count(
+                    x => x.EvidenceStatus == EvidenceStatus.Missing
+                ),
                 unknownHeadCandidates = candidates.Count(x => x.History == EvidenceKind.Unknown)
             },
             workspaceDiagnostics = new

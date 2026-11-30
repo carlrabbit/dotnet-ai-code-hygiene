@@ -81,9 +81,7 @@ Command commandStart = new("start", "Append the exact command text and its deter
     var repo = Repo();
     var text = Required("--command", "Exact full command text; this command is recorded but never executed.");
     var label = Optional("--label", "Optional safe disambiguating label, repeated on the matching end.");
-    Option<bool> sensitive = new(
-        "--sensitive"
-    )
+    Option<bool> sensitive = new("--sensitive")
     {
         Description = "Store only the unkeyed SHA-256 fingerprint and sensitivity flag; --label is optional."
     };
@@ -120,9 +118,7 @@ Command commandEnd = new(
         "Exact full command text used for fingerprint correlation; it is not stored on the end event."
     );
     var label = Optional("--label", "Optional label supplied at command start.");
-    Option<bool> sensitive = new(
-        "--sensitive"
-    )
+    Option<bool> sensitive = new("--sensitive")
     {
         Description = "Flag the fingerprint as sensitive; command text is never stored on end events."
     };
@@ -210,11 +206,9 @@ foreach (string edge in new[] { "start", "end" })
 }
 root.Subcommands.Add(operationGroup);
 
-Command sessions = new("sessions", "Discover session keys in the selected store.");
+var sessions = new Command("sessions", "Discover session keys in the selected store.");
 var sessionsRepo = Repo();
-Option<string> sessionsFormat = new(
-    "--format"
-)
+Option<string> sessionsFormat = new("--format")
 {
     DefaultValueFactory = _ => "text",
     Description = "text or json."
@@ -239,9 +233,7 @@ foreach (string mode in new[] { "report", "export" })
     );
     var session = Session();
     var repo = Repo();
-    Option<string> format = new(
-        "--format"
-    )
+    Option<string> format = new("--format")
     {
         DefaultValueFactory = _ => mode == "report" ? "text" : "json",
         Description = mode == "report" ? "text or markdown." : "json or jsonl."

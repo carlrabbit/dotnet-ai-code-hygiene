@@ -100,9 +100,7 @@ internal static class GeneralSemanticBudget
 {
     internal const int MaximumObligations = 10;
     internal const int MaximumContextAffected = 2;
-    private static readonly HashSet<string> PortfolioRuleIds = new(
-        StringComparer.Ordinal
-    )
+    private static readonly HashSet<string> PortfolioRuleIds = new(StringComparer.Ordinal)
     {
         "architecture.abstraction.necessity",
         "architecture.indirection.value",

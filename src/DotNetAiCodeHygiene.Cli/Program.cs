@@ -66,27 +66,19 @@ internal static class Program
 
         root.Options.Add(output);
 
-        Option<bool> yoloAll = new(
-            "--yolo-all"
-        )
+        Option<bool> yoloAll = new("--yolo-all")
         {
             Description = "Start an explicitly authorized exhaustive read-only audit."
         };
-        Option<bool> attestAudit = new(
-            "--attest-explicit-task"
-        )
+        Option<bool> attestAudit = new("--attest-explicit-task")
         {
             Description = "Assert that the user explicitly tasked the calling agent with this exhaustive audit."
         };
-        Option<bool> denyAudit = new(
-            "--deny-explicit-task"
-        )
+        Option<bool> denyAudit = new("--deny-explicit-task")
         {
             Description = "Decline the exhaustive audit authorization question without scanning."
         };
-        Option<string?> auditDirectory = new(
-            "--report-dir"
-        )
+        Option<string?> auditDirectory = new("--report-dir")
         {
             Description = "Local destination for this audit report."
         };
@@ -115,9 +107,7 @@ internal static class Program
         );
 
         Command audit = new("audit", "Continue report-only collection for an exhaustive read-only audit.");
-        Option<string> auditRun = new(
-            "--run"
-        )
+        Option<string> auditRun = new("--run")
         {
             Required = true,
             Description = "Audit report directory created by --yolo-all."
@@ -138,9 +128,7 @@ internal static class Program
             )
         );
 
-        Option<string> auditFile = new(
-            "--file"
-        )
+        Option<string> auditFile = new("--file")
         {
             Required = true,
             Description = "JSON file containing caller-produced semantic judgments."
@@ -191,7 +179,10 @@ internal static class Program
                                 {
                                     status,
                                     run = parse.GetValue(auditRun),
-                                    reportJson = Path.Combine(parse.GetValue(auditRun)!, "report.json"),
+                                    reportJson = Path.Combine(
+                                        parse.GetValue(auditRun)!,
+                                        "report.json"
+                                    ),
                                     reportMarkdown = Path.Combine(parse.GetValue(auditRun)!, "report.md")
                                 },
                                 Json
@@ -219,15 +210,11 @@ internal static class Program
 
         Command baseline = new("baseline", "Review the project bootstrap baseline decision.");
         Command acceptBaseline = new("accept", "Record an external baseline approval.");
-        Option<string> approver = new(
-            "--approver"
-        )
+        Option<string> approver = new("--approver")
         {
             Description = "Name or identity of the authorized external approver."
         };
-        Option<string> reportHash = new(
-            "--report-sha256"
-        )
+        Option<string> reportHash = new("--report-sha256")
         {
             Description = "SHA-256 of the exact baseline report reviewed by the authorized approver."
         };
@@ -334,15 +321,11 @@ internal static class Program
             Arity = ArgumentArity.ZeroOrMore
         };
         Option<bool> changed = new("--changed");
-        Option<string?> baseRef = new(
-            "--base"
-        )
+        Option<string?> baseRef = new("--base")
         {
             Description = "Inspect current eligible C# changes relative to the merge base with this Git ref."
         };
-        Option<bool> reviewAll = new(
-            "--review-all"
-        )
+        Option<bool> reviewAll = new("--review-all")
         {
             Description = "Explicitly request a bounded full-repository semantic review."
         };
@@ -483,9 +466,7 @@ internal static class Program
         {
             Arity = ArgumentArity.ZeroOrMore
         };
-        Option<bool> acceptAll = new(
-            "--all"
-        )
+        Option<bool> acceptAll = new("--all")
         {
             Description = "Accept every item in the current normal sample."
         };
@@ -519,9 +500,7 @@ internal static class Program
 
         Argument<string> decideHandle = new("batch-handle");
         Argument<string> decideOccurrence = new("occurrence-id");
-        Option<string> verdict = new(
-            "--verdict"
-        )
+        Option<string> verdict = new("--verdict")
         {
             Required = true,
             Description = "Removed legacy verdict; retained syntax needs a source-owned suppression."
@@ -550,9 +529,7 @@ internal static class Program
             "expand",
             "Expand one bounded page of the latest run's eligible review population."
         );
-        Option<int> expandOffset = new(
-            "--offset"
-        )
+        Option<int> expandOffset = new("--offset")
         {
             DefaultValueFactory = _ => 0,
             Description = "Zero-based page offset; use the nextPageOffset from JSON output."
@@ -572,9 +549,7 @@ internal static class Program
 
         Argument<string> handoffHandle = new("batch-handle");
         Option<string?> handoffFile = new("--file");
-        Option<int> handoffOffset = new(
-            "--offset"
-        )
+        Option<int> handoffOffset = new("--offset")
         {
             DefaultValueFactory = _ => 0,
             Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output."
@@ -606,7 +581,13 @@ internal static class Program
                         schemaVersion = 2,
                         status = "escalation-required",
                         lifecycle = "review-handoff",
-                        handoffPath = Path.GetRelativePath(new HygieneEngine().Root, path).Replace('\\', '/'),
+                        handoffPath = Path.GetRelativePath(
+                            new HygieneEngine().Root,
+                            path
+                        ).Replace(
+                            '\\',
+                            '/'
+                        ),
                         reviewerClass = request.ReviewerClass,
                         rule = request.Rule.Id,
                         batchHandle = request.Source.BatchHandle,
@@ -950,7 +931,10 @@ internal static class Program
                 {
                     status = "unavailable",
                     currentVersion,
-                    detail = JoinOutput(installOut, installErr),
+                    detail = JoinOutput(
+                        installOut,
+                        installErr
+                    ),
                     action = "The configured NuGet sources did not provide a stable package for release discovery. Continue with this compatible installation or use the documented dotnet tool update command when online."
                 };
                 return new(0, null, "Release discovery was unavailable; continuing with the compatible installed tool.");
@@ -993,7 +977,12 @@ internal static class Program
                 {
                     status = "incompatible",
                     currentVersion,
-                    detail = JoinOutput(installedList, listError, installOut, installErr),
+                    detail = JoinOutput(
+                        installedList,
+                        listError,
+                        installOut,
+                        installErr
+                    ),
                     action = "Resolve the installed or staged package version before an automatic update can be applied."
                 };
                 return new(
@@ -1064,9 +1053,7 @@ internal static class Program
             File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
             File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
 
-            ProcessStartInfo helper = new(
-                "powershell.exe"
-            )
+            ProcessStartInfo helper = new("powershell.exe")
             {
                 WorkingDirectory = invocationDirectory,
                 UseShellExecute = false,
@@ -1377,7 +1364,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 {
                     policy = "batched dotnet format style allowlist followed by whitespace formatting",
                     sdkFormat = normalized.SelectedRuleIds,
-                    changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(
+                    changedPaths = normalized.ChangedPaths.Concat(
+                        formatted.ChangedPaths
+                    ).Distinct(
                         StringComparer.Ordinal
                     ),
                     idempotenceCheck = "available by rerunning dotnet hygiene"
@@ -1520,9 +1509,15 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 action = pendingStatus == "incomplete"
                     ? "Resolve failed baseline validation, then rerun dotnet hygiene bootstrap."
                     : "Review the exact baseline report and record the authorized external decision with dotnet hygiene baseline accept --approver <identity> --report-sha256 <sha256>.",
-                reportPath = GetString(approval, "reportPath"),
+                reportPath = GetString(
+                    approval,
+                    "reportPath"
+                ),
                 reportSha256 = GetString(approval, "reportSha256"),
-                baselineSnapshotSha256 = GetString(approval, "baselineSnapshotSha256")
+                baselineSnapshotSha256 = GetString(
+                    approval,
+                    "baselineSnapshotSha256"
+                )
             };
 
             WriteLifecycle(
@@ -1648,7 +1643,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 status = updateStatus,
                 lifecycle = "profile-update",
                 toolVersion = ToolVersion,
-                changedPaths = reconciliation.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(
+                changedPaths = reconciliation.ChangedPaths.Concat(
+                    restrictedStyle.SelectMany(item => item.ChangedPaths)
+                ).Concat(
                     normalized.ChangedPaths
                 ).Concat(
                     formatted.ChangedPaths
@@ -1659,7 +1656,13 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 ),
                 preHygieneFormatting = priorFormatting,
                 restrictedStyle,
-                reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'),
+                reportPath = Path.GetRelativePath(
+                    engine.Root,
+                    reportPath
+                ).Replace(
+                    '\\',
+                    '/'
+                ),
                 reportSha256 = FileSha256(reportPath)
             };
 
@@ -1903,7 +1906,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 status = "approval-required",
                 lifecycle,
                 toolVersion = ToolVersion,
-                changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(
+                changedPaths = profile.ChangedPaths.Concat(
+                    restrictedStyle.SelectMany(item => item.ChangedPaths)
+                ).Concat(
                     normalized.ChangedPaths
                 ).Concat(
                     formatted.ChangedPaths
@@ -1913,7 +1918,10 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                     StringComparer.Ordinal
                 ),
                 preHygieneFormatting = preFormat,
-                reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'),
+                reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace(
+                    '\\',
+                    '/'
+                ),
                 reportSha256 = FileSha256(reportPath)
             },
             output,
@@ -1989,9 +1997,14 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             status = "accepted",
             acceptedAtUtc = DateTimeOffset.UtcNow,
             approver,
-            reportPath = current.RootElement.GetProperty("reportPath").GetString(),
+            reportPath = current.RootElement.GetProperty(
+                "reportPath"
+            ).GetString(),
             reportSha256 = expectedReportHash,
-            baselineSnapshotSha256 = GetString(current.RootElement, "baselineSnapshotSha256"),
+            baselineSnapshotSha256 = GetString(
+                current.RootElement,
+                "baselineSnapshotSha256"
+            ),
             policySnapshotSha256 = policySnapshot,
             authorization = "caller assertion that the named approver was authorized and approved the exact report identified by reportSha256"
         };
@@ -2208,11 +2221,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 version = 3
             },
             ruleVersions = HygieneEngine.Rules.Select(
-                rule => new
-                {
-                    rule.Id,
-                    rule.Version
-                }
+                rule => new { rule.Id, rule.Version }
             ),
             baselineSnapshotSha256 = baselineSnapshot,
             policySnapshotSha256 = policySnapshot,
@@ -2230,7 +2239,11 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             {
                 policy = "batched dotnet format style allowlist followed by whitespace formatting",
                 sdkFormat = normalized.SelectedRuleIds,
-                changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal)
+                changedPaths = normalized.ChangedPaths.Concat(
+                    formatted.ChangedPaths
+                ).Distinct(
+                    StringComparer.Ordinal
+                )
             },
             remainingProfileFindings = profile.Findings,
             profileMigrationNotes = profile.MigrationNotes ?? [],
@@ -2723,9 +2736,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         params string[] args
     )
     {
-        ProcessStartInfo start = new(
-            executable
-        )
+        ProcessStartInfo start = new(executable)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -2790,7 +2801,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                         r.RunId,
                         findings = r.Findings.Select(PublicFinding),
                         r.IgnoredCount,
-                        reviewBatches = r.ReviewBatches.Select(PublicBatch)
+                        reviewBatches = r.ReviewBatches.Select(
+                            PublicBatch
+                        )
                     },
                     Json
                 )
@@ -2960,37 +2973,9 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return 0;
     }
 
-    private static object PublicFinding(Finding f) => new
-    {
-        f.Id,
-        f.Handle,
-        f.RuleId,
-        f.RuleVersion,
-        f.Classification,
-        f.Path,
-        f.Line,
-        f.Column,
-        f.Symbol,
-        f.Message,
-        f.Suggestion
-    };
+    private static object PublicFinding(Finding f) => new { f.Id, f.Handle, f.RuleId, f.RuleVersion, f.Classification, f.Path, f.Line, f.Column, f.Symbol, f.Message, f.Suggestion };
 
-    private static object PublicBatch(ReviewBatch b) => new
-    {
-        b.Id,
-        b.Handle,
-        b.RuleId,
-        b.RuleVersion,
-        b.Mode,
-        b.ReviewerClass,
-        b.PopulationCount,
-        b.SampleCount,
-        b.PageOffset,
-        b.NextPageOffset,
-        b.Questions,
-        b.Escalation,
-        items = b.Items
-    };
+    private static object PublicBatch(ReviewBatch b) => new { b.Id, b.Handle, b.RuleId, b.RuleVersion, b.Mode, b.ReviewerClass, b.PopulationCount, b.SampleCount, b.PageOffset, b.NextPageOffset, b.Questions, b.Escalation, items = b.Items };
 
     private static int RenderReview(ReviewBatch batch, string output)
     {

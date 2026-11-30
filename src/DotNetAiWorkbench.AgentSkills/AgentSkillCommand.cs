@@ -31,16 +31,12 @@ public static class AgentSkillCommand
             }
         );
 
-        Option<string> target = new(
-            "--target"
-        )
+        Option<string> target = new("--target")
         {
             Required = true,
             Description = "Skills root directory. The skill is created at <root>/<skill-name>/SKILL.md; relative paths resolve from the current directory.",
         };
-        Option<bool> force = new(
-            "--force"
-        )
+        Option<bool> force = new("--force")
         {
             Description = "Replace conflicting SKILL.md and ownership metadata inside this skill's own directory only. Sibling skills and unrelated files are preserved.",
         };

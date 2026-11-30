@@ -221,9 +221,7 @@ public sealed class M0025ArchitectureRuleTests
                 "partial-gate",
                 "changed",
                 new HashSet<string>(["PartB.cs"], StringComparer.Ordinal),
-                new Dictionary<string, HashSet<int>>(
-                    StringComparer.Ordinal
-                )
+                new Dictionary<string, HashSet<int>>(StringComparer.Ordinal)
                 {
                     ["PartB.cs"] = [laterLine, sameLaterLine]
                 }

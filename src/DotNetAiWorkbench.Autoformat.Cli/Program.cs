@@ -7,18 +7,16 @@ using DotNetAiWorkbench.Autoformat.Core;
 RootCommand root = new(
     "Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes."
 );
-Option<string> output = new("--output") { DefaultValueFactory = _ => "text" };
+var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 Option<bool> version = new("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
-Argument<string[]> paths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
+var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
     var command = mode == "format"
         ? new Command("format", "Apply SDK whitespace formatting only.")
         : new Command("normalize", "Canonicalize C# source, apply SDK style fixes, then format whitespace.");
-    Option<bool> noRestore = new(
-        "--no-restore"
-    )
+    Option<bool> noRestore = new("--no-restore")
     {
         Description = "Skip the SDK formatter's normal implicit dependency restore."
     };
@@ -38,9 +36,7 @@ init.Options.Add(output);
 init.SetAction(parse => Run(() => Initialize(parse.GetValue(output) ?? "text")));
 root.Subcommands.Add(init);
 Argument<string[]> defaultPaths = new("paths") { Arity = ArgumentArity.ZeroOrMore };
-Option<bool> defaultNoRestore = new(
-    "--no-restore"
-)
+Option<bool> defaultNoRestore = new("--no-restore")
 {
     Description = "Skip the SDK formatter's normal implicit dependency restore."
 };

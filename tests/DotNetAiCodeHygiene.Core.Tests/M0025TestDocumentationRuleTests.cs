@@ -45,9 +45,7 @@ public sealed class M0025TestDocumentationRuleTests
                 "m0025-fixture-gate",
                 "changed",
                 new HashSet<string>(StringComparer.Ordinal) { relativeProduction },
-                new Dictionary<string, HashSet<int>>(
-                    StringComparer.Ordinal
-                )
+                new Dictionary<string, HashSet<int>>(StringComparer.Ordinal)
                 {
                     [relativeProduction] = new() { methodLine, uncoveredLine }
                 }
@@ -88,9 +86,7 @@ public sealed class M0025TestDocumentationRuleTests
                     "test-relationship-gate",
                     "changed",
                     new HashSet<string>([relativeProduction], StringComparer.Ordinal),
-                    new Dictionary<string, HashSet<int>>(
-                        StringComparer.Ordinal
-                    )
+                    new Dictionary<string, HashSet<int>>(StringComparer.Ordinal)
                     {
                         [relativeProduction] = [changedLine, uncoveredChangedLine]
                     }

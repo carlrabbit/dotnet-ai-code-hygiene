@@ -908,9 +908,7 @@ public sealed class M0005EvidenceTests
 
     private static async Task RunGit(string cwd, params string[] args)
     {
-        System.Diagnostics.ProcessStartInfo start = new(
-            "git"
-        )
+        System.Diagnostics.ProcessStartInfo start = new("git")
         {
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,

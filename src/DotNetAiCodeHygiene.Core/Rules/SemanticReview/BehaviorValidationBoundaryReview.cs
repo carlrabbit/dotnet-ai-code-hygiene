@@ -17,9 +17,7 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
     );
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", Question)];
     private const string EscalationText = "Escalate a missing or conflicting business, security, or data-boundary contract to the planner. Runtime binder or serializer behavior that cannot be established from loaded source remains uncertain.";
-    private static readonly HashSet<string> BoundaryAttributes = new(
-        StringComparer.Ordinal
-    )
+    private static readonly HashSet<string> BoundaryAttributes = new(StringComparer.Ordinal)
     {
         "Microsoft.AspNetCore.Mvc.FromBodyAttribute",
         "Microsoft.AspNetCore.Mvc.FromQueryAttribute",

@@ -18,9 +18,7 @@ internal sealed class MechanismExplicitnessReviewRuleModule : ISemanticReviewRul
     private static readonly ReviewQuestion[] RuleQuestions = [
         new("Q1", "Is the implicit machinery justified by a current need that simpler explicit C# cannot meet?")
     ];
-    private static readonly HashSet<string> MechanismMembers = new(
-        StringComparer.Ordinal
-    )
+    private static readonly HashSet<string> MechanismMembers = new(StringComparer.Ordinal)
     {
         "CreateInstance",
         "GetType",

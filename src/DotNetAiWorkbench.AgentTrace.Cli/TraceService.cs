@@ -200,13 +200,7 @@ internal sealed class TraceService(string? repo)
         EventProjection projection = Projection(session);
         List<string> lines = [
             JsonSerializer.Serialize(
-                new
-                {
-                    schemaVersion = 1,
-                    recordType = "metadata",
-                    session,
-                    store = _repository.Store.Provider
-                },
+                new { schemaVersion = 1, recordType = "metadata", session, store = _repository.Store.Provider },
                 TraceJson.Options
             )
         ];
@@ -265,26 +259,12 @@ internal sealed class TraceService(string? repo)
             unmatchedCommandEnds = projection.UnmatchedCommandEnds,
             repeatedCommands = RepeatedCommands(projection),
             operations = projection.Operations.Select(
-                pair => new
-                {
-                    startIndex = pair.StartIndex,
-                    endIndex = pair.EndIndex,
-                    durationMilliseconds = pair.DurationMilliseconds,
-                    pair.Ambiguous,
-                    pair.ClockInvalid
-                }
+                pair => new { startIndex = pair.StartIndex, endIndex = pair.EndIndex, durationMilliseconds = pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid }
             ),
             unmatchedOperationStarts = projection.UnmatchedOperationStarts,
             unmatchedOperationEnds = projection.UnmatchedOperationEnds,
             pauses = projection.Pauses.Select(
-                pair => new
-                {
-                    startIndex = pair.StartIndex,
-                    endIndex = pair.EndIndex,
-                    durationMilliseconds = pair.DurationMilliseconds,
-                    pair.Ambiguous,
-                    pair.ClockInvalid
-                }
+                pair => new { startIndex = pair.StartIndex, endIndex = pair.EndIndex, durationMilliseconds = pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid }
             ),
             unmatchedPauses = projection.UnmatchedPauses,
             unmatchedResumes = projection.UnmatchedResumes,
@@ -726,7 +706,9 @@ internal sealed class TraceService(string? repo)
                     interval => interval with { Pauses = PausesForActor(pauses, actor) }
                 )
             ),
-            pausedMilliseconds = Union(PausesForActor(pauses, actor).Select(interval => interval with { Pauses = [] }))
+            pausedMilliseconds = Union(
+                PausesForActor(pauses, actor).Select(interval => interval with { Pauses = [] })
+            )
         }
     ).ToArray();
 
@@ -752,10 +734,10 @@ internal sealed class TraceService(string? repo)
                         secondStartIndex = right.StartIndex,
                         firstActor = left.Actor,
                         secondActor = right.Actor,
-                        overlapMilliseconds = (Math.Min(left.End.UtcTicks, right.End.UtcTicks) - Math.Max(
-                            left.Start.UtcTicks,
-                            right.Start.UtcTicks
-                        )) / TimeSpan.TicksPerMillisecond
+                        overlapMilliseconds = (Math.Min(
+                            left.End.UtcTicks,
+                            right.End.UtcTicks
+                        ) - Math.Max(left.Start.UtcTicks, right.Start.UtcTicks)) / TimeSpan.TicksPerMillisecond
                     }
                 );
             }
