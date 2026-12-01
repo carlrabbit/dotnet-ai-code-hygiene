@@ -4,6 +4,7 @@ using DotNetAiCodeHygiene.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Unit")]
 public sealed class M0025SharedSemanticBudgetTests
 {
     [Test]

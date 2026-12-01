@@ -2,6 +2,7 @@ using DotNetAiCodeHygiene.Cli;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
+[Category("Unit")]
 public sealed class ReleaseVersionTests
 {
     [Test]

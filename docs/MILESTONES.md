@@ -255,3 +255,12 @@ One global workbench version, prerelease-by-default SDK packaging and common rel
 
 Primary milestone: `docs/milestones/M0035-unified-workbench-nuget-release.md`.
 Planner-seeded ledger: `.execution/M0035-unified-workbench-nuget-release.md`.
+
+## M0036 — Hygiene Test Architecture and Interoperability Redesign
+**State:** ready (stacked on completed M0035; outer PR #50 pending)
+**Mode:** AI-executed; no formal human acceptance gate
+
+Establish project-local Unit/Interop/Gate/Release/Stress ownership; separate Hygiene external acquisition/execution from behavior, migrate Core/CLI suites to cheap deterministic checks, keep minimal actual interoperability and one representative source gate, and measure comparable execution costs. Broader workbench reconciliation follows; pinned guide unchanged. Preserve M0034 index on integration.
+
+Primary milestone: `docs/milestones/M0036-hygiene-test-architecture.md`.
+Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.
