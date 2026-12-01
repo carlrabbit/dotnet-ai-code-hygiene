@@ -81,7 +81,7 @@ public sealed class CorrectionContractTests
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
         const string expected = "        Option<bool> attest = new(\"--attest\");\n        Option<bool> deny = new(\"--deny\");\n\n        root.Options.Add(attest);\n        root.Options.Add(deny);\n\n        Command audit = new(\"audit\");\n        Option<string> run = new(\"--run\");\n\n        audit.Options.Add(run);\n        audit.SetAction(HandleAudit);";
-        await Assert.That(result).Contains(expected);
+        await Assert.That(Lf(result)).Contains(Lf(expected));
     }
 
     // Layout (CORR-04): the canonical nested call, block lambda and conditional shape; short inner calls stay inline.
@@ -110,7 +110,7 @@ public sealed class CorrectionContractTests
             }
             """;
 
-        await Assert.That(result).IsEqualTo(expected);
+        await Assert.That(Lf(result)).IsEqualTo(Lf(expected));
         await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
     }
 
@@ -121,7 +121,7 @@ public sealed class CorrectionContractTests
         const string source = "class Sample {\n    void Run() {\n        Action act = () => { Work(); };\n    }\n    static void Work() { }\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("        Action act = () =>\n        {\n            Work();\n        };");
+        await Assert.That(Lf(result)).Contains("        Action act = () =>\n        {\n            Work();\n        };");
         await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
     }
 
@@ -190,14 +190,14 @@ public sealed class CorrectionContractTests
             File.WriteAllText(config, unrelated + PreviousBlock + "\n");
 
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
-            string upgraded = File.ReadAllText(config);
+            string upgraded = Lf(File.ReadAllText(config));
             await Assert.That(upgraded.StartsWith(unrelated, StringComparison.Ordinal)).IsTrue();
             await Assert.That(upgraded).Contains("csharp_preserve_single_line_statements = false");
             await Assert.That(upgraded).Contains("csharp_preserve_single_line_blocks = false");
             await Assert.That(upgraded).Contains("csharp_new_line_before_members_in_anonymous_types = true");
 
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
-            await Assert.That(File.ReadAllText(config)).IsEqualTo(upgraded);
+            await Assert.That(Lf(File.ReadAllText(config))).IsEqualTo(upgraded);
         }
         finally { DeleteTree(root); }
     }
@@ -242,7 +242,7 @@ public sealed class CorrectionContractTests
             File.WriteAllText(config, reordered);
 
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
-            string upgraded = File.ReadAllText(config);
+            string upgraded = Lf(File.ReadAllText(config));
             await Assert.That(upgraded).StartsWith("root = true\n\n# autoformat profile:begin\n[*.cs]\nindent_style = space\n");
             await Assert.That(upgraded).Contains("dotnet_diagnostic.IDE0090.severity = warning\ncsharp_preserve_single_line_statements = false\ncsharp_preserve_single_line_blocks = false\ncsharp_new_line_before_members_in_anonymous_types = true\n# autoformat profile:end");
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
@@ -258,7 +258,7 @@ public sealed class CorrectionContractTests
         try
         {
             string config = Path.Combine(root, ".editorconfig");
-            string original = "root = true\n" + PreviousBlock.Replace("[*.cs]\n", "[*.cs]\ncsharp_preserve_single_line_blocks = true\n", StringComparison.Ordinal) + "\n";
+            string original = "root = true\n" + Lf(PreviousBlock).Replace("[*.cs]\n", "[*.cs]\ncsharp_preserve_single_line_blocks = true\n", StringComparison.Ordinal) + "\n";
             File.WriteAllText(config, original);
 
             ProductException? rejected = null;
@@ -440,6 +440,10 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+
+    /// <summary>Newline-normalized text for comparing canonical output with LF expectations; the product output keeps the input's endings.</summary>
+    private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
     private const string PreviousBlock = """
         # autoformat profile:begin
         [*.cs]
@@ -580,8 +584,8 @@ public sealed class CorrectionContractTests
             """;
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("Console.WriteLine(\n");
-        await Assert.That(result).Contains("        \"first argument with enough words");
+        await Assert.That(Lf(result)).Contains("Console.WriteLine(\n");
+        await Assert.That(Lf(result)).Contains("        \"first argument with enough words");
     }
 
     private static string CreateRepository()

@@ -524,4 +524,18 @@ public class CanonicalizerTests
         string quiet = CSharpCanonicalizer.ApplyReadabilityLayout(withinTarget, out _);
         await Assert.That(CSharpCanonicalizer.RemainingLongLineNotice(quiet)).IsNull();
     }
+
+    [Test]
+    public async Task CrlfInputIsCanonicalizedToTheSameLayoutAndKeepsItsLineEndings()
+    {
+        const string lf = "class Sample {\n    void Run() {\n        Console.WriteLine(\"first argument with enough words to make this invocation exceed the soft target\", \"second argument with enough words to make it\");\n    }\n}\n";
+        string crlf = lf.Replace("\n", "\r\n", StringComparison.Ordinal);
+
+        string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
+        string fromCrlf = CSharpCanonicalizer.Normalize(crlf, null, out _);
+
+        // The same canonical layout for either input; CRLF input keeps CRLF endings and LF input keeps none.
+        await Assert.That(fromCrlf).IsEqualTo(fromLf.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await Assert.That(fromLf.Contains('\r')).IsFalse();
+    }
 }
