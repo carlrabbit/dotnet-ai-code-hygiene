@@ -10,39 +10,52 @@ using System.Xml.Linq;
 namespace DotNetAiCodeHygiene.Core;
 
 public sealed record ProfileFinding(string RuleId, string Path, string Message, string Suggestion);
-public sealed record ProfileResult(string Command, int FindingCount, IReadOnlyList<ProfileFinding> Findings, IReadOnlyList<string> ChangedPaths,
-    IReadOnlyList<string>? MigrationNotes = null);
+public sealed record ProfileResult(string Command, int FindingCount, IReadOnlyList<ProfileFinding> Findings, IReadOnlyList<string> ChangedPaths);
 
 /// <summary>Owns the fixed dotnet-11 profile and its explicitly delimited repository artifacts.</summary>
 public sealed class ProfileManager
 {
-    private static readonly ConcurrentDictionary<string, (string Fingerprint, string Output)> Evaluations = new(StringComparer.OrdinalIgnoreCase);
     private const string Import = "<!-- hygiene profile import:begin -->";
     private const string ImportEnd = "<!-- hygiene profile import:end -->";
     private readonly string root;
     private readonly Action<int>? afterReplace;
+    // Command-scoped evaluation memo: owned by this manager instance, never shared across invocations.
+    private readonly ConcurrentDictionary<string, (string Fingerprint, EffectiveEvaluation Output)> evaluations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ProjectEvaluator evaluator;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static readonly string Marker = "{\n  \"schemaVersion\": 1,\n  \"profile\": \"dotnet-11\",\n  \"version\": 3\n}\n";
-    private static readonly string[] FixedMechanicalRuleIds = [];
     private static readonly string Props = "<Project>\n  <PropertyGroup>\n    <AnalysisLevel>11</AnalysisLevel>\n    <EnableNETAnalyzers>true</EnableNETAnalyzers>\n    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>\n  </PropertyGroup>\n</Project>\n";
     private static readonly string ImportBlock = $"{Import}\n  <Import Project=\"$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props\" Condition=\"Exists('$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props')\" />\n  {ImportEnd}";
 
     public ProfileManager(string root) : this(root, null) { }
-    internal ProfileManager(string root, Action<int>? afterReplace)
+    internal ProfileManager(string root, Action<int>? afterReplace) : this(root, afterReplace, MSBuildEvaluationAdapter.For(ExternalCommandAdapters.MSBuild, Path.GetFullPath(root))) { }
+    internal ProfileManager(string root, Action<int>? afterReplace, ProjectEvaluator evaluator)
     {
         this.root = Path.GetFullPath(root);
         this.afterReplace = afterReplace;
+        this.evaluator = evaluator;
     }
     private string P(string relative) => Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
 
-    public ProfileResult Bootstrap(string output = "text") => Apply("bootstrap", false);
-    public ProfileResult Update(string output = "text") => Apply("update", true);
+    public ProfileResult Bootstrap(string output = "text") => Guard(() => Apply("bootstrap"));
+    public ProfileResult Update(string output = "text") => Guard(() => Apply("update"));
 
-    /// <summary>Validates profile and toggle state without changing repository files.</summary>
+    /// <summary>Validates the current profile marker and configuration without changing repository files.</summary>
     public void ValidateForUpdate()
     {
-        RequireSupportedForUpdate();
-        _ = ReadDisabledRules();
+        Guard(() =>
+        {
+            RequireCurrent();
+            _ = ReadDisabledRules();
+            return 0;
+        });
+    }
+
+    /// <summary>Maps Autoformat policy rejections to this product's rejection type so callers handle one contract.</summary>
+    private static T Guard<T>(Func<T> operation)
+    {
+        try { return operation(); }
+        catch (DotNetAiWorkbench.Autoformat.Core.ProductException error) { throw new ProductException(error.Message); }
     }
 
     internal void ReconcileRuleToggle(string configContent, IReadOnlyCollection<string> disabledRuleIds, string? expectedConfig, Action? beforeCommit)
@@ -68,7 +81,7 @@ public sealed class ProfileManager
             if (names.Length != 3 || !names.ToHashSet(StringComparer.Ordinal).SetEquals(["schemaVersion", "profile", "version"]) ||
                 e.GetProperty("schemaVersion").GetInt32() != 1 || e.GetProperty("profile").GetString() != "dotnet-11" || e.GetProperty("version").GetInt32() != 3)
             {
-                throw new ProductException("Unsupported hygiene profile; run dotnet hygiene update when a migration is available, or resolve the profile state manually.");
+                throw new ProductException(UnsupportedProfileMessage);
             }
         }
         catch (ProductException) { throw; }
@@ -76,7 +89,12 @@ public sealed class ProfileManager
         { throw new ProductException("Invalid .hygiene/profile.json; run dotnet hygiene bootstrap after resolving the malformed profile state."); }
     }
 
-    public IReadOnlyList<ProfileFinding> Analyze()
+    private const string UnsupportedProfileMessage = "Unsupported hygiene profile: this product supports only profile dotnet-11 version 3 and provides no historical profile migration. " +
+        "Explicitly archive or resolve the incompatible .hygiene state, then run dotnet hygiene bootstrap. No repository files were changed.";
+
+    public IReadOnlyList<ProfileFinding> Analyze() => Guard(AnalyzeCore);
+
+    private IReadOnlyList<ProfileFinding> AnalyzeCore()
     {
         string[] disabled = ReadDisabledRules();
         IEnumerable<ProfileFinding> findings = AnalyzeRequiredProfile().Concat(AnalyzeStyleCop())
@@ -137,27 +155,21 @@ public sealed class ProfileManager
                 var projectSources = new HashSet<string>(PathComparer);
                 foreach (string configuration in configurations)
                 {
-                    using JsonDocument evaluation = Evaluate(project, configuration, "-getProperty:AnalysisLevel,EnableNETAnalyzers,EnforceCodeStyleInBuild,ManagePackageVersionsCentrally", "-getItem:Analyzer,PackageReference,PackageVersion,Compile");
-                    JsonElement properties = evaluation.RootElement.GetProperty("Properties");
+                    EffectiveEvaluation evaluation = Evaluate(project, configuration);
                     foreach ((string property, string expected) in new[] { ("AnalysisLevel", "11"), ("EnableNETAnalyzers", "true"), ("EnforceCodeStyleInBuild", "true") })
                     {
-                        string actual = Property(properties, property);
+                        string actual = evaluation.Property(property);
                         if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
                         {
                             findings.Add(new(ProfileAnalysisRuleModule.RuleId, Rel(project), ProfileAnalysisRuleModule.PropertyMismatch(property, expected, configuration, actual), ProfileAnalysisRuleModule.PropertySuggestion));
                         }
                     }
-                    JsonElement items = evaluation.RootElement.GetProperty("Items");
-                    foreach (JsonElement item in items.GetProperty("Compile").EnumerateArray())
+                    foreach (EvaluatedItem item in evaluation.Item("Compile"))
                     {
-                        string fullPath = ItemProperty(item, "FullPath");
-                        if (fullPath.Length == 0)
+                        string fullPath = item.FullPath;
+                        if (fullPath.Length == 0 && item.Identity.Length > 0)
                         {
-                            string identity = ItemProperty(item, "Identity");
-                            if (identity.Length > 0)
-                            {
-                                fullPath = Path.GetFullPath(identity, Path.GetDirectoryName(project)!);
-                            }
+                            fullPath = Path.GetFullPath(item.Identity, Path.GetDirectoryName(project)!);
                         }
                         if (fullPath.Length > 0 && Path.GetExtension(fullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath) && IsWithinRoot(fullPath))
                         {
@@ -207,20 +219,15 @@ public sealed class ProfileManager
             {
                 foreach (string configuration in new[] { "Debug", "Release" })
                 {
-                    using JsonDocument evaluation = Evaluate(project, configuration,
-                        "-getProperty:AnalysisLevel,EnableNETAnalyzers,EnforceCodeStyleInBuild,ManagePackageVersionsCentrally",
-                        "-getItem:Analyzer,PackageReference,PackageVersion,Compile");
-                    JsonElement properties = evaluation.RootElement.GetProperty("Properties");
-                    JsonElement items = evaluation.RootElement.GetProperty("Items");
-                    foreach (JsonElement item in items.GetProperty("Analyzer").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    EffectiveEvaluation evaluation = Evaluate(project, configuration);
+                    foreach (EvaluatedItem item in evaluation.Item("Analyzer").Where(item => IsStyleCop(item.Identity)))
                     {
-                        string source = ItemProperty(item, "DefiningProjectFullPath");
-                        sources.Add(File.Exists(source) && IsWithinRoot(source) ? source : project);
+                        sources.Add(File.Exists(item.DefiningProjectFullPath) && IsWithinRoot(item.DefiningProjectFullPath) ? item.DefiningProjectFullPath : project);
                         configuredSource = true;
                     }
-                    foreach (JsonElement item in items.GetProperty("PackageReference").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    foreach (EvaluatedItem item in evaluation.Item("PackageReference").Where(item => IsStyleCop(item.Identity)))
                     {
-                        string source = ItemProperty(item, "DefiningProjectFullPath");
+                        string source = item.DefiningProjectFullPath;
                         if (File.Exists(source) && IsWithinRoot(source))
                         {
                             sources.Add(source);
@@ -228,12 +235,12 @@ public sealed class ProfileManager
 
                         configuredSource = true;
                     }
-                    bool central = Property(properties, "ManagePackageVersionsCentrally").Equals("true", StringComparison.OrdinalIgnoreCase);
-                    if (central && items.GetProperty("PackageReference").EnumerateArray().Any(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                    bool central = evaluation.Property("ManagePackageVersionsCentrally").Equals("true", StringComparison.OrdinalIgnoreCase);
+                    if (central && evaluation.Item("PackageReference").Any(item => IsStyleCop(item.Identity)))
                     {
-                        foreach (JsonElement item in items.GetProperty("PackageVersion").EnumerateArray().Where(item => IsStyleCop(ItemProperty(item, "Identity"))))
+                        foreach (EvaluatedItem item in evaluation.Item("PackageVersion").Where(item => IsStyleCop(item.Identity)))
                         {
-                            string source = ItemProperty(item, "DefiningProjectFullPath");
+                            string source = item.DefiningProjectFullPath;
                             if (File.Exists(source) && IsWithinRoot(source))
                             {
                                 sources.Add(source);
@@ -261,32 +268,19 @@ public sealed class ProfileManager
         string relative = Path.GetRelativePath(root, path);
         return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
-    private static string Property(JsonElement properties, string key) => properties.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
-    private static string ItemProperty(JsonElement item, string key) => item.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private JsonDocument Evaluate(string project, string configuration, string properties, string items)
+    private EffectiveEvaluation Evaluate(string project, string configuration)
     {
         string fingerprint = ConfigFingerprint();
         string cacheKey = project + "|" + configuration;
-        if (Evaluations.TryGetValue(cacheKey, out var cached) && cached.Fingerprint == fingerprint)
+        if (evaluations.TryGetValue(cacheKey, out var cached) && cached.Fingerprint == fingerprint)
         {
-            return JsonDocument.Parse(cached.Output);
+            return cached.Output;
         }
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        start.ArgumentList.Add("msbuild"); start.ArgumentList.Add(project); start.ArgumentList.Add("-property:Configuration=" + configuration); start.ArgumentList.Add(properties); start.ArgumentList.Add(items);
-        using Process process = Process.Start(start) ?? throw new ProductException("Could not start MSBuild evaluation.");
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(); Task<string> stderrTask = process.StandardError.ReadToEndAsync(); process.WaitForExit();
-        Task.WaitAll(stdoutTask, stderrTask); string stdout = stdoutTask.Result; string stderr = stderrTask.Result;
-        if (process.ExitCode != 0)
-        {
-            throw new ProductException("MSBuild evaluation failed: " + stderr);
-        }
-        try
-        {
-            Evaluations[cacheKey] = (fingerprint, stdout);
-            return JsonDocument.Parse(stdout);
-        }
-        catch (JsonException) { throw new ProductException("MSBuild returned invalid evaluation data: " + stderr); }
+
+        EffectiveEvaluation evaluation = evaluator(project, configuration);
+        evaluations[cacheKey] = (fingerprint, evaluation);
+        return evaluation;
     }
 
     private string ConfigFingerprint()
@@ -397,43 +391,35 @@ public sealed class ProfileManager
         return value.Equals(expected, StringComparison.OrdinalIgnoreCase);
     }
 
-    private ProfileResult Apply(string command, bool requireMarker)
+    private ProfileResult Apply(string command)
     {
-        string[] disabled = ReadDisabledRules();
-        int priorVersion = 0;
-        if (requireMarker)
+        // Every input is validated before the first write: unsupported or historical state fails without mutation.
+        _ = ReadDisabledRules();
+        string profilePath = P(".hygiene/profile.json");
+        if (command == "update" || File.Exists(profilePath))
         {
-            RequireSupportedForUpdate();
-            using JsonDocument previous = JsonDocument.Parse(File.ReadAllText(P(".hygiene/profile.json")));
-            priorVersion = previous.RootElement.GetProperty("version").GetInt32();
+            RequireCurrent();
         }
 
         string editorPath = P(".editorconfig"), directoryPropsPath = P("Directory.Build.props");
         string configPath = P(".hygiene/config.json");
-        string profilePath = P(".hygiene/profile.json");
         string? priorProfile = File.Exists(profilePath) ? File.ReadAllText(profilePath) : null;
         string editor = File.Exists(editorPath) ? File.ReadAllText(editorPath) : "root = true\n";
         bool hadDirectoryProps = File.Exists(directoryPropsPath);
         string props = File.Exists(directoryPropsPath) ? File.ReadAllText(directoryPropsPath) : "<Project>\n</Project>\n";
         string nextProps = ReconcileImport(props);
         string? priorConfig = File.Exists(configPath) ? File.ReadAllText(configPath) : null;
-        string? nextConfig = priorConfig is null ? null : ReconcileConfig(priorConfig, out _);
         bool hadEditor = File.Exists(editorPath);
         byte[] editorBeforeAutoformat = hadEditor ? File.ReadAllBytes(editorPath) : [];
         bool autoformatInitialized = DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(root);
         byte[] editorAfterAutoformat = File.ReadAllBytes(editorPath);
         editor = File.Exists(editorPath) ? File.ReadAllText(editorPath) : "root = true\n";
-        string[] removedMechanical = priorConfig is null ? [] : GetDisabledMechanicalRules(priorConfig);
-        string[] migrationNotes = removedMechanical.Select(id => $"Removed former mechanical rule toggle '{id}'; the v3 profile now owns this behavior.")
-            .Concat(requireMarker && priorVersion < 3 ? ["Profile policy changed to v3; the established external baseline approval is required before the autonomous gate can run."] : [])
-            .ToArray();
         var changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [profilePath] = Marker,
             [P(".hygiene/profile/Hygiene.props")] = Props,
             [directoryPropsPath] = nextProps
         };
-        if (nextConfig is not null) { changes[configPath] = nextConfig; }
         string[] changed;
         try
         {
@@ -469,58 +455,7 @@ public sealed class ProfileManager
             throw;
         }
         var findings = Analyze();
-        return new(command, findings.Count, findings, changed.Select(Rel).Order(StringComparer.Ordinal).ToArray(), migrationNotes);
-    }
-
-    private static string[] GetDisabledMechanicalRules(string content)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(content);
-            if (!document.RootElement.TryGetProperty("disabledRules", out JsonElement disabled) || disabled.ValueKind != JsonValueKind.Array) { return []; }
-            return disabled.EnumerateArray().Select(value => value.GetString() ?? "").Where(FixedMechanicalRuleIds.Contains).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        }
-        catch (JsonException) { return []; }
-    }
-
-    private static string ReconcileConfig(string content, out string[] removed)
-    {
-        try
-        {
-            JsonObject config = JsonNode.Parse(content)?.AsObject() ?? throw new JsonException();
-            if (config["schemaVersion"]?.GetValue<int>() != 1 || config["disabledRules"] is not JsonArray disabled) { throw new JsonException(); }
-            removed = disabled.Select(value => value?.GetValue<string>() ?? "").Where(FixedMechanicalRuleIds.Contains).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            config["disabledRules"] = new JsonArray(disabled.Select(value => value?.DeepClone()).Where(value => value is not null
-                && !FixedMechanicalRuleIds.Contains(value.GetValue<string>())).ToArray());
-            return config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
-        {
-            throw new ProductException("Invalid or unsupported .hygiene/config.json; no profile migration was applied.");
-        }
-    }
-
-    private void RequireSupportedForUpdate()
-    {
-        string path = P(".hygiene/profile.json");
-        if (!File.Exists(path))
-        {
-            throw new ProductException("Supported hygiene profile is missing; run dotnet hygiene bootstrap.");
-        }
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
-            JsonElement e = doc.RootElement;
-            string[] names = e.ValueKind == JsonValueKind.Object ? e.EnumerateObject().Select(property => property.Name).ToArray() : [];
-            if (names.Length != 3 || !names.ToHashSet(StringComparer.Ordinal).SetEquals(["schemaVersion", "profile", "version"]) ||
-                e.GetProperty("schemaVersion").GetInt32() != 1 || e.GetProperty("profile").GetString() != "dotnet-11" || e.GetProperty("version").GetInt32() is not (1 or 2 or 3))
-            {
-                throw new ProductException("Unsupported hygiene profile; run dotnet hygiene update when a migration is available, or resolve the profile state manually.");
-            }
-        }
-        catch (ProductException) { throw; }
-        catch (Exception e) when (e is JsonException or IOException or KeyNotFoundException or InvalidOperationException)
-        { throw new ProductException("Invalid .hygiene/profile.json; run dotnet hygiene bootstrap after resolving the malformed profile state."); }
+        return new(command, findings.Count, findings, changed.Select(Rel).Order(StringComparer.Ordinal).ToArray());
     }
 
     private string[] ReadDisabledRules()
@@ -536,18 +471,24 @@ public sealed class ProfileManager
             JsonElement root = doc.RootElement;
             if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("disabledRules").ValueKind != JsonValueKind.Array)
             {
-                throw new ProductException("Invalid or unsupported .hygiene/config.json.");
+                throw new ProductException("Invalid or unsupported .hygiene/config.json; no repository files were changed.");
             }
             string[] disabled = root.GetProperty("disabledRules").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
-            if (disabled.Distinct(StringComparer.Ordinal).Count() != disabled.Length || disabled.Any(id => !RuleCatalog.All.Any(rule => rule.Id == id && (rule.Configurable || FixedMechanicalRuleIds.Contains(id, StringComparer.Ordinal)))))
+            if (disabled.Distinct(StringComparer.Ordinal).Count() != disabled.Length)
             {
-                throw new ProductException("Invalid or unsupported .hygiene/config.json.");
+                throw new ProductException("Invalid or unsupported .hygiene/config.json: duplicate disabled rule identifiers; no repository files were changed.");
             }
-            return disabled.Where(id => !FixedMechanicalRuleIds.Contains(id, StringComparer.Ordinal)).ToArray();
+            string[] unsupported = disabled.Where(id => !RuleCatalog.All.Any(rule => rule.Id == id && rule.Configurable)).Order(StringComparer.Ordinal).ToArray();
+            if (unsupported.Length > 0)
+            {
+                throw new ProductException("Unsupported .hygiene/config.json: these rule identifiers are not configurable in this product (" + string.Join(", ", unsupported) +
+                    "). Historical configuration is not migrated; explicitly archive or resolve it, then rerun. No repository files were changed.");
+            }
+            return disabled;
         }
         catch (ProductException) { throw; }
         catch (Exception e) when (e is JsonException or IOException or KeyNotFoundException or InvalidOperationException)
-        { throw new ProductException("Invalid or unsupported .hygiene/config.json."); }
+        { throw new ProductException("Invalid or unsupported .hygiene/config.json; no repository files were changed."); }
     }
 
     private static string ReconcileImport(string text)

@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Unit")]
 public sealed class M0025BehaviorRuleTests
 {
     [Test]
@@ -16,7 +17,7 @@ public sealed class M0025BehaviorRuleTests
             await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.cs"), Fixture);
             ISemanticReviewRuleModule[] modules =
             [new BehaviorErrorContractReviewRuleModule(), new BehaviorValidationBoundaryReviewRuleModule(), new BehaviorStateConsistencyReviewRuleModule(), new BehaviorResourceOwnershipReviewRuleModule()];
-            using var session = new RepositorySession(repository);
+            using var session = new RepositorySession(repository, ControlledProjectGraph.Dependencies(new ControlledProject(Path.Combine(repository, "Fixture.csproj"), [Path.Combine(repository, "Fixture.cs")], [], [], ControlledReferenceSet.AspNetCore, ControlledProjectGraph.SdkDebugConstants, Nullable: true)));
             Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
             var context = new RuleContext(session, documents);
 

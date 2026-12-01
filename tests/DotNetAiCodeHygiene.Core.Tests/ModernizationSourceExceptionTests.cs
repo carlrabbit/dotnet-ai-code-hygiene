@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Unit")]
 public sealed class ModernizationSourceExceptionTests
 {
     [Test]

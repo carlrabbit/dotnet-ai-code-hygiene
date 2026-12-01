@@ -48,6 +48,8 @@ lazy shared facts
 
 Hygiene review commands use their own session substrate. Autoformat maintains a narrower repository session with project/document mapping, source syntax and Git checkpoint operations only.
 
+Hygiene's expensive external operations are explicit command-scoped dependencies (`HygieneDependencies`, M0036): typed repository facts (`RepositoryBoundary`, with the real Git adapter as the only place Git commands are built and decoded and the remote-default base policy in `RepositoryReferences`), an MSBuild evaluation runner decoded into typed evaluations (`MSBuildEvaluationAdapter`), a Roslyn project acquisition, a formatter operation seam keyed by repository root, a `dotnet` process seam for formatter verification and external tool discovery, and a detached-process seam for the external tool replacement helper. The production value binds the real `git`, `dotnet` and MSBuildWorkspace adapters; tests bind scripted repository facts, controlled SDK evaluations, formatter outcomes, recorded process identities or in-memory Roslyn projects while running the same product logic. A `RepositorySession`, `HygieneEngine`, profile manager or audit engine receives these by constructor and never reads a process-global override. The CLI composes them per invocation (`CliInvocation`: output an Controlled Roslyn projects are described explicitly (`ControlledProjectGraph`: identities, real source and analyzer-configuration documents, project references, preprocessor symbols and nullable setting) and compile against a small reference-pack set (`ControlledReferences`) rather than the runtime's whole implementation set, so the compilation a controlled test sees is one the test states.
+
 Hygiene review context is lazy and cached only for the lifetime of its command session. Autoformat does not request compilations, semantic models, review facts or relationship analysis. Neither product uses a durable analysis cache.
 
 Gate-local semantic selection is a separate lazy `RuleContext` service. Rule modules discover mechanically eligible subjects and minimum stable selection data first. The shared selector receives deterministic Git gate context, ranks each rule's eligible population, and attaches private tickets to selected items. Selected subjects then resolve cross-file relationships and assemble detailed source evidence; ordinary closed or zero-work gates do not run unrelated relationship analysis. Expansion and authorized exhaustive audit use the same rule-owned enrichment path within their declared scopes. `GateLocalReviewStore` records only explicit accepted observations.
@@ -280,6 +282,27 @@ Each executable owns one canonical `Skill/SKILL.md` in its source tree and embed
 ```
 
 Ownership is local conflict detection, not authorization. `--force` is scoped to one skill directory and rewrites only `SKILL.md` and the manifest. Sync refuses redirected managed paths, never deletes unrelated content, and never reads product configuration. The `skill` command group is dispatched before any product action, so Autoformat's positional source default, Hygiene's autonomous lifecycle and AgentTrace's event store are not reached.
+
+## Workbench release architecture
+
+```text
+Directory.Build.props (WorkbenchVersion, channel and sequence rules; SDK Version/InformationalVersion)
+-> registry.psd1 (tool project, focused tests, qualification script; discovery of PackAsTool projects)
+-> MSBuild evaluation (PackageId, Version, ToolCommandName) for one channel
+-> prepare (clean checkout, fresh solution build, focused tests, pack to staging, exact-package qualification)
+-> manifest.json (complete, immutable candidate inventory; written last)
+-> publish (verify everything before any push; per-package durable outcome record; one explicit feed)
+```
+
+The numeric version is authored once in source and every distributable project inherits it; no tool declares its own release version. A candidate's identity is the evaluated `Version`, which the release script cross-checks against its own channel expectation, so the packed nuspec, the CLI's `--version`, and the manifest agree. The default channel is prerelease; the stable channel is a separate explicit switch on both preparation and publication, and a manifest's mode must match that switch.
+
+Release mechanics are common and declarative. A registered tool contributes data (its project, its tests and its qualification script) and nothing else; the orchestrator never branches on tool names. Shared source (`AgentSkills`) is compiled into each tool and its focused suite is part of every candidate, so changing shared source requires rebuilding and requalifying every tool, which the all-tools preparation always does.
+
+Qualification is exact-artifact: each tool is installed from a feed containing only its candidate package, into an isolated tool path with an isolated NuGet cache, and invoked by its installed shim. The installed version, help text and embedded skill bytes are compared with independent expectations from the candidate commit. Each result is bound to the exact package SHA-256, package identity and candidate source commit, and preparation and publication both refuse any result whose bindings differ. Publication consumes the qualified bytes and never rebuilds, so a later rebuild cannot change what was qualified.
+
+Publication is non-atomic by nature and is therefore modeled as resumable state. Each package outcome is stored durably under the candidate, bound to the manifest hash, source commit and feed identity. Only confirmed outcomes are skipped on resume; an interrupted remote attempt is treated as ambiguous rather than re-pushed blindly. Remote reconciliation requires evidence that names the exact package bytes, feed and manifest. A conflicting or ambiguous outcome stops publication until an operator reconciles it; the tooling never overwrites a package, never skips duplicates silently, and never bumps the version to resolve a conflict. Credentials are supplied through the environment for the duration of one push and are not recorded anywhere.
+
+Tags and GitHub releases are deliberately outside the tooling. They are an operator-authorized finalization after complete publication, so no release preparation or validation step mutates remote state.
 
 ## Model boundary
 

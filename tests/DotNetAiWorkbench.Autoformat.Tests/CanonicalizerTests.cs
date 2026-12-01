@@ -509,4 +509,19 @@ public class CanonicalizerTests
         await Assert.That(result).Contains("new[]");
         await Assert.That(result).DoesNotContain("[1, 2]");
     }
+
+    [Test]
+    public async Task LongLineSoftTargetIsReportedOnlyWhenNoWrappingBoundaryExists()
+    {
+        // The soft target is evaluated once from final layout, not emitted by an intermediate phase.
+        string unwrappable = "class Sample { const string Text = \"" + new string('x', 130) + "\"; }\n";
+        string layout = CSharpCanonicalizer.ApplyReadabilityLayout(unwrappable, out IReadOnlyList<string> notices);
+        await Assert.That(layout).Contains(new string('x', 130));
+        await Assert.That(notices.Count).IsEqualTo(0);
+        await Assert.That(CSharpCanonicalizer.RemainingLongLineNotice(layout)).Contains("120-character soft target");
+
+        string withinTarget = "class Sample { const string Text = \"short\"; }\n";
+        string quiet = CSharpCanonicalizer.ApplyReadabilityLayout(withinTarget, out _);
+        await Assert.That(CSharpCanonicalizer.RemainingLongLineNotice(quiet)).IsNull();
+    }
 }

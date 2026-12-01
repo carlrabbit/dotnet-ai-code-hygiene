@@ -1,18 +1,35 @@
-[CmdletBinding(DefaultParameterSetName = 'Aggregate')]
-param(
-    [Parameter(ParameterSetName = 'Plan')][switch] $PlanJson,
-    [Parameter(ParameterSetName = 'Shard', Mandatory)][string] $Shard,
-    [Parameter(ParameterSetName = 'Verify', Mandatory)][switch] $Verify,
-    [Parameter(ParameterSetName = 'Aggregate')][switch] $Fresh,
-    [Parameter(ParameterSetName = 'Shard')][string] $TestFilter
-)
-
+[CmdletBinding()]
+param([switch] $Help)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'ValidationStages.ps1')
-$previousCold = $env:DOTNET_HYGIENE_VALIDATION_COLD
-if ($Fresh) { $env:DOTNET_HYGIENE_VALIDATION_COLD = '1' }
-try { Invoke-ValidationStages -PlanJson:$PlanJson -Shard $Shard -Verify:$Verify -Fresh:$Fresh -TestFilter $TestFilter }
-finally {
-    if ($null -eq $previousCold) { Remove-Item Env:\DOTNET_HYGIENE_VALIDATION_COLD -ErrorAction SilentlyContinue }
-    else { $env:DOTNET_HYGIENE_VALIDATION_COLD = $previousCold }
+
+if ($Help) {
+    Write-Output 'Usage: .\eng\validate.ps1 [-Help]'
+    Write-Output ''
+    Write-Output 'Runs every development check in sequence, without reusing earlier results: the four tool validations'
+    Write-Output '(autoformat, hygiene, agenttrace, agentskills), the README lifecycle policy and the repository self-host check.'
+    Write-Output 'Stops at the first failure with a nonzero exit status. Focus a single tool with its own script, for example:'
+    Write-Output '  .\eng\hygiene\validate.ps1 -Help'
+    Write-Output 'Release packaging and installed-package qualification are not part of this aggregate; use .\eng\release.ps1.'
+    return
 }
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $root
+$stages = @(
+    @{ Name = 'autoformat'; Script = 'eng/autoformat/validate.ps1' }
+    @{ Name = 'hygiene'; Script = 'eng/hygiene/validate.ps1' }
+    @{ Name = 'agenttrace'; Script = 'eng/agenttrace/validate.ps1' }
+    @{ Name = 'agentskills'; Script = 'eng/agentskills/validate.ps1' }
+    @{ Name = 'readme-policy'; Script = 'eng/validate-readme.ps1' }
+    @{ Name = 'self-host'; Script = 'eng/validate-self-host.ps1' }
+)
+$aggregate = [Diagnostics.Stopwatch]::StartNew()
+foreach ($stage in $stages) {
+    Write-Output "== $($stage.Name)"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    & (Join-Path $root $stage.Script)
+    $timer.Stop()
+    Write-Output ("PASS {0}: {1:N1}s" -f $stage.Name, $timer.Elapsed.TotalSeconds)
+}
+$aggregate.Stop()
+Write-Output ("Development validation passed: {0:N1}s." -f $aggregate.Elapsed.TotalSeconds)

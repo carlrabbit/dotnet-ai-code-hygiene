@@ -34,9 +34,9 @@ Treat `docs/research/` as non-authoritative planning knowledge unless the active
 
 Treat `.execution/<milestone-id>.md` as operational progress/evidence state, never as authority over the milestone.
 
-## Constrained execution
+## Test execution
 
-When a validation command exposes a resumable or sharded plan, use the repository-defined plan/shard/verify flow rather than attempting to escape execution limits. A focused run is only evidence for the checks it actually performs; do not claim aggregate success from partial logs.
+Run repository tests through the authoritative scripts: `eng/validate.ps1` for the complete development aggregate, and `eng/<tool>/validate.ps1` with `-Project`, `-Class` and `-Method` for focused runs (`-Help` lists the options). Do not construct raw `dotnet test` commands. A focused run is evidence only for the tests it executed; do not claim aggregate success from partial logs. Hygiene tests also carry native `Unit`, `Interop`, `Gate` and explicit `Stress` categories; select them with `eng/hygiene/validate.ps1 -Category Unit|Interop|Gate` (optionally with `-Project`), as described in `docs/ENGINEERING.md`.
 
 ## Environment and permissions
 

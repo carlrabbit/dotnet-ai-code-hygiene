@@ -65,25 +65,30 @@ public sealed class HygieneEngine
     private readonly string root;
     private readonly string hygiene;
     private readonly Action? beforeAtomicReplace;
+    private readonly HygieneDependencies dependencies;
     private readonly RuleModuleRunner ruleRunner;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = false };
 
-    public HygieneEngine(string? cwd = null) : this(cwd, null, null) { }
+    public HygieneEngine(string? cwd = null) : this(cwd, null, null, HygieneDependencies.Production) { }
 
-    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace) : this(cwd, beforeAtomicReplace, null) { }
+    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace) : this(cwd, beforeAtomicReplace, null, HygieneDependencies.Production) { }
 
-    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace, IReadOnlyList<IRuleModule>? modules)
+    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace, IReadOnlyList<IRuleModule>? modules) : this(cwd, beforeAtomicReplace, modules, HygieneDependencies.Production) { }
+
+    internal HygieneEngine(string? cwd, Action? beforeAtomicReplace, IReadOnlyList<IRuleModule>? modules, HygieneDependencies dependencies)
     {
         this.beforeAtomicReplace = beforeAtomicReplace;
+        this.dependencies = dependencies;
         ruleRunner = new RuleModuleRunner(modules ?? RuleCatalog.Modules);
         string dir = RepositorySession.FindRoot(cwd);
         root = dir; hygiene = Path.Combine(root, ".hygiene");
     }
     public string Root => root;
-    public ProfileResult Bootstrap(string output = "text") => new ProfileManager(root).Bootstrap(output);
-    public ProfileResult UpdateProfile(string output = "text") => new ProfileManager(root).Update(output);
-    public void RequireProfile() => new ProfileManager(root).RequireCurrent();
-    public IReadOnlyList<ProfileFinding> AnalyzeProfile() => new ProfileManager(root).Analyze();
+    private ProfileManager Profile => new(root, null, dependencies.EffectiveFor(root));
+    public ProfileResult Bootstrap(string output = "text") => Profile.Bootstrap(output);
+    public ProfileResult UpdateProfile(string output = "text") => Profile.Update(output);
+    public void RequireProfile() => Profile.RequireCurrent();
+    public IReadOnlyList<ProfileFinding> AnalyzeProfile() => Profile.Analyze();
 
     private T Read<T>(string path, T fallback)
     {
@@ -140,18 +145,18 @@ public sealed class HygieneEngine
         get
         {
             Config value = Read(ConfigPath, new Config(1, []));
-            string[] fixedMechanical = [];
-            string[] retired = ["architecture.boringness.review", "readability.type-responsibility.review", "tests.quality.review"];
-            if (value.DisabledRules?.Any(retired.Contains) == true)
+            if (value.SchemaVersion != 1 || value.DisabledRules is null || value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
             {
-                throw new ProductException(".hygiene/config.json disables retired M0017 semantic rule IDs. Preserve a copy of the file, remove only the retired IDs, then rerun; no configuration bytes were changed.");
+                throw new ProductException("Invalid or unsupported .hygiene/config.json; no repository files were changed.");
             }
-            if (value.SchemaVersion != 1 || value.DisabledRules is null || value.DisabledRules.Any(id => !Rules.Any(r => r.Id == id && (r.Configurable || fixedMechanical.Contains(id, StringComparer.Ordinal)))) || value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
+            string[] unsupported = value.DisabledRules.Where(id => !Rules.Any(r => r.Id == id && r.Configurable)).Order(StringComparer.Ordinal).ToArray();
+            if (unsupported.Length > 0)
             {
-                throw new ProductException("Invalid or unsupported .hygiene/config.json.");
+                throw new ProductException("Unsupported .hygiene/config.json: these rule identifiers are not configurable in this product (" + string.Join(", ", unsupported) +
+                    "). Historical configuration is not migrated; explicitly archive or resolve it, then rerun. No repository files were changed.");
             }
 
-            return value.DisabledRules.Where(id => !fixedMechanical.Contains(id, StringComparer.Ordinal)).ToArray();
+            return value.DisabledRules;
         }
     }
     private DecisionFile ReadDecisions()
@@ -180,13 +185,13 @@ public sealed class HygieneEngine
         string? original = Snapshot(ConfigPath);
         string[] next = enabled ? current.Where(x => x != id).ToArray() : current.Append(id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         string updated = JsonSerializer.Serialize(new Config(1, next), json);
-        new ProfileManager(root).ReconcileRuleToggle(updated, next, original, beforeAtomicReplace);
+        Profile.ReconcileRuleToggle(updated, next, original, beforeAtomicReplace);
     }
     public IReadOnlyList<(Rule Rule, bool Enabled)> ListRules() => Rules.Select(r => (r, !r.Configurable || !Disabled.Contains(r.Id, StringComparer.Ordinal))).ToArray();
 
     internal string[] ResolveTargets(string[] paths, bool changed)
     {
-        using var session = new RepositorySession(root);
+        using var session = new RepositorySession(root, dependencies);
         return session.ResolveTargets(paths, changed);
     }
 
@@ -206,7 +211,7 @@ public sealed class HygieneEngine
     private CheckResult CheckCore(string[] paths, bool changed, bool applyIgnores, bool includeDisabled, bool publishLatest, List<ReviewTicketAssociation>? ticketSink = null, string? baseRef = null, bool reviewAll = false, Action<string>? gateIdentitySink = null, bool exhaustiveAudit = false, Action<int, int>? auditScopeSink = null, string? expandRuleId = null, int expandPageOffset = 0, bool createReviewTickets = true)
     {
         RequireProfile();
-        using var session = new RepositorySession(root);
+        using var session = new RepositorySession(root, dependencies);
         if (reviewAll && (baseRef is not null || changed || paths.Length > 0)) { throw new ArgumentException("--review-all is incompatible with --base, --changed, and explicit paths."); }
         string[] targets = session.ResolveTargets(paths, changed, baseRef);
         string[] changedPaths = session.ChangedPaths(changed, baseRef);
@@ -286,10 +291,12 @@ public sealed class HygieneEngine
         }
         ReviewItem[] all = ordered.Select((s, i) => CreateItem(s, i, false)).ToArray();
         var ids = ordered.Select((s, i) => (s.Identity, Id: "RI-" + (i + 1))).ToDictionary(x => x.Identity, x => x.Id, StringComparer.Ordinal);
+        // Identity-to-position lookup built once from the ordered, deduplicated population (A4: replaces a per-selection linear scan).
+        var positions = new Dictionary<string, int>(ordered.Length, StringComparer.Ordinal);
+        for (int i = 0; i < ordered.Length; i++) { positions[ordered[i].Identity] = i; }
         ReviewItem[] sample = selectedSubjects.Select(s =>
         {
-            int index = Array.FindIndex(ordered, candidate => candidate.Identity == s.Identity);
-            if (index < 0) { throw new ProductException("A rule selected review work outside its eligible population."); }
+            if (!positions.TryGetValue(s.Identity, out int index)) { throw new ProductException("A rule selected review work outside its eligible population."); }
             var candidate = ordered[index];
             return CreateItem((s, candidate.Identity, candidate.Content, candidate.Item, candidate.ContentFingerprint), index, true);
         }).ToArray();

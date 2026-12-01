@@ -32,7 +32,7 @@ root.SetAction(parse => Run(() => parse.GetValue(version) ? ShowVersion() : Rend
 root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat")));
 return await root.Parse(args).InvokeAsync();
 
-static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0"); return 0; }
+static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
 static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
 static int Render(string mode, string[] paths, bool noRestore, string output)
 {

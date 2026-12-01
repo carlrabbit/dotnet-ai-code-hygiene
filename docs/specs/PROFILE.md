@@ -4,9 +4,9 @@
 
 M0027 assigns the root `.editorconfig` mechanical formatting block to Autoformat. M0034 A2 adds three fixed layout keys to that block (`csharp_preserve_single_line_statements = false`, `csharp_preserve_single_line_blocks = false`, `csharp_new_line_before_members_in_anonymous_types = true`); the exact previous block is upgraded in place by `dotnet autoformat init` and no other block shape is rewritten. Its `root = true` and `# autoformat profile:begin/end` boundaries are valid EditorConfig syntax. The Autoformat block sets SDK whitespace/import preferences and the approved IDE0005, IDE0004, IDE0011, IDE0034, IDE0036, IDE0040, IDE0037, and IDE0090 severities. Autoformat validates these values against eligible project sources' effective nested EditorConfig settings; conflicts are reported rather than overwritten. Hygiene no longer projects or adopts mechanical formatter settings. The Hygiene `dotnet-11 v3` marker continues to govern its analysis infrastructure and StyleCop policy.
 
-Version 3 makes mechanical settings a coherent fixed profile. Former per-rule mechanical toggles are removed during v1/v2 migration and shown in `migrationNotes`; semantic/review toggles and unrelated configuration survive. Migration changes the baseline policy and requires the existing external baseline approval before autonomous work. Local `modernization-decisions.json` is not migrated to approval or source suppression.
+Version 3 makes mechanical settings a coherent fixed profile owned by Autoformat. Only the current `dotnet-11` version 3 marker and current configuration are supported. Historical profile markers (versions 1 and 2) and configuration that names retired or non-configurable rule identifiers are rejected before any file changes; this product performs no historical profile or configuration migration and provides no compatibility adapter. The owner archives or resolves incompatible state explicitly, then runs `dotnet hygiene bootstrap`. Local `modernization-decisions.json` is never interpreted as approval or source suppression.
 
-M0010 profile v2 supersedes the M0005 v1 contract below where noted. Update migrates valid `dotnet-11` v1 repositories to v2.
+Earlier M0005 and M0010 profile contracts below are historical where they conflict with the version 3 contract above. Update does not migrate version 1 or 2 repositories.
 
 Rationale: the mandatory analyzer rule gives agents one predictable, tested .NET analyzer/code-style baseline independent of ambient defaults; it hardens only explicitly selected diagnostics instead of imposing warnings-as-errors broadly. The StyleCop prohibition keeps the project-owned supported policy coherent instead of composing overlapping style stacks. Automatic removal is unsafe because dependency and policy impact require caller judgment.
 
@@ -53,7 +53,7 @@ The autonomous `dotnet hygiene` entrypoint bootstraps when the profile marker is
 dotnet hygiene bootstrap
 ```
 
-An unsupported/future profile ID/version returns exit `3`. An older supported profile version is handled by `dotnet hygiene update` when such a migration exists.
+An unsupported, historical, future or malformed profile marker, or an unsupported configuration, returns exit `3` and changes no repository files. There is no older supported profile version to migrate.
 
 ## Fixed rule sets
 
@@ -84,7 +84,7 @@ normal
   configurable source/review rules in canonical order
 ```
 
-Future profile migrations may add distinct fixed migration rules to the `update` set. M0005 does not emulate migration by passing a phase parameter into ordinary rules.
+Historical profile migration is out of scope. Any future profile schema change requires an explicit milestone decision.
 
 ## Rule/remediation boundary
 
@@ -137,11 +137,11 @@ dotnet hygiene update [--output text|json]
 
 Repository-wide; no targets and no `--changed`.
 
-Update requires a supported profile marker. It reconciles profile-owned artifacts to the current canonical profile and applies any fixed migration rules defined for the recorded version.
+Update requires the current supported profile marker (`dotnet-11` version 3). It reconciles profile-owned artifacts to the current canonical profile.
 
-For profile `dotnet-11` v1 or v2, update migrates the marker and removes former mechanical toggles while preserving semantic settings. It reports removed settings and prepares the established approval-required baseline when policy changes. Version 3 update repairs drift in the fixed hygiene-owned artifacts. All paths are idempotent.
+Historical version 1 or 2 markers are rejected before any mutation with reinitialization guidance. Version 3 update repairs drift in the fixed hygiene-owned artifacts and reconciles valid current configuration, preserving semantic settings and unrelated user data. Its paths are idempotent.
 
-M0005 defines no fictional v0->v1 migration rule.
+No historical migration rule exists.
 
 ## Profile-managed artifacts
 

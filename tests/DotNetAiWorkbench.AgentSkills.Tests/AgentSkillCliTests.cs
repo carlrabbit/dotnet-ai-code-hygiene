@@ -123,7 +123,8 @@ public sealed class AgentSkillCliTests
         }
 
         ProcessOutcome version = await RunToolAsync(ToolUnderTest.All[0].CliAssemblyPath, area.Path, "--version");
-        await Assert.That(Encoding.UTF8.GetString(version.Stdout).Trim()).IsEqualTo("0.1.0");
+        string expectedVersion = FileVersionInfo.GetVersionInfo(ToolUnderTest.All[0].CliAssemblyPath).ProductVersion!.Split('+')[0];
+        await Assert.That(Encoding.UTF8.GetString(version.Stdout).Trim()).IsEqualTo(expectedVersion);
     }
 
     private static async Task<ProcessOutcome> RunToolAsync(string cliAssemblyPath, string workingDirectory, params string[] arguments)

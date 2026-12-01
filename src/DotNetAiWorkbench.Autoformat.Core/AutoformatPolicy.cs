@@ -103,7 +103,8 @@ public static class AutoformatPolicy
         else
         {
             string separator = text.Length == 0 || text.EndsWith("\n", StringComparison.Ordinal) ? "" : newline;
-            string block = currentBlock.Replace("\n", newline, StringComparison.Ordinal);
+            // A newly created root EditorConfig carries the parent-inheritance cutoff in its preamble; existing user content keeps its own root setting.
+            string block = ((text.Length == 0 ? "root = true\n" : "") + currentBlock).Replace("\n", newline, StringComparison.Ordinal);
             next = text + separator + (separator.Length == 0 && text.Length > 0 ? newline : "") + block + newline;
             outcome = PolicyInitialization.Created;
         }

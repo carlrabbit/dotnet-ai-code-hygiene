@@ -255,3 +255,21 @@ Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbi
 
 Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.  
 Planner-seeded ledger: `.execution/M0034-two-repo-autoformat-review-experiments.md`.
+
+## M0035 — Unified Workbench Versioning and NuGet Publication
+**State:** integrated into main (PR #50)
+**Mode:** AI-executed; no formal human acceptance gate
+
+One global workbench version, prerelease-by-default SDK packaging and common release preparation, explicit stable and publication switches, complete coordinated candidate manifests, exact-artifact local qualification and resumable single-feed publication for Autoformat, Hygiene and AgentTrace. No actual public publication or remote tags/releases. M0034 (#48) is independent; preserve both index entries when integrating.
+
+Primary milestone: `docs/milestones/M0035-unified-workbench-nuget-release.md`.
+Planner-seeded ledger: `.execution/M0035-unified-workbench-nuget-release.md`.
+
+## M0036 — Hygiene Test Architecture and Interoperability Redesign
+**State:** integrated into main (PR #53; implementation PR #54 accepted)
+**Mode:** AI-executed; no formal human acceptance gate
+
+Establish project-local Unit/Interop/Gate/Release/Stress ownership; separate Hygiene external acquisition/execution from behavior, migrate Core/CLI suites to cheap deterministic checks, keep minimal actual interoperability and one representative source gate, and measure comparable execution costs. Broader workbench reconciliation follows; pinned guide unchanged. Preserve M0034 index on integration.
+
+Primary milestone: `docs/milestones/M0036-hygiene-test-architecture.md`.
+Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.

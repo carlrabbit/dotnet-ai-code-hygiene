@@ -28,11 +28,15 @@ public sealed class ReadOnlyAuditEngine
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
     private readonly HygieneEngine hygiene;
     private readonly string root;
+    private readonly HygieneDependencies dependencies;
 
-    public ReadOnlyAuditEngine(string? cwd = null)
+    public ReadOnlyAuditEngine(string? cwd = null) : this(cwd, HygieneDependencies.Production) { }
+
+    internal ReadOnlyAuditEngine(string? cwd, HygieneDependencies dependencies)
     {
-        hygiene = new HygieneEngine(cwd);
+        hygiene = new HygieneEngine(cwd, null, null, dependencies);
         root = hygiene.Root;
+        this.dependencies = dependencies;
     }
 
     public string Start(string? reportDirectory = null, string? toolVersion = null)
@@ -472,28 +476,20 @@ public sealed class ReadOnlyAuditEngine
         }
     }
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-    private static string ReadHead(string root)
+    private string ReadHead(string root)
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("git", "rev-parse --verify HEAD") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
-            if (process is null)
-            {
-                return "unavailable";
-            }
-
-            string output = process.StandardOutput.ReadToEnd().Trim(); process.WaitForExit(5000); return process.ExitCode == 0 ? output : "unavailable";
+            string head = dependencies.RepositoryFor(root).Head();
+            return head == "UNBORN" ? "unavailable" : head;
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "unavailable"; }
     }
-    private static string ReadDirtyState(string root)
+    private string ReadDirtyState(string root)
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("git", "status --porcelain=v1 --untracked-files=all") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true });
-            if (process is null) { return "unavailable"; }
-            string output = process.StandardOutput.ReadToEnd(); process.WaitForExit(5000);
-            return process.ExitCode == 0 ? output.Length == 0 ? "clean" : "dirty" : "unavailable";
+            return dependencies.RepositoryFor(root).Status().Count == 0 ? "clean" : "dirty";
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "unavailable"; }
     }
