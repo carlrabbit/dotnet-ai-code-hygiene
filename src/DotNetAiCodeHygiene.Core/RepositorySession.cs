@@ -4,7 +4,6 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
@@ -20,7 +19,7 @@ internal sealed class RepositorySession : IDisposable
     private readonly RepositoryBoundary repository;
     private readonly ProjectAcquisition acquisition;
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal RepositorySession(string root) : this(root, HygieneDependencies.Production) { }
 
     /// <summary>Creates a command-scoped session whose Git facts and Roslyn projects come from the supplied dependencies.</summary>
@@ -35,41 +34,57 @@ internal sealed class RepositorySession : IDisposable
     }
 
     /// <summary>External dependencies for every operation in this command scope, including SDK evaluation.</summary>
-    internal HygieneDependencies Dependencies { get; }
+    internal HygieneDependencies Dependencies
+    {
+        get;
+    }
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal static string FindRoot(string? cwd)
     {
         string directory = Path.GetFullPath(cwd ?? Environment.CurrentDirectory);
 
         while (!Directory.Exists(Path.Combine(directory, ".git")) && !File.Exists(Path.Combine(directory, ".git")))
         {
-            directory = Directory.GetParent(directory)?.FullName ?? throw new ProductException("Current directory is not inside a Git repository.");
+            directory = Directory.GetParent(directory)?.FullName ?? throw new ProductException(
+                "Current directory is not inside a Git repository."
+            );
         }
 
         return directory;
     }
 
-/// <inheritdoc/>
-    internal string Root { get; }
-/// <inheritdoc/>
+    /// <inheritdoc/>
+    internal string Root
+    {
+        get;
+    }
+    /// <inheritdoc/>
     internal Workspace Workspace => workspace.Value;
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal IReadOnlyList<Project> Projects => projects.Value;
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal bool HasWorkspace => workspace.IsValueCreated;
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal bool HasProjects => projects.IsValueCreated;
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal int CompilationCount => compilations.Count;
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal int FactCount => facts.Count;
+
     internal int FactComputations(object key) => factComputations.GetValueOrDefault(key);
 
-/// <inheritdoc/>
-    internal string[] ResolveTargets(string[] paths, bool changed, string? baseRef = null)
+    /// <inheritdoc/>
+    internal string[] ResolveTargets(
+        string[] paths,
+        bool changed,
+        string? baseRef = null
+    )
     {
-        if (baseRef is not null && (changed || paths.Length > 0)) { throw new ArgumentException("--base is mutually exclusive with explicit paths and --changed."); }
+        if (baseRef is not null && (changed || paths.Length > 0))
+        {
+            throw new ArgumentException("--base is mutually exclusive with explicit paths and --changed.");
+        }
         if (changed && paths.Length > 0)
         {
             throw new ArgumentException("Explicit paths and --changed are mutually exclusive.");
@@ -79,14 +94,29 @@ internal sealed class RepositorySession : IDisposable
 
         if (changed)
         {
-            try { files = GitChanged().ToArray(); }
-            catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+            try
+            {
+                files = GitChanged().ToArray();
+            }
+            catch (Exception e) when (e is Win32Exception or IOException)
+            {
+                throw new EnvironmentException("Git is unavailable.");
+            }
         }
         else if (baseRef is not null)
         {
-            try { files = GitChanged(baseRef).ToArray(); }
-            catch (ProductException) { throw; }
-            catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+            try
+            {
+                files = GitChanged(baseRef).ToArray();
+            }
+            catch (ProductException)
+            {
+                throw;
+            }
+            catch (Exception e) when (e is Win32Exception or IOException)
+            {
+                throw new EnvironmentException("Git is unavailable.");
+            }
         }
         else if (paths.Length == 0)
         {
@@ -94,7 +124,7 @@ internal sealed class RepositorySession : IDisposable
         }
         else
         {
-            var chosen = new List<string>();
+            List<string> chosen = new();
 
             foreach (string raw in paths)
             {
@@ -123,96 +153,172 @@ internal sealed class RepositorySession : IDisposable
                     throw new ProductException($"Target does not exist: {raw}");
                 }
             }
+
             files = chosen;
         }
 
         return files.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(File.Exists).Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !Excluded(p) && !GeneratedSource(p))
-            .Order(StringComparer.Ordinal).ToArray();
+            .Where(File.Exists).Where(
+                p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !Excluded(p) && !GeneratedSource(p)
+            )
+            .Order(
+                StringComparer.Ordinal
+            ).ToArray();
     }
 
     private static bool GeneratedSource(string path)
     {
         string file = Path.GetFileName(path);
-        if (file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase)) { return true; }
-        using var reader = new StreamReader(path);
+
+        if (file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+            file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) ||
+            file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        using StreamReader reader = new(path);
+
         for (int line = 0; line < 5 && reader.ReadLine() is string text; line++)
         {
-            if (text.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)) { return true; }
+            if (text.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
+
         return false;
     }
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal Dictionary<string, (Project Project, Document Document)> AssignTargets(string[] targets, string[] inputPaths)
     {
-        var directlyTargeted = inputPaths.Select(raw => Path.GetFullPath(Path.IsPathRooted(raw) ? raw : Path.Combine(Root, raw)))
-            .Where(File.Exists).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var assigned = new Dictionary<string, (Project Project, Document Document)>(StringComparer.OrdinalIgnoreCase);
+        var directlyTargeted = inputPaths.Select(
+            raw => Path.GetFullPath(Path.IsPathRooted(raw) ? raw : Path.Combine(Root, raw))
+        )
+            .Where(
+                File.Exists
+            ).ToHashSet(
+                StringComparer.OrdinalIgnoreCase
+            );
+        Dictionary<string, (Project Project, Document Document)> assigned = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (string path in targets)
         {
             var match = Projects.SelectMany(p => p.Documents.Select(d => (Project: p, Document: d)))
-                .Where(x => x.Document.FilePath is not null && Path.GetFullPath(x.Document.FilePath).Equals(path, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(x => Path.GetFullPath(x.Project.FilePath ?? "").Length).FirstOrDefault();
+                .Where(
+                    x => x.Document.FilePath is not null &&
+                        Path.GetFullPath(x.Document.FilePath).Equals(path, StringComparison.OrdinalIgnoreCase)
+                )
+                .OrderBy(
+                    x => Path.GetFullPath(x.Project.FilePath ?? "").Length
+                ).FirstOrDefault();
 
             if (match.Document is null)
             {
                 if (directlyTargeted.Contains(path))
                 {
-                    throw new ProductException($"C# file is not included by a discoverable SDK-style project: {Relative(path)}");
+                    throw new ProductException(
+                        $"C# file is not included by a discoverable SDK-style project: {Relative(path)}"
+                    );
                 }
 
                 continue;
             }
+
             assigned[path] = match;
         }
+
         return assigned;
     }
 
-/// <inheritdoc/>
-    internal Compilation GetCompilation(Project project) => compilations.GetOrAdd(project.Id,
-        _ => new Lazy<Compilation>(() => project.GetCompilationAsync().GetAwaiter().GetResult()
-            ?? throw new ProductException($"Roslyn did not produce a compilation for '{Relative(project.FilePath ?? Root)}'."),
-            LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+    /// <inheritdoc/>
+    internal Compilation GetCompilation(Project project) => compilations.GetOrAdd(
+        project.Id,
+        _ => new Lazy<Compilation>(
+            () => project.GetCompilationAsync().GetAwaiter().GetResult()
+                ?? throw new ProductException(
+                    $"Roslyn did not produce a compilation for '{Relative(project.FilePath ?? Root)}'."
+                ),
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
+    ).Value;
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal T GetFact<T>(object key, Func<T> factory) where T : notnull =>
-        (T)facts.GetOrAdd(key, _ => new Lazy<object>(() =>
-        {
-            factComputations.AddOrUpdate(key, 1, static (_, count) => count + 1);
-            return factory();
-        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+        (T)facts.GetOrAdd(
+            key,
+            _ => new Lazy<object>(
+                () =>
+                {
+                    factComputations.AddOrUpdate(key, 1, static (_, count) => count + 1);
+                    return factory();
+                },
+                LazyThreadSafetyMode.ExecutionAndPublication
+            )
+        ).Value;
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     internal string Relative(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
-/// <inheritdoc/>
-    internal bool WithinRoot(string path) => Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
-        || Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    private bool Excluded(string path) => Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(x => x is ".git" or ".hygiene" or "bin" or "obj");
+
+    /// <inheritdoc/>
+    internal bool WithinRoot(string path) =>
+        Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
+            ||
+            Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    private bool Excluded(string path) =>
+        Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(
+            x => x is ".git" or ".hygiene" or "bin" or "obj"
+        );
 
     internal string[] ChangedPaths(bool changed, string? baseRef)
     {
         try
         {
-            IEnumerable<string> values = baseRef is not null ? GitChanged(baseRef) : changed ? GitChanged() : [];
-            return values.Select(Path.GetFullPath).Where(WithinRoot).Where(p => File.Exists(p) && p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !Excluded(p))
-                .Select(Relative).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            IEnumerable<string> values = baseRef is not null
+                ? GitChanged(baseRef)
+                : changed
+                    ? GitChanged()
+                    : [];
+
+            return values.Select(Path.GetFullPath).Where(WithinRoot).Where(
+                p => File.Exists(p) && p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !Excluded(p)
+            )
+                .Select(
+                    Relative
+                ).Distinct(
+                    StringComparer.Ordinal
+                ).Order(
+                    StringComparer.Ordinal
+                ).ToArray();
         }
-        catch (ProductException) { throw; }
-        catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+        catch (ProductException)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is Win32Exception or IOException)
+        {
+            throw new EnvironmentException("Git is unavailable.");
+        }
     }
 
-    internal Dictionary<string, HashSet<int>> ChangedLineNumbers(string[] paths, bool changed, string? baseRef)
+    internal Dictionary<string, HashSet<int>> ChangedLineNumbers(
+        string[] paths,
+        bool changed,
+        string? baseRef
+    )
     {
-        var result = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+        Dictionary<string, HashSet<int>> result = new(StringComparer.Ordinal);
         string reference = baseRef is not null ? MergeBase(baseRef) : HeadId();
         IReadOnlyList<RepositoryPathStatus> status = paths.Length > 0 ? RepositoryStatus() : [];
+
         foreach (string relative in paths)
         {
             string full = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
-            var lines = new HashSet<int>();
+            HashSet<int> lines = new();
             bool untracked = status.Any(entry => entry.IsUntracked && entry.Path == relative);
+
             if (untracked || reference == "UNBORN")
             {
                 lines.UnionWith(Enumerable.Range(1, File.ReadAllLines(full).Length));
@@ -221,12 +327,20 @@ internal sealed class RepositorySession : IDisposable
             {
                 SourceText? sourceText = null;
                 SyntaxNode? syntaxRoot = null;
+
                 foreach (ChangedHunk hunk in repository.Hunks(reference, relative))
                 {
                     int start = hunk.NewStart;
                     int count = hunk.NewCount;
-                    for (int line = start; line < start + count; line++) { lines.Add(line); }
-                    if (count != 0) { continue; }
+
+                    for (int line = start; line < start + count; line++)
+                    {
+                        lines.Add(line);
+                    }
+                    if (count != 0)
+                    {
+                        continue;
+                    }
 
                     // A deletion has no added line to overlap a surviving declaration.
                     // Attribute its insertion point only when that point is strictly
@@ -234,42 +348,67 @@ internal sealed class RepositorySession : IDisposable
                     // types or at EOF must not make its neighbor look changed.
                     sourceText ??= SourceText.From(File.ReadAllText(full));
                     syntaxRoot ??= CSharpSyntaxTree.ParseText(sourceText).GetRoot();
+
                     int position = start == 0
                         ? 0
                         : sourceText.Lines[Math.Min(start - 1, sourceText.Lines.Count - 1)].EndIncludingLineBreak;
-                    if (position > 0 && position < sourceText.Length && syntaxRoot.DescendantNodes().OfType<TypeDeclarationSyntax>()
-                        .Any(declaration => declaration.SpanStart < position && position < declaration.Span.End))
+
+                    if (position > 0 &&
+                        position < sourceText.Length &&
+                        syntaxRoot.DescendantNodes().OfType<TypeDeclarationSyntax>()
+                            .Any(
+                                declaration => declaration.SpanStart < position && position < declaration.Span.End
+                            ))
                     {
                         lines.Add(sourceText.Lines.GetLineFromPosition(position).LineNumber + 1);
                     }
                 }
             }
+
             result[relative] = lines;
         }
+
         return result;
     }
 
     private IReadOnlyList<RepositoryPathStatus> RepositoryStatus()
     {
-        try { return repository.Status(); }
-        catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+        try
+        {
+            return repository.Status();
+        }
+        catch (Exception e) when (e is Win32Exception or IOException)
+        {
+            throw new EnvironmentException("Git is unavailable.");
+        }
     }
 
     internal string HeadId()
     {
-        try { return repository.Head(); }
-        catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+        try
+        {
+            return repository.Head();
+        }
+        catch (Exception e) when (e is Win32Exception or IOException)
+        {
+            throw new EnvironmentException("Git is unavailable.");
+        }
     }
 
     internal string MergeBase(string reference)
     {
-        if (string.IsNullOrWhiteSpace(reference)) { throw new ArgumentException("--base requires a Git ref."); }
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            throw new ArgumentException("--base requires a Git ref.");
+        }
+
         return repository.MergeBase(reference);
     }
 
     private IEnumerable<string> GitChanged(string? baseRef = null)
     {
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
+
         if (baseRef is null)
         {
             foreach (RepositoryPathStatus entry in RepositoryStatus().Where(entry => !entry.IsDeleted))
@@ -280,25 +419,34 @@ internal sealed class RepositorySession : IDisposable
         else
         {
             string merge = MergeBase(baseRef);
+
             foreach (string path in repository.PathsChangedSince(merge))
             {
                 paths.Add(Path.GetFullPath(Path.Combine(Root, path)));
             }
-            foreach (string path in GitChanged()) { paths.Add(path); }
+            foreach (string path in GitChanged())
+            {
+                paths.Add(path);
+            }
         }
+
         return paths.Where(File.Exists).Order(StringComparer.Ordinal);
     }
 
     private Project[] LoadProjects()
     {
-        var loadedProjects = new List<Project>();
-        var pending = new Stack<string>(); pending.Push(Root);
+        List<Project> loadedProjects = new();
+        Stack<string> pending = new();
+
+        pending.Push(Root);
 
         while (pending.Count > 0)
         {
             string directory = pending.Pop();
 
-            foreach (string path in Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            foreach (string path in Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly).Order(
+                StringComparer.Ordinal
+            ))
             {
                 try
                 {
@@ -309,8 +457,14 @@ internal sealed class RepositorySession : IDisposable
                         continue;
                     }
 
-                    Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
+                    Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(
+                        p => Path.GetFullPath(p.FilePath ?? "").Equals(
+                            Path.GetFullPath(path),
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    );
                     Project loaded = existing ?? acquisition.OpenProject(Workspace, path);
+
                     loadedProjects.Add(Workspace.CurrentSolution.GetProject(loaded.Id)!);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
@@ -328,10 +482,11 @@ internal sealed class RepositorySession : IDisposable
                 }
             }
         }
+
         return loadedProjects.OrderBy(p => p.FilePath, StringComparer.Ordinal).ToArray();
     }
 
-/// <inheritdoc/>
+    /// <inheritdoc/>
     public void Dispose()
     {
         if (workspace.IsValueCreated)

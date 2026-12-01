@@ -1,7 +1,6 @@
 using System.Reflection;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiCodeHygiene.Core.Tests;
-using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
@@ -19,17 +18,27 @@ public sealed class CliUpdatePolicyUnitTests
     public async Task ReleaseDiscoveryUsesOnlyIsolatedStageInvocationsAndStartsNoReplacement()
     {
         using var workspace = CliWorkspace.Create("hygiene-update-current");
-        string running = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        string running = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split(
+            '+'
+        )[0];
         bool preview = ReleaseVersion.TryParse(running, out ReleaseVersion? version) && version.IsPrerelease;
-        var invocations = new List<string[]>();
-        var helperStarts = new List<string[]>();
+        List<string[]> invocations = new();
+        List<string[]> helperStarts = new();
         HygieneDependencies dependencies = ControlledDependencies.Scripted(workspace.Git) with
         {
-            DotNet = (_, _, arguments) =>
+            DotNet = (
+                _,
+                _,
+                arguments
+            ) =>
             {
                 invocations.Add(arguments.ToArray());
+
                 string installedList = $"{{\"data\":[{{\"packageId\":\"{PackageId}\",\"version\":\"{running}\"}}]}}";
-                return arguments[0] == "tool" && arguments[1] == "list" ? new ExternalCommandResult(0, installedList, "") : new ExternalCommandResult(0, "", "");
+
+                return arguments[0] == "tool" && arguments[1] == "list"
+                    ? new ExternalCommandResult(0, installedList, "")
+                    : new ExternalCommandResult(0, "", "");
             },
             DetachedStart = (_, arguments) => helperStarts.Add(arguments.ToArray()),
         };
@@ -38,12 +47,14 @@ public sealed class CliUpdatePolicyUnitTests
 
         await Assert.That(result.ExitCode).IsEqualTo(0);
         await Assert.That(helperStarts).IsEmpty();
+
         if (preview)
         {
             // A preview installation is never replaced automatically, so discovery is not started at all.
             await Assert.That(invocations).IsEmpty();
             return;
         }
+
         await Assert.That(invocations.Count).IsEqualTo(2);
         await Assert.That(string.Join(' ', invocations[0].Take(3))).IsEqualTo("tool install " + PackageId);
         await Assert.That(invocations[0]).Contains("--tool-path");
@@ -54,13 +65,19 @@ public sealed class CliUpdatePolicyUnitTests
     public async Task UnavailableDiscoveryContinuesWithTheInstalledToolWithoutReplacement()
     {
         using var workspace = CliWorkspace.Create("hygiene-update-unavailable");
-        string running = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        string running = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split(
+            '+'
+        )[0];
         bool preview = ReleaseVersion.TryParse(running, out ReleaseVersion? version) && version.IsPrerelease;
-        var invocations = new List<string[]>();
-        var helperStarts = new List<string[]>();
+        List<string[]> invocations = new();
+        List<string[]> helperStarts = new();
         HygieneDependencies dependencies = ControlledDependencies.Scripted(workspace.Git) with
         {
-            DotNet = (_, _, arguments) =>
+            DotNet = (
+                _,
+                _,
+                arguments
+            ) =>
             {
                 invocations.Add(arguments.ToArray());
                 return new ExternalCommandResult(1, "", "error NU1301: the configured package source is unavailable");
