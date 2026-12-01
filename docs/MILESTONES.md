@@ -247,8 +247,17 @@ The planning branch also directly upgrades the complete vendored Agentic Project
 Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.  
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
+## M0034 — Two-Repository Autoformat Review Experiments
+**State:** A3 implemented on PR #51 — preliminary custom layout removed; focused Autoformat verification 57/57; awaiting owner review; CORR-07 deferred; REVIEW-01 pending; DOC-01 partial; M0034 not closed  
+**Mode:** AI-executed investigation plus bounded Autoformat correction; two disposable target PRs left open and unmerged
+
+Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The initial experiments are complete. On 2026-11-29 the owner explicitly authorized a first bounded correction: nullable-safe var modernization, SDK capability comparison with bounded normalize-only fallback and safe owned-policy upgrades, canonical member/nested-expression layout and final custom indentation, avoidance of redundant `init` project scans, and focused verification. A2 regenerated both Draft PRs and completed diagnostic builds. A3 corrects premature readability wrapping with one post-SDK layout pass; further regeneration is deferred until the owner reviews the focused correction. No additional speculative rule families, broad tests or release qualification.
+
+Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.  
+Planner-seeded ledger: `.execution/M0034-two-repo-autoformat-review-experiments.md`.
+
 ## M0035 — Unified Workbench Versioning and NuGet Publication
-**State:** ready
+**State:** integrated into main (PR #50)
 **Mode:** AI-executed; no formal human acceptance gate
 
 One global workbench version, prerelease-by-default SDK packaging and common release preparation, explicit stable and publication switches, complete coordinated candidate manifests, exact-artifact local qualification and resumable single-feed publication for Autoformat, Hygiene and AgentTrace. No actual public publication or remote tags/releases. M0034 (#48) is independent; preserve both index entries when integrating.
@@ -257,7 +266,7 @@ Primary milestone: `docs/milestones/M0035-unified-workbench-nuget-release.md`.
 Planner-seeded ledger: `.execution/M0035-unified-workbench-nuget-release.md`.
 
 ## M0036 — Hygiene Test Architecture and Interoperability Redesign
-**State:** ready (stacked on completed M0035; outer PR #50 pending)
+**State:** integrated into main (PR #53; implementation PR #54 accepted)
 **Mode:** AI-executed; no formal human acceptance gate
 
 Establish project-local Unit/Interop/Gate/Release/Stress ownership; separate Hygiene external acquisition/execution from behavior, migrate Core/CLI suites to cheap deterministic checks, keep minimal actual interoperability and one representative source gate, and measure comparable execution costs. Broader workbench reconciliation follows; pinned guide unchanged. Preserve M0034 index on integration.

@@ -48,7 +48,7 @@ static int Render(string mode, string[] paths, bool noRestore, string output)
     else
     {
         Console.WriteLine($"{mode}: {result.ChangedCount} changed of {result.TargetCount} selected.");
-        Console.WriteLine("phases: " + string.Join(", ", mode == "format" ? ["sdk-whitespace"] : ["csharp-canonicalization", "sdk-style", "sdk-whitespace"]));
+        Console.WriteLine("phases: " + string.Join(", ", mode == "format" ? ["sdk-whitespace"] : ["csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout"]));
         foreach (string notice in result.Notices)
         {
             Console.WriteLine("notice: " + notice);
@@ -60,33 +60,28 @@ static int Render(string mode, string[] paths, bool noRestore, string output)
 static int Initialize(string output)
 {
     ValidateOutput(output);
-    string repo = FindRoot(), path = Path.Combine(repo, ".editorconfig");
-    string before = File.Exists(path) ? File.ReadAllText(path) : "";
-    bool hasAutoStart = before.Contains(AutoformatPolicy.StartMarker, StringComparison.Ordinal);
-    bool changed = AutoformatPolicy.EnsureInitialized(repo);
-    EnsurePolicy(repo);
-    if (hasAutoStart)
+    string repo = FindRoot();
+    // One project-aware evaluation covers create, upgrade and validate; the outcome records what actually changed.
+    AutoformatPolicy.PolicyInitialization outcome = AutoformatPolicy.Initialize(repo);
+    string[] changedPaths = outcome == AutoformatPolicy.PolicyInitialization.Ready ? [] : [".editorconfig"];
+    string status = outcome switch
     {
-        EnsurePolicy(repo);
-        if (output == "json")
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new { status = "ready", changedPaths = changed ? new[] { ".editorconfig" } : Array.Empty<string>() }));
-        }
-        else
-        {
-            Console.WriteLine("The existing fixed SDK mechanical policy is ready for Autoformat.");
-        }
-
-        return 0;
-    }
-
+        AutoformatPolicy.PolicyInitialization.Created => "initialized",
+        AutoformatPolicy.PolicyInitialization.Upgraded => "upgraded",
+        _ => "ready"
+    };
     if (output == "json")
     {
-        Console.WriteLine(JsonSerializer.Serialize(new { status = "initialized", changedPaths = new[] { ".editorconfig" } }));
+        Console.WriteLine(JsonSerializer.Serialize(new { status, changedPaths }));
     }
     else
     {
-        Console.WriteLine("Initialized fixed SDK mechanical policy in .editorconfig.");
+        Console.WriteLine(outcome switch
+        {
+            AutoformatPolicy.PolicyInitialization.Created => "Initialized fixed SDK mechanical policy in .editorconfig.",
+            AutoformatPolicy.PolicyInitialization.Upgraded => "Upgraded the managed Autoformat policy in .editorconfig with the current fixed settings.",
+            _ => "The existing fixed SDK mechanical policy is ready for Autoformat."
+        });
     }
 
     return 0;
