@@ -186,18 +186,19 @@ public sealed class M0005EvidenceTests
     }
 
     [Test]
-    public async Task EC05ParentEditorConfigConflictBlocksBootstrapWithoutMutation()
+    public async Task EC05NestedEditorConfigConflictBlocksBootstrapWithoutMutation()
     {
-        string container = Path.Combine(Path.GetTempPath(), "hygiene-m0005-parent-editorconfig-" + Guid.NewGuid().ToString("N"));
+        string container = Path.Combine(Path.GetTempPath(), "hygiene-m0005-nested-editorconfig-" + Guid.NewGuid().ToString("N"));
         string repo = Path.Combine(container, "repo");
         Directory.CreateDirectory(repo);
         try
         {
             Directory.CreateDirectory(Path.Combine(repo, ".git"));
-            await File.WriteAllTextAsync(Path.Combine(container, ".editorconfig"), "root = true\n[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
+            // A nested configuration inside the repository is closer to the sources than the managed root block, so its override is the effective conflict.
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", ".editorconfig"), "root = false\n[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
             string before = Snapshot(repo);
 
             string? message = null;
@@ -595,4 +596,29 @@ public sealed class M0005EvidenceTests
             ["PackageReference"] = [new EvaluatedItem("StyleCop.Analyzers", Path.GetFullPath(Path.Combine(root, "src", "App.csproj")), Path.GetFullPath(Path.Combine(root, "src", "App.csproj")))],
             ["PackageVersion"] = [new EvaluatedItem("StyleCop.Analyzers", Path.GetFullPath(Path.Combine(root, "Directory.Packages.props")), Path.GetFullPath(Path.Combine(root, "Directory.Packages.props")))],
         });
+
+    [Test]
+    public async Task EC05NewRootPolicyCutsOffParentOverridesWithoutMutatingTheParent()
+    {
+        string container = Path.Combine(Path.GetTempPath(), "hygiene-m0005-parent-cutoff-" + Guid.NewGuid().ToString("N"));
+        string repo = Path.Combine(container, "repo");
+        Directory.CreateDirectory(repo);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, ".git"));
+            const string parentConfig = "root = true\n[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n";
+            await File.WriteAllTextAsync(Path.Combine(container, ".editorconfig"), parentConfig);
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
+
+            // A newly created managed root carries the cutoff, so the parent's override does not apply and bootstrap succeeds.
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
+
+            string created = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
+            await Assert.That(created.TrimStart().StartsWith("root = true", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(container, ".editorconfig"))).IsEqualTo(parentConfig);
+        }
+        finally { DeleteTree(container); }
+    }
 }
