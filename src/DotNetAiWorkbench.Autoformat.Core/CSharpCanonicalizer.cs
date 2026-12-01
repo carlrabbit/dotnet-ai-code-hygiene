@@ -451,6 +451,12 @@ internal static class CSharpCanonicalizer
             return TryGetSimpleTypeName(type) is GenericNameSyntax genericName && genericName.Identifier.ValueText == "List";
         }
 
+        /// <summary>The arrow keeps the pre-SDK spacing contract (SDK whitespace owns spacing); the expression loses the removed block indentation.</summary>
+        private static ArrowExpressionClauseSyntax ExpressionBodyClause(ExpressionSyntax expression) =>
+            SyntaxFactory.ArrowExpressionClause(
+                SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.EqualsGreaterThanToken, SyntaxTriviaList.Empty),
+                expression.WithoutLeadingTrivia());
+
         public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
         {
             node = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
@@ -465,7 +471,11 @@ internal static class CSharpCanonicalizer
             }
 
             ExpressionSyntax? expression = node.Body.Statements[0] switch { ReturnStatementSyntax r when r.Expression is not null => r.Expression, ExpressionStatementSyntax e => e.Expression, _ => null };
-            return expression is null ? node : node.WithBody(null).WithExpressionBody(SyntaxFactory.ArrowExpressionClause(expression)).WithSemicolonToken(SyntaxFactory.Token(SyntaxKind.SemicolonToken));
+            // The line break after the removed block moves to the semicolon, so the next member keeps its own line.
+            return expression is null
+                ? node
+                : node.WithBody(null).WithExpressionBody(ExpressionBodyClause(expression))
+                    .WithSemicolonToken(SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.SemicolonToken, node.Body!.CloseBraceToken.TrailingTrivia));
         }
 
         public override SyntaxNode? VisitPropertyDeclaration(PropertyDeclarationSyntax node)
@@ -488,7 +498,8 @@ internal static class CSharpCanonicalizer
                 return node;
             }
 
-            return node.WithAccessorList(null).WithExpressionBody(SyntaxFactory.ArrowExpressionClause(expression)).WithSemicolonToken(SyntaxFactory.Token(SyntaxKind.SemicolonToken));
+            return node.WithAccessorList(null).WithExpressionBody(ExpressionBodyClause(expression))
+                .WithSemicolonToken(SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.SemicolonToken, node.AccessorList!.CloseBraceToken.TrailingTrivia));
         }
 
         public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)

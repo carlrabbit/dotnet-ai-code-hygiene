@@ -538,4 +538,30 @@ public class CanonicalizerTests
         await Assert.That(fromCrlf).IsEqualTo(fromLf.Replace("\n", "\r\n", StringComparison.Ordinal));
         await Assert.That(fromLf.Contains('\r')).IsFalse();
     }
+
+    [Test]
+    public async Task ExpressionBodiedMembersKeepSpacingAndTheNextMemberOnItsOwnLine()
+    {
+        const string lf = "class Sample {\n    void Run() {\n        Work();\n    }\n    void Next() {\n        Other();\n    }\n}\n";
+        const string expected = "class Sample {\n    void Run() =>Work();\n\n    void Next() =>Other();\n}\n";
+
+        string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
+        string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
+
+        await Assert.That(fromLf).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task ExpressionBodiedPropertiesKeepSpacingAndTheNextMemberOnItsOwnLine()
+    {
+        const string lf = "class Sample {\n    int Value {\n        get { return 1; }\n    }\n    void Run() {\n        Work();\n    }\n}\n";
+        const string expected = "class Sample {\n    int Value =>1;\n\n    void Run() =>Work();\n}\n";
+
+        string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
+        string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
+
+        await Assert.That(fromLf).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+    }
 }
