@@ -46,7 +46,11 @@ public sealed class CorrectionContractTests
         // The member write is an object-initializer candidate that the local absorbs; the local still converts to its explicit type.
         await Assert.That(result).Contains("Widget named = new Widget()");
         await Assert.That(result).DoesNotContain("var named");
-        await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(diagnostic => diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
+        await Assert.That(
+            CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(
+                diagnostic => diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+            )
+        ).IsFalse();
     }
 
     // Layout (CORR-03): a same-line expression-bodied member pair becomes two lines with exactly one blank line.
@@ -81,6 +85,7 @@ public sealed class CorrectionContractTests
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
         const string expected = "        Option<bool> attest = new(\"--attest\");\n        Option<bool> deny = new(\"--deny\");\n\n        root.Options.Add(attest);\n        root.Options.Add(deny);\n\n        Command audit = new(\"audit\");\n        Option<string> run = new(\"--run\");\n\n        audit.Options.Add(run);\n        audit.SetAction(HandleAudit);";
+
         await Assert.That(Lf(result)).Contains(Lf(expected));
     }
 
@@ -132,7 +137,9 @@ public sealed class CorrectionContractTests
         const string source = "class Sample {\n    void Run() {\n        try { Work(); } catch (Exception) { Work(); } finally { Work(); }\n    }\n    static void Work() { }\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("\n        catch (Exception)\n        {\n            Work();\n        }\n        finally\n        {\n            Work();\n        }");
+        await Assert.That(result).Contains(
+            "\n        catch (Exception)\n        {\n            Work();\n        }\n        finally\n        {\n            Work();\n        }"
+        );
         await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
     }
 
@@ -143,7 +150,9 @@ public sealed class CorrectionContractTests
         const string source = "class Sample {\n    void Run(bool isValid, bool isNative) {\n        string status = isValid ? isNative ? \"native\" : \"custom\" : \"invalid\";\n    }\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("        string status = isValid\n            ? isNative\n                ? \"native\"\n                : \"custom\"\n            : \"invalid\";");
+        await Assert.That(result).Contains(
+            "        string status = isValid\n            ? isNative\n                ? \"native\"\n                : \"custom\"\n            : \"invalid\";"
+        );
     }
 
     // Layout (CORR-04): an expression-bodied body that must wrap starts on its own line one level below the member.
@@ -153,7 +162,9 @@ public sealed class CorrectionContractTests
         const string source = "class Sample {\n    bool Check(Candidate candidate) => candidate.Subject.Identity == alphaValue && candidate.RuleIdentity == betaValue && candidate.GateIdentity == gammaValue && candidate.Final;\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue &&\n            candidate.RuleIdentity == betaValue &&\n            candidate.GateIdentity == gammaValue &&\n            candidate.Final;");
+        await Assert.That(result).Contains(
+            "    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue &&\n            candidate.RuleIdentity == betaValue &&\n            candidate.GateIdentity == gammaValue &&\n            candidate.Final;"
+        );
         await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
     }
 
@@ -183,14 +194,20 @@ public sealed class CorrectionContractTests
     public async Task ExactPreviousManagedBlockIsUpgradedInPlaceAndCurrentBlockIsANoOp()
     {
         string root = CreateRepository();
+
         try
         {
             string config = Path.Combine(root, ".editorconfig");
             const string unrelated = "root = true\n# user-owned policy\n";
+
             File.WriteAllText(config, unrelated + PreviousBlock + "\n");
 
-            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(
+                AutoformatPolicy.PolicyInitialization.Upgraded
+            );
+
             string upgraded = Lf(File.ReadAllText(config));
+
             await Assert.That(upgraded.StartsWith(unrelated, StringComparison.Ordinal)).IsTrue();
             await Assert.That(upgraded).Contains("csharp_preserve_single_line_statements = false");
             await Assert.That(upgraded).Contains("csharp_preserve_single_line_blocks = false");
@@ -199,7 +216,10 @@ public sealed class CorrectionContractTests
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
             await Assert.That(Lf(File.ReadAllText(config))).IsEqualTo(upgraded);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Policy (CORR-02): a valid previous block whose owned lines are in a different order is still the exact previous
@@ -208,6 +228,7 @@ public sealed class CorrectionContractTests
     public async Task ReorderedPreviousManagedBlockIsUpgradedKeepingItsExistingLines()
     {
         string root = CreateRepository();
+
         try
         {
             string config = Path.Combine(root, ".editorconfig");
@@ -239,15 +260,27 @@ public sealed class CorrectionContractTests
                 # autoformat profile:end
 
                 """;
+
             File.WriteAllText(config, reordered);
 
-            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(
+                AutoformatPolicy.PolicyInitialization.Upgraded
+            );
+
             string upgraded = Lf(File.ReadAllText(config));
-            await Assert.That(upgraded).StartsWith("root = true\n\n# autoformat profile:begin\n[*.cs]\nindent_style = space\n");
-            await Assert.That(upgraded).Contains("dotnet_diagnostic.IDE0090.severity = warning\ncsharp_preserve_single_line_statements = false\ncsharp_preserve_single_line_blocks = false\ncsharp_new_line_before_members_in_anonymous_types = true\n# autoformat profile:end");
+
+            await Assert.That(upgraded).StartsWith(
+                "root = true\n\n# autoformat profile:begin\n[*.cs]\nindent_style = space\n"
+            );
+            await Assert.That(upgraded).Contains(
+                "dotnet_diagnostic.IDE0090.severity = warning\ncsharp_preserve_single_line_statements = false\ncsharp_preserve_single_line_blocks = false\ncsharp_new_line_before_members_in_anonymous_types = true\n# autoformat profile:end"
+            );
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Policy (CORR-02): an ambiguous managed block with an owned key conflict is rejected without writing.
@@ -255,21 +288,37 @@ public sealed class CorrectionContractTests
     public async Task AmbiguousManagedBlockIsRejectedWithoutChangingTheFile()
     {
         string root = CreateRepository();
+
         try
         {
             string config = Path.Combine(root, ".editorconfig");
-            string original = "root = true\n" + Lf(PreviousBlock).Replace("[*.cs]\n", "[*.cs]\ncsharp_preserve_single_line_blocks = true\n", StringComparison.Ordinal) + "\n";
+            string original = "root = true\n" + Lf(PreviousBlock).Replace(
+                "[*.cs]\n",
+                "[*.cs]\ncsharp_preserve_single_line_blocks = true\n",
+                StringComparison.Ordinal
+            ) + "\n";
+
             File.WriteAllText(config, original);
 
             ProductException? rejected = null;
-            try { _ = AutoformatPolicy.Initialize(root); }
-            catch (ProductException error) { rejected = error; }
+
+            try
+            {
+                _ = AutoformatPolicy.Initialize(root);
+            }
+            catch (ProductException error)
+            {
+                rejected = error;
+            }
 
             await Assert.That(rejected).IsNotNull();
             await Assert.That(rejected!.Message).Contains("Unsupported managed Autoformat policy block");
             await Assert.That(File.ReadAllText(config)).IsEqualTo(original);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Policy (CORR-02): an applicable nested override conflicting with a new fixed key is rejected before publishing.
@@ -277,26 +326,43 @@ public sealed class CorrectionContractTests
     public async Task NestedOverrideConflictIsRejectedBeforeTheUpgradeIsPublished()
     {
         string root = CreateRepository();
+
         try
         {
             string config = Path.Combine(root, ".editorconfig");
             string original = "root = true\n" + PreviousBlock + "\n";
+
             File.WriteAllText(config, original);
+
             string nested = Path.Combine(root, "src");
+
             Directory.CreateDirectory(nested);
-            File.WriteAllText(Path.Combine(nested, ".editorconfig"), "[*.cs]\ncsharp_preserve_single_line_statements = true\n");
+            File.WriteAllText(
+                Path.Combine(nested, ".editorconfig"),
+                "[*.cs]\ncsharp_preserve_single_line_statements = true\n"
+            );
             File.WriteAllText(Path.Combine(nested, "Nested.cs"), "class Nested {}\n");
 
             ProductException? conflict = null;
-            try { _ = AutoformatPolicy.Initialize(root); }
-            catch (ProductException error) { conflict = error; }
+
+            try
+            {
+                _ = AutoformatPolicy.Initialize(root);
+            }
+            catch (ProductException error)
+            {
+                conflict = error;
+            }
 
             await Assert.That(conflict).IsNotNull();
             await Assert.That(conflict!.Message).Contains("Effective mechanical setting conflict");
             await Assert.That(conflict.Message).Contains("csharp_preserve_single_line_statements");
             await Assert.That(File.ReadAllText(config)).IsEqualTo(original);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Policy (CORR-05): each successful init performs exactly one project-aware evaluation, whatever it changes.
@@ -305,9 +371,11 @@ public sealed class CorrectionContractTests
     public async Task EachSuccessfulInitializationPerformsOneProjectAwareEvaluation()
     {
         string root = CreateRepository();
+
         try
         {
             int before = AutoformatPolicy.ProjectAwareEvaluationCount;
+
             _ = AutoformatPolicy.Initialize(root);
             await Assert.That(AutoformatPolicy.ProjectAwareEvaluationCount - before).IsEqualTo(1);
 
@@ -315,7 +383,10 @@ public sealed class CorrectionContractTests
             _ = AutoformatPolicy.Initialize(root);
             await Assert.That(AutoformatPolicy.ProjectAwareEvaluationCount - before).IsEqualTo(1);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Real SDK regression (CORR-06): one reusable committed fixture. format and normalize start from the same committed input
@@ -380,25 +451,34 @@ public sealed class CorrectionContractTests
 
             """;
         string root = await CreateGitRepositoryAsync();
+
         try
         {
             string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Probe.cs");
+
             File.WriteAllText(source, fixture);
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "fixture input");
             _ = AutoformatPolicy.Initialize(root);
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "policy checkpoint");
-            using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
+
+            using (Process restore = Process.Start(
+                new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) {
+                    WorkingDirectory = root,
+                    UseShellExecute = false
+                }
+            )!)
             {
                 await restore.WaitForExitAsync();
                 await Assert.That(restore.ExitCode).IsEqualTo(0);
             }
 
             // format: SDK whitespace only. It must leave compact catch clauses and block lambdas alone.
-            var engine = new RewriteEngine(root);
+            RewriteEngine engine = new(root);
             RewriteResult formatted = engine.Rewrite("format", [source]);
             string formattedText = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+
             await Assert.That(formatted.Notices.Count).IsEqualTo(0);
             await Assert.That(formattedText).Contains("catch (Exception) { Work(); }");
             await Assert.That(formattedText).Contains("Action act = () => { Work(); };");
@@ -406,19 +486,27 @@ public sealed class CorrectionContractTests
 
             // Restore the committed input so normalize starts from exactly the same bytes.
             await GitAsync(root, "checkout", "--", "Probe.cs");
+
             RewriteResult normalized = engine.Rewrite("normalize", [source]);
             string text = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+
             await Assert.That(normalized.ChangedCount).IsEqualTo(1);
-            await Assert.That(text).Contains("private static void Configure(\n        int first,\n        string second,\n        bool third\n    )");
+            await Assert.That(text).Contains(
+                "private static void Configure(\n        int first,\n        string second,\n        bool third\n    )"
+            );
             await Assert.That(text).Contains("catch (Exception)\n        {\n            Work();\n        }");
             await Assert.That(text).Contains("Action act = () =>\n        {\n            Work();\n        };");
             await Assert.That(text).Contains("int[] items = new int[4];");
             // Nested invocation with an anonymous object: the SDK expands the members; final layout keeps the enclosing
             // vertical argument list and the anonymous object's anchor-relative braces and members.
-            await Assert.That(text).Contains("        Console.WriteLine(\n            Serialize(\n                new\n                {\n                    status = \"report-complete\",\n");
+            await Assert.That(text).Contains(
+                "        Console.WriteLine(\n            Serialize(\n                new\n                {\n                    status = \"report-complete\",\n"
+            );
             await Assert.That(text).Contains("                },\n                value\n            )\n        );");
             // Intermediate explicit-type expansion: the final constructor stays inline (A2 preliminary layout left a vertical list).
-            await Assert.That(text).Contains("        ReportDefinitionCollectionBuilder report = new(sourceDocument, outputPath, enabled);\n");
+            await Assert.That(text).Contains(
+                "        ReportDefinitionCollectionBuilder report = new(sourceDocument, outputPath, enabled);\n"
+            );
             await Assert.That(text).DoesNotContain("= new(\n");
             // Compact control flow: after SDK block expansion the short constructor return stays inline.
             await Assert.That(text).Contains("            return new(null, null, null);\n");
@@ -427,19 +515,25 @@ public sealed class CorrectionContractTests
             // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
             // with no blank line inserted at the boundary.
             await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ a, b));\n");
-            await Assert.That(text).Contains("        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
+            await Assert.That(text).Contains(
+                "        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();"
+            );
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "normalized output");
+
             byte[] committed = File.ReadAllBytes(source);
             RewriteResult second = engine.Rewrite("normalize", [source]);
+
             await Assert.That(second.ChangedCount).IsEqualTo(0);
             await Assert.That(File.ReadAllBytes(source)).IsEquivalentTo(committed);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
-
 
     /// <summary>Newline-normalized text for comparing canonical output with LF expectations; the product output keeps the input's endings.</summary>
     private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -475,26 +569,54 @@ public sealed class CorrectionContractTests
     public async Task FinalOutputLongLineNoticeIsReportedOncePerFile()
     {
         string root = CreateRepository();
+
         try
         {
             string file = Path.Combine(root, "Long.cs");
-            string literal = new string('x', 150);
-            await File.WriteAllTextAsync(file, "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty));
+            string literal = new('x', 150);
+
+            await File.WriteAllTextAsync(
+                file,
+                "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n"
+            );
+
+            RewriteEngine engine = new(root, (
+                _,
+                _,
+                _,
+                _,
+                _,
+                _
+            ) => (0, string.Empty));
 
             RewriteResult result = engine.Rewrite("normalize", [file]);
 
-            await Assert.That(result.Notices.Count(notice => notice.Contains("remain over the 120-character", StringComparison.Ordinal))).IsEqualTo(1);
-            await Assert.That(result.Notices.Count(notice => notice.StartsWith("Long.cs: ", StringComparison.Ordinal))).IsEqualTo(1);
+            await Assert.That(
+                result.Notices.Count(
+                    notice => notice.Contains("remain over the 120-character", StringComparison.Ordinal)
+                )
+            ).IsEqualTo(
+                1
+            );
+            await Assert.That(result.Notices.Count(notice => notice.StartsWith("Long.cs: ", StringComparison.Ordinal))).IsEqualTo(
+                1
+            );
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     private static async Task<string> CreateGitRepositoryAsync()
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));
+
         Directory.CreateDirectory(root);
-        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        File.WriteAllText(
+            Path.Combine(root, "Fixture.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
+        );
         File.WriteAllText(Path.Combine(root, ".gitignore"), "obj/\nbin/\n");
         await GitAsync(root, "init", "-q", "-b", "main");
         await GitAsync(root, "config", "user.email", "test@example.invalid");
@@ -504,9 +626,21 @@ public sealed class CorrectionContractTests
 
     private static async Task GitAsync(string root, params string[] args)
     {
-        using Process process = Process.Start(new ProcessStartInfo("git", args) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
+        using Process process = Process.Start(
+            new ProcessStartInfo("git", args) {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            }
+        )!;
+
         await process.WaitForExitAsync();
-        if (process.ExitCode != 0) { throw new InvalidOperationException(await process.StandardError.ReadToEndAsync()); }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(await process.StandardError.ReadToEndAsync());
+        }
     }
 
     // Top-level statements (CORR-01): reassignment anywhere in the top-level scope keeps var; a stable top-level local converts.
@@ -532,25 +666,39 @@ public sealed class CorrectionContractTests
     public async Task NestedRootBoundaryMissingManagedKeysRejectsUpgradeWithoutChangingPolicyBytes()
     {
         string root = CreateRepository();
+
         try
         {
             string config = Path.Combine(root, ".editorconfig");
             string original = "root = true\n" + PreviousBlock + "\n";
+
             File.WriteAllText(config, original);
+
             string nested = Path.Combine(root, "src");
+
             Directory.CreateDirectory(nested);
             File.WriteAllText(Path.Combine(nested, ".editorconfig"), "root = true\n[*.cs]\nindent_style = space\n");
             File.WriteAllText(Path.Combine(nested, "Nested.cs"), "class Nested {}\n");
 
             ProductException? rejected = null;
-            try { _ = AutoformatPolicy.Initialize(root); }
-            catch (ProductException error) { rejected = error; }
+
+            try
+            {
+                _ = AutoformatPolicy.Initialize(root);
+            }
+            catch (ProductException error)
+            {
+                rejected = error;
+            }
 
             await Assert.That(rejected).IsNotNull();
             await Assert.That(rejected!.Message).Contains("Missing effective mechanical setting");
             await Assert.That(File.ReadAllText(config)).IsEqualTo(original);
         }
-        finally { DeleteTree(root); }
+        finally
+        {
+            DeleteTree(root);
+        }
     }
 
     // Argument wrapping (CORR-04): an object initializer's length does not wrap a short constructor argument list;
@@ -591,16 +739,27 @@ public sealed class CorrectionContractTests
     private static string CreateRepository()
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-correction-" + Guid.NewGuid().ToString("N"));
+
         Directory.CreateDirectory(Path.Combine(root, ".git"));
-        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        File.WriteAllText(
+            Path.Combine(root, "Fixture.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
+        );
         File.WriteAllText(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
         return root;
     }
 
     private static void DeleteTree(string root)
     {
-        if (!Directory.Exists(root)) { return; }
-        foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) { File.SetAttributes(path, FileAttributes.Normal); }
+        if (!Directory.Exists(root))
+        {
+            return;
+        }
+        foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+
         Directory.Delete(root, recursive: true);
     }
 }

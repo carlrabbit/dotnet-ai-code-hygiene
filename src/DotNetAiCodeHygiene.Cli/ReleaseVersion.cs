@@ -13,7 +13,12 @@ internal sealed partial class ReleaseVersion : IComparable<ReleaseVersion>, IEqu
     private readonly int patch;
     private readonly string[] prerelease;
 
-    private ReleaseVersion(int major, int minor, int patch, string[] prerelease)
+    private ReleaseVersion(
+        int major,
+        int minor,
+        int patch,
+        string[] prerelease
+    )
     {
         this.major = major;
         this.minor = minor;
@@ -28,29 +33,65 @@ internal sealed partial class ReleaseVersion : IComparable<ReleaseVersion>, IEqu
     public static bool TryParse(string? text, [NotNullWhen(true)] out ReleaseVersion? version)
     {
         version = null;
-        if (string.IsNullOrWhiteSpace(text)) { return false; }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
         Match match = Pattern.Match(text.Trim());
-        if (!match.Success) { return false; }
+
+        if (!match.Success)
+        {
+            return false;
+        }
+
         string[] identifiers = match.Groups["pre"].Success ? match.Groups["pre"].Value.Split('.') : [];
+
         version = new ReleaseVersion(
             int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture),
             int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture),
             int.Parse(match.Groups["patch"].Value, CultureInfo.InvariantCulture),
-            identifiers);
+            identifiers
+        );
         return true;
     }
 
     /// <inheritdoc />
     public int CompareTo(ReleaseVersion? other)
     {
-        if (other is null) { return 1; }
+        if (other is null)
+        {
+            return 1;
+        }
+
         int core = major.CompareTo(other.major);
-        if (core == 0) { core = minor.CompareTo(other.minor); }
-        if (core == 0) { core = patch.CompareTo(other.patch); }
-        if (core != 0) { return core; }
-        if (!IsPrerelease && !other.IsPrerelease) { return 0; }
-        if (!IsPrerelease) { return 1; }
-        if (!other.IsPrerelease) { return -1; }
+
+        if (core == 0)
+        {
+            core = minor.CompareTo(other.minor);
+        }
+        if (core == 0)
+        {
+            core = patch.CompareTo(other.patch);
+        }
+        if (core != 0)
+        {
+            return core;
+        }
+        if (!IsPrerelease && !other.IsPrerelease)
+        {
+            return 0;
+        }
+        if (!IsPrerelease)
+        {
+            return 1;
+        }
+        if (!other.IsPrerelease)
+        {
+            return -1;
+        }
+
         return ComparePrerelease(prerelease, other.prerelease);
     }
 
@@ -67,6 +108,7 @@ internal sealed partial class ReleaseVersion : IComparable<ReleaseVersion>, IEqu
     public override string ToString()
     {
         string core = $"{major}.{minor}.{patch}";
+
         return IsPrerelease ? core + "-" + string.Join('.', prerelease) : core;
     }
 
@@ -77,15 +119,26 @@ internal sealed partial class ReleaseVersion : IComparable<ReleaseVersion>, IEqu
             bool leftNumeric = left[index].All(char.IsAsciiDigit);
             bool rightNumeric = right[index].All(char.IsAsciiDigit);
             int comparison;
-            if (leftNumeric && rightNumeric) { comparison = ParseNumber(left[index]).CompareTo(ParseNumber(right[index])); }
-            else if (leftNumeric != rightNumeric) { comparison = leftNumeric ? -1 : 1; }
-            else { comparison = string.CompareOrdinal(left[index], right[index]); }
-            if (comparison != 0) { return Math.Sign(comparison); }
+
+            comparison = leftNumeric && rightNumeric
+                ? ParseNumber(left[index]).CompareTo(ParseNumber(right[index]))
+                : leftNumeric != rightNumeric
+                    ? leftNumeric
+                        ? -1
+                        : 1
+                    : string.CompareOrdinal(left[index], right[index]);
+
+            if (comparison != 0)
+            {
+                return Math.Sign(comparison);
+            }
         }
+
         return left.Length.CompareTo(right.Length);
     }
 
-    private static System.Numerics.BigInteger ParseNumber(string digits) => System.Numerics.BigInteger.Parse(digits, CultureInfo.InvariantCulture);
+    private static System.Numerics.BigInteger ParseNumber(string digits) =>
+        System.Numerics.BigInteger.Parse(digits, CultureInfo.InvariantCulture);
 
     [GeneratedRegex(@"^(?<major>0|[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-(?<pre>(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$", RegexOptions.CultureInvariant)]
     private static partial Regex SemVerPattern();
@@ -116,10 +169,25 @@ internal static class ReleaseUpdatePolicy
     /// <summary>Decides whether discovery may proceed from the running version and the staged candidate.</summary>
     public static ReleaseUpdateDecision Decide(ReleaseVersion current, ReleaseVersion? candidate)
     {
-        if (current.IsPrerelease) { return ReleaseUpdateDecision.PreviewInstallation; }
-        if (candidate is null) { throw new ArgumentNullException(nameof(candidate)); }
-        if (candidate.IsPrerelease) { return ReleaseUpdateDecision.PrereleaseCandidateIgnored; }
+        if (current.IsPrerelease)
+        {
+            return ReleaseUpdateDecision.PreviewInstallation;
+        }
+        if (candidate is null)
+        {
+            throw new ArgumentNullException(nameof(candidate));
+        }
+        if (candidate.IsPrerelease)
+        {
+            return ReleaseUpdateDecision.PrereleaseCandidateIgnored;
+        }
+
         int comparison = candidate.CompareTo(current);
-        return comparison > 0 ? ReleaseUpdateDecision.StableUpdateAvailable : comparison < 0 ? ReleaseUpdateDecision.NewerThanConfiguredStable : ReleaseUpdateDecision.Current;
+
+        return comparison > 0
+            ? ReleaseUpdateDecision.StableUpdateAvailable
+            : comparison < 0
+                ? ReleaseUpdateDecision.NewerThanConfiguredStable
+                : ReleaseUpdateDecision.Current;
     }
 }

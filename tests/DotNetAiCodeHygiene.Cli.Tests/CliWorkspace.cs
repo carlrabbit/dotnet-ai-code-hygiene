@@ -1,5 +1,4 @@
 using System.Text.Json;
-using DotNetAiCodeHygiene.Cli;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiCodeHygiene.Core.Tests;
 
@@ -25,17 +24,27 @@ internal sealed class CliWorkspace : IDisposable
         File.WriteAllText(Path.Combine(root, ".git", "index"), "scripted repository index placeholder\n");
     }
 
-    internal string Root { get; }
+    internal string Root
+    {
+        get;
+    }
 
-    internal ScriptedRepository Git { get; }
+    internal ScriptedRepository Git
+    {
+        get;
+    }
 
     /// <summary>Formatter outcomes for normalize and format passes; null selects a pass that changes nothing.</summary>
-    internal Func<string, string[], RewriteResult>? Formatter { get; set; }
+    internal Func<string, string[], RewriteResult>? Formatter
+    {
+        get; set;
+    }
 
     /// <summary>A committed repository with one checkpoint, on <paramref name="branch"/>.</summary>
     internal static CliWorkspace Create(string prefix, string branch = "main")
     {
         string root = ControlledDependencies.CreateRepository(prefix);
+
         return new CliWorkspace(root, ScriptedRepository.Committed(root, branch));
     }
 
@@ -54,7 +63,12 @@ internal sealed class CliWorkspace : IDisposable
     {
         CliWorkspace workspace = Create(prefix);
         ProcessResult bootstrap = await workspace.Run("bootstrap");
-        if (bootstrap.ExitCode != 0) { throw new InvalidOperationException(bootstrap.StandardError); }
+
+        if (bootstrap.ExitCode != 0)
+        {
+            throw new InvalidOperationException(bootstrap.StandardError);
+        }
+
         workspace.Commit("fixture profile checkpoint");
         return workspace;
     }
@@ -63,6 +77,7 @@ internal sealed class CliWorkspace : IDisposable
     internal static CliWorkspace CreateUnborn(string prefix)
     {
         string root = ControlledDependencies.CreateRepository(prefix);
+
         return new CliWorkspace(root, ScriptedRepository.Unborn(root));
     }
 
@@ -70,6 +85,7 @@ internal sealed class CliWorkspace : IDisposable
     internal void Write(string relative, string content)
     {
         string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
     }
@@ -99,35 +115,70 @@ internal sealed class CliWorkspace : IDisposable
     internal async Task PrepareAcceptedBaselineAsync()
     {
         Commit("profile input checkpoint");
+
         ProcessResult bootstrap = await Run("bootstrap", "--output", "json");
-        if (bootstrap.ExitCode != 0) { throw new InvalidOperationException(bootstrap.StandardError); }
+
+        if (bootstrap.ExitCode != 0)
+        {
+            throw new InvalidOperationException(bootstrap.StandardError);
+        }
+
         Commit("profile bootstrap checkpoint");
+
         using JsonDocument report = JsonDocument.Parse(bootstrap.StandardOutput);
         string hash = report.RootElement.GetProperty("reportSha256").GetString()!;
-        ProcessResult accepted = await Run("baseline", "accept", "--approver", "fixture approver", "--report-sha256", hash, "--output", "json");
-        if (accepted.ExitCode != 0) { throw new InvalidOperationException(accepted.StandardError); }
+        ProcessResult accepted = await Run(
+            "baseline",
+            "accept",
+            "--approver",
+            "fixture approver",
+            "--report-sha256",
+            hash,
+            "--output",
+            "json"
+        );
+
+        if (accepted.ExitCode != 0)
+        {
+            throw new InvalidOperationException(accepted.StandardError);
+        }
     }
 
     /// <summary>Runs the real command composition in-process with captured writers and this workspace's scripted dependencies.</summary>
-    internal async Task<ProcessResult> Run(params string[] arguments) => await RunWith(ControlledDependencies.Scripted(Git, Formatter), arguments);
+    internal async Task<ProcessResult> Run(params string[] arguments) => await RunWith(
+        ControlledDependencies.Scripted(Git, Formatter),
+        arguments
+    );
 
     /// <summary>
     /// Runs the command as if the Git executable were missing: the real adapter receives a process runner that fails to
     /// start, so the production classification of that condition is what the command observes.
     /// </summary>
     internal async Task<ProcessResult> RunWithoutGit(params string[] arguments) =>
-        await RunWith(ControlledDependencies.Scripted(Git, Formatter) with
-        {
-            Repository = null,
-            Git = static (_, _) => throw new System.ComponentModel.Win32Exception("git not found"),
-        }, arguments);
+        await RunWith(
+            ControlledDependencies.Scripted(Git, Formatter) with
+            {
+                Repository = null,
+                Git = static (_, _) => throw new System.ComponentModel.Win32Exception("git not found"),
+            },
+            arguments
+        );
 
     /// <summary>
     /// Runs an autonomous command with release discovery enabled, so the update policy reads its controlled <c>dotnet</c> and
     /// helper outcomes. The skip flag is removed from the invocation's variables, not left to the host environment.
     /// </summary>
-    internal async Task<ProcessResult> RunFromSubdirectory(string relativeDirectory, HygieneDependencies dependencies, params string[] arguments) =>
-        await Invoke(dependencies, arguments, skipUpdate: true, Path.Combine(Root, relativeDirectory.Replace('/', Path.DirectorySeparatorChar)));
+    internal async Task<ProcessResult> RunFromSubdirectory(
+        string relativeDirectory,
+        HygieneDependencies dependencies,
+        params string[] arguments
+    ) =>
+        await Invoke(
+            dependencies,
+            arguments,
+            skipUpdate: true,
+            Path.Combine(Root, relativeDirectory.Replace('/', Path.DirectorySeparatorChar))
+        );
 
     internal async Task<ProcessResult> RunWithReleaseDiscovery(HygieneDependencies dependencies, params string[] arguments) =>
         await Invoke(dependencies, arguments, skipUpdate: false);
@@ -136,12 +187,17 @@ internal sealed class CliWorkspace : IDisposable
     internal async Task<ProcessResult> RunWith(HygieneDependencies dependencies, params string[] arguments) =>
         await Invoke(dependencies, arguments, skipUpdate: true);
 
-    private async Task<ProcessResult> Invoke(HygieneDependencies dependencies, string[] arguments, bool skipUpdate, string? workingDirectory = null)
+    private async Task<ProcessResult> Invoke(
+        HygieneDependencies dependencies,
+        string[] arguments,
+        bool skipUpdate,
+        string? workingDirectory = null
+    )
     {
-        using var standardOutput = new StringWriter();
-        using var standardError = new StringWriter();
+        using StringWriter standardOutput = new();
+        using StringWriter standardError = new();
         CliInvocation host = CliInvocation.Host();
-        var variables = new Dictionary<string, string?>(host.Variables, StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, string?> variables = new(host.Variables, StringComparer.OrdinalIgnoreCase)
         {
             ["DOTNET_HYGIENE_SKIP_UPDATE"] = skipUpdate ? "1" : null,
         };
@@ -154,6 +210,7 @@ internal sealed class CliWorkspace : IDisposable
             Variables = variables,
         };
         int exitCode = await HygieneCommandLine.InvokeAsync(arguments, invocation);
+
         return new ProcessResult(exitCode, standardOutput.ToString(), standardError.ToString());
     }
 
@@ -161,7 +218,11 @@ internal sealed class CliWorkspace : IDisposable
 }
 
 /// <summary>The outcome of one in-process command invocation: exit code and the separated output streams.</summary>
-internal sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
+internal sealed record ProcessResult(
+    int ExitCode,
+    string StandardOutput,
+    string StandardError
+);
 
 /// <summary>Deletes temporary fixture trees, clearing read-only attributes so Windows can remove them.</summary>
 internal static class CliTestFiles
@@ -174,8 +235,11 @@ internal static class CliTestFiles
         }
 
         string[] directories = Directory.EnumerateDirectories(path, "*", SearchOption.AllDirectories)
-            .OrderByDescending(directory => directory.Length)
+            .OrderByDescending(
+                directory => directory.Length
+            )
             .ToArray();
+
         foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
         {
             File.SetAttributes(file, FileAttributes.Normal);

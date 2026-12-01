@@ -27,23 +27,36 @@ internal static class DocumentationSubjects
 
     /// <summary>Determines whether a declaration has a direct inheritdoc carrier.</summary>
     internal static bool HasInheritdoc(MemberDeclarationSyntax member) =>
-        Documentation(member)?.Content.OfType<XmlEmptyElementSyntax>().Any(element => element.Name.LocalName.ValueText == "inheritdoc") == true;
+        Documentation(member)?.Content.OfType<XmlEmptyElementSyntax>().Any(
+            element => element.Name.LocalName.ValueText == "inheritdoc"
+        ) == true;
 
     /// <summary>Reads prose from a matching XML parameter carrier.</summary>
     internal static string GetParamText(MemberDeclarationSyntax member, string name)
     {
-        XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(candidate =>
-            candidate.StartTag.Name.LocalName.ValueText == "param"
-            && candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
+        XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(
+            candidate =>
+                candidate.StartTag.Name.LocalName.ValueText == "param"
+                &&
+                    candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(
+                        attribute => attribute.Identifier.Identifier.ValueText == name
+                    )
+        );
+
         return element is null ? "" : XmlProse(element.ToFullString());
     }
 
     /// <summary>Reads XML content from a matching parameter carrier.</summary>
     internal static string GetParamContent(MemberDeclarationSyntax member, string name)
     {
-        XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(candidate =>
-            candidate.StartTag.Name.LocalName.ValueText == "param"
-            && candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(attribute => attribute.Identifier.Identifier.ValueText == name));
+        XmlElementSyntax? element = Documentation(member)?.DescendantNodes().OfType<XmlElementSyntax>().FirstOrDefault(
+            candidate =>
+                candidate.StartTag.Name.LocalName.ValueText == "param"
+                &&
+                    candidate.StartTag.Attributes.OfType<XmlNameAttributeSyntax>().Any(
+                        attribute => attribute.Identifier.Identifier.ValueText == name
+                    )
+        );
 
         if (element is null)
         {
@@ -52,7 +65,11 @@ internal static class DocumentationSubjects
 
         try
         {
-            return Regex.Replace(XElement.Parse(element.ToFullString()).ToString(SaveOptions.DisableFormatting), @"\s+", " ").Trim();
+            return Regex.Replace(
+                XElement.Parse(element.ToFullString()).ToString(SaveOptions.DisableFormatting),
+                @"\s+",
+                " "
+            ).Trim();
         }
         catch (System.Xml.XmlException)
         {
@@ -70,7 +87,9 @@ internal static class DocumentationSubjects
                 continue;
             }
 
-            foreach (XmlElementSyntax summary in documentation.DescendantNodes().OfType<XmlElementSyntax>().Where(element => element.StartTag.Name.LocalName.ValueText == "summary"))
+            foreach (XmlElementSyntax summary in documentation.DescendantNodes().OfType<XmlElementSyntax>().Where(
+                element => element.StartTag.Name.LocalName.ValueText == "summary"
+            ))
             {
                 try
                 {
@@ -82,6 +101,7 @@ internal static class DocumentationSubjects
                 }
             }
         }
+
         return "";
     }
 
@@ -95,11 +115,17 @@ internal static class DocumentationSubjects
                 continue;
             }
 
-            foreach (XmlElementSyntax summary in documentation.DescendantNodes().OfType<XmlElementSyntax>().Where(element => element.StartTag.Name.LocalName.ValueText == "summary"))
+            foreach (XmlElementSyntax summary in documentation.DescendantNodes().OfType<XmlElementSyntax>().Where(
+                element => element.StartTag.Name.LocalName.ValueText == "summary"
+            ))
             {
                 try
                 {
-                    return Regex.Replace(XElement.Parse(summary.ToFullString()).ToString(SaveOptions.DisableFormatting), @"\s+", " ").Trim();
+                    return Regex.Replace(
+                        XElement.Parse(summary.ToFullString()).ToString(SaveOptions.DisableFormatting),
+                        @"\s+",
+                        " "
+                    ).Trim();
                 }
                 catch (System.Xml.XmlException)
                 {
@@ -107,6 +133,7 @@ internal static class DocumentationSubjects
                 }
             }
         }
+
         return "";
     }
 

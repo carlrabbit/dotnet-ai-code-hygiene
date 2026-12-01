@@ -1,5 +1,3 @@
-using DotNetAiCodeHygiene.Cli;
-
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
 [Category("Unit")]
@@ -36,8 +34,12 @@ public sealed class ReleaseVersionTests
     {
         ReleaseVersion current = Parse("0.13.0-preview.0");
 
-        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.13.0"))).IsEqualTo(ReleaseUpdateDecision.PreviewInstallation);
-        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.14.0"))).IsEqualTo(ReleaseUpdateDecision.PreviewInstallation);
+        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.13.0"))).IsEqualTo(
+            ReleaseUpdateDecision.PreviewInstallation
+        );
+        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.14.0"))).IsEqualTo(
+            ReleaseUpdateDecision.PreviewInstallation
+        );
     }
 
     [Test]
@@ -45,21 +47,31 @@ public sealed class ReleaseVersionTests
     {
         ReleaseVersion current = Parse("0.12.0");
 
-        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.13.0"))).IsEqualTo(ReleaseUpdateDecision.StableUpdateAvailable);
+        await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.13.0"))).IsEqualTo(
+            ReleaseUpdateDecision.StableUpdateAvailable
+        );
         await Assert.That(ReleaseUpdatePolicy.Decide(current, Parse("0.12.0"))).IsEqualTo(ReleaseUpdateDecision.Current);
-        await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.13.0"), Parse("0.12.0"))).IsEqualTo(ReleaseUpdateDecision.NewerThanConfiguredStable);
-        await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.13.0"), Parse("0.13.0"))).IsEqualTo(ReleaseUpdateDecision.Current);
+        await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.13.0"), Parse("0.12.0"))).IsEqualTo(
+            ReleaseUpdateDecision.NewerThanConfiguredStable
+        );
+        await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.13.0"), Parse("0.13.0"))).IsEqualTo(
+            ReleaseUpdateDecision.Current
+        );
     }
 
     [Test]
     public async Task PrereleaseDiscoveryResultIsNeverAStableUpdate()
-    {
-        await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.12.0"), Parse("0.13.0-preview.20261129151900"))).IsEqualTo(ReleaseUpdateDecision.PrereleaseCandidateIgnored);
-    }
+=> await Assert.That(ReleaseUpdatePolicy.Decide(Parse("0.12.0"), Parse("0.13.0-preview.20261129151900"))).IsEqualTo(
+    ReleaseUpdateDecision.PrereleaseCandidateIgnored
+);
 
     private static ReleaseVersion Parse(string text)
     {
-        if (!ReleaseVersion.TryParse(text, out ReleaseVersion? version)) { throw new InvalidOperationException($"Test fixture '{text}' is not a SemVer release version."); }
+        if (!ReleaseVersion.TryParse(text, out ReleaseVersion? version))
+        {
+            throw new InvalidOperationException($"Test fixture '{text}' is not a SemVer release version.");
+        }
+
         return version;
     }
 

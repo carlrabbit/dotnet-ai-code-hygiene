@@ -1,6 +1,3 @@
-using DotNetAiCodeHygiene.Core;
-using TUnit.Core;
-
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
@@ -14,11 +11,18 @@ public sealed class RewriteEngineRoutingUnitTests
     public async Task UnsupportedExplicitFileIsRejectedBeforeAnyFormatterRuns()
     {
         string root = ControlledDependencies.CreateRepository("hygiene-rewrite-routing");
+
         try
         {
-            ProductException error = Assert.Throws<ProductException>(() => new RewriteEngine(root).Rewrite("normalize", ["--changed"]));
+            ProductException error = Assert.Throws<ProductException>(
+                () => new RewriteEngine(root).Rewrite("normalize", ["--changed"])
+            );
+
             await Assert.That(error.Message).IsEqualTo("Target does not exist: --changed");
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
 }
