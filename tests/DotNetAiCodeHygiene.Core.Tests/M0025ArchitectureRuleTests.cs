@@ -6,6 +6,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 public sealed class M0025ArchitectureRuleTests
 {
     [Test]
+    [Category("Unit")]
     public async Task ArchitectureRulesDiscoverTheirMechanicalSignalsIndependently()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-architecture-" + Guid.NewGuid().ToString("N"));
@@ -19,14 +20,17 @@ public sealed class M0025ArchitectureRuleTests
             await File.WriteAllTextAsync(Path.Combine(provider, "Service.cs"), "namespace Provider; public interface IService { string Get(); } public sealed class Service : IService { public string Get() => \"ok\"; }");
             await File.WriteAllTextAsync(Path.Combine(consumer, "Consumer.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Provider\\Provider.csproj\" /></ItemGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(consumer, "Fixture.cs"), Fixture);
+            var graph = ControlledProjectGraph.Dependencies(
+                new ControlledProject(Path.Combine(provider, "Provider.csproj"), [Path.Combine(provider, "Service.cs")], [], []),
+                new ControlledProject(Path.Combine(consumer, "Consumer.csproj"), [Path.Combine(consumer, "Fixture.cs")], [Path.Combine(provider, "Provider.csproj")], []));
 
-            IReadOnlyList<ReviewSubject> abstractions = GetPopulation(repository, new AbstractionNecessityReviewRuleModule());
-            IReadOnlyList<ReviewSubject> forwarding = GetPopulation(repository, new IndirectionValueReviewRuleModule());
-            IReadOnlyList<ReviewSubject> cohesion = GetPopulation(repository, new ResponsibilityCohesionReviewRuleModule());
-            IReadOnlyList<ReviewSubject> boundaries = GetPopulation(repository, new BoundaryOwnershipReviewRuleModule());
-            IReadOnlyList<ReviewSubject> authority = GetPopulation(repository, new AuthorityUniquenessReviewRuleModule());
-            IReadOnlyList<ReviewSubject> lifetimes = GetPopulation(repository, new LifecycleBindingReviewRuleModule());
-            IReadOnlyList<ReviewSubject> mechanisms = GetPopulation(repository, new MechanismExplicitnessReviewRuleModule());
+            IReadOnlyList<ReviewSubject> abstractions = GetPopulation(repository, new AbstractionNecessityReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> forwarding = GetPopulation(repository, new IndirectionValueReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> cohesion = GetPopulation(repository, new ResponsibilityCohesionReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> boundaries = GetPopulation(repository, new BoundaryOwnershipReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> authority = GetPopulation(repository, new AuthorityUniquenessReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> lifetimes = GetPopulation(repository, new LifecycleBindingReviewRuleModule(), graph);
+            IReadOnlyList<ReviewSubject> mechanisms = GetPopulation(repository, new MechanismExplicitnessReviewRuleModule(), graph);
 
             await Assert.That(abstractions.Any(x => x.Item.Symbol.Contains("IStore", StringComparison.Ordinal))).IsTrue();
             await Assert.That(abstractions.Any(x => x.Item.Symbol.Contains("CreateStore", StringComparison.Ordinal))).IsTrue();
@@ -76,6 +80,7 @@ public sealed class M0025ArchitectureRuleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task PartialAbstractionKeepsTheChangedDeclarationAndOneSymbolDecision()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-partials-" + Guid.NewGuid().ToString("N"));
@@ -86,7 +91,7 @@ public sealed class M0025ArchitectureRuleTests
             await File.WriteAllTextAsync(Path.Combine(repository, "PartA.cs"), "public partial interface IPart<T> { void First(); }\npublic partial class Outer<T> { public interface IInner<U> { } }\n");
             string later = "public partial interface IPart<T> { void Later(); }\npublic partial interface ISame { void First(); }\npublic partial interface ISame { void Later(); }\npublic sealed class Implementation : IPart<int>, ISame { public void First() { } public void Later() { } }\npublic sealed class NestedImplementation : Outer<int>.IInner<string> { }\n";
             await File.WriteAllTextAsync(Path.Combine(repository, "PartB.cs"), later);
-            using var session = new RepositorySession(repository);
+            using var session = new RepositorySession(repository, ControlledDependencies.UnbornCleanRepository());
             Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
             int laterLine = Array.FindIndex(later.Split('\n'), line => line.Contains("void Later", StringComparison.Ordinal)) + 1;
             int sameLaterLine = Array.FindIndex(later.Split('\n'), line => line.Contains("ISame { void Later", StringComparison.Ordinal)) + 1;
@@ -112,6 +117,7 @@ public sealed class M0025ArchitectureRuleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task PartialResponsibilitiesAggregatePerProjectAndKeepTheChangedReportingPart()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-partial-responsibility-" + Guid.NewGuid().ToString("N"));
@@ -126,7 +132,7 @@ public sealed class M0025ArchitectureRuleTests
             string changedPart = "namespace Shared; public partial class Worker<T> { public void Run() { } }\n";
             await File.WriteAllTextAsync(Path.Combine(repository, "ProjectA", "PartB.cs"), changedPart);
             await File.WriteAllTextAsync(Path.Combine(repository, "ProjectB", "Worker.cs"), "namespace Shared; public partial class Worker<T> { private int _state; public void Run() { } }\n");
-            using var session = new RepositorySession(repository);
+            using var session = new RepositorySession(repository, ControlledDependencies.UnbornCleanRepository());
             Document[] documents = session.Projects.SelectMany(projectContext => projectContext.Documents).ToArray();
             const string changedPath = "ProjectA/PartB.cs";
             var gate = new GateSelectionContext("partial-responsibility-gate", "changed", new HashSet<string>([changedPath], StringComparer.Ordinal),
@@ -146,6 +152,7 @@ public sealed class M0025ArchitectureRuleTests
     }
 
     [Test]
+    [Category("Unit")]
     public async Task ClosedAndZeroWorkGatesSkipRelationshipEnrichmentUntilWorkIsSelected()
     {
         string repository = Path.Combine(Path.GetTempPath(), "hygiene-m0025-lazy-" + Guid.NewGuid().ToString("N"));
@@ -154,7 +161,7 @@ public sealed class M0025ArchitectureRuleTests
         {
             await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repository, "Fixture.cs"), "public interface IWork { void Run(); } public sealed class Work : IWork { public void Run() { } }\n");
-            using var session = new RepositorySession(repository);
+            using var session = new RepositorySession(repository, ControlledDependencies.UnbornCleanRepository());
             Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
             var closed = new RuleContext(session, documents);
             IReadOnlyList<RuleModuleExecution> closedRun = new RuleModuleRunner([new AbstractionNecessityReviewRuleModule()]).Run(closed, new HashSet<string>());
@@ -197,9 +204,9 @@ public sealed class M0025ArchitectureRuleTests
         finally { Directory.Delete(repository, recursive: true); }
     }
 
-    private static IReadOnlyList<ReviewSubject> GetPopulation(string repository, ISemanticReviewRuleModule module)
+    private static IReadOnlyList<ReviewSubject> GetPopulation(string repository, ISemanticReviewRuleModule module, HygieneDependencies? dependencies = null)
     {
-        using var session = new RepositorySession(repository);
+        using var session = new RepositorySession(repository, dependencies ?? ControlledDependencies.UnbornCleanRepository());
         Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
         return module.Evaluate(new RuleContext(session, documents)).ReviewSubjects;
     }

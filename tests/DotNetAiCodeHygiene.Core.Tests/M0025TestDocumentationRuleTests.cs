@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
+[Category("Unit")]
 public sealed class M0025TestDocumentationRuleTests
 {
     [Test]
@@ -20,8 +21,11 @@ public sealed class M0025TestDocumentationRuleTests
             string productionPath = Path.Combine(repository, "Production", "Product.cs");
             await File.WriteAllTextAsync(productionPath, production);
             await File.WriteAllTextAsync(Path.Combine(repository, "Tests", "ProductTests.cs"), tests);
+            var graph = ControlledProjectGraph.Dependencies(
+                new ControlledProject(Path.Combine(repository, "Production", "Production.csproj"), [Path.Combine(repository, "Production", "Product.cs")], [], []),
+                new ControlledProject(Path.Combine(repository, "Tests", "Tests.csproj"), [Path.Combine(repository, "Tests", "ProductTests.cs")], [Path.Combine(repository, "Production", "Production.csproj")], []));
 
-            using var session = new RepositorySession(repository);
+            using var session = new RepositorySession(repository, graph);
             Document[] documents = session.Projects.SelectMany(project => project.Documents).ToArray();
             string relativeProduction = "Production/Product.cs";
             int methodLine = Array.FindIndex(production.Split('\n'), line => line.Contains("ChangedBehavior", StringComparison.Ordinal)) + 1;

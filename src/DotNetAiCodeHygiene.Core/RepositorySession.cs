@@ -12,19 +12,30 @@ namespace DotNetAiCodeHygiene.Core;
 /// <summary>Command-scoped owner for repository targets and shared Roslyn project context.</summary>
 internal sealed class RepositorySession : IDisposable
 {
-    private readonly Lazy<MSBuildWorkspace> workspace;
+    private readonly Lazy<Workspace> workspace;
     private readonly Lazy<Project[]> projects;
     private readonly ConcurrentDictionary<ProjectId, Lazy<Compilation>> compilations = new();
     private readonly ConcurrentDictionary<object, Lazy<object>> facts = new();
     private readonly ConcurrentDictionary<object, int> factComputations = new();
+    private readonly RepositoryBoundary repository;
+    private readonly ProjectAcquisition acquisition;
 
 /// <inheritdoc/>
-    internal RepositorySession(string root)
+    internal RepositorySession(string root) : this(root, HygieneDependencies.Production) { }
+
+    /// <summary>Creates a command-scoped session whose Git facts and Roslyn projects come from the supplied dependencies.</summary>
+    internal RepositorySession(string root, HygieneDependencies dependencies)
     {
         Root = Path.GetFullPath(root);
-        workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
+        Dependencies = dependencies;
+        repository = dependencies.RepositoryFor(Root);
+        acquisition = dependencies.Projects;
+        workspace = new Lazy<Workspace>(acquisition.CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
     }
+
+    /// <summary>External dependencies for every operation in this command scope, including SDK evaluation.</summary>
+    internal HygieneDependencies Dependencies { get; }
 
 /// <inheritdoc/>
     internal static string FindRoot(string? cwd)
@@ -42,7 +53,7 @@ internal sealed class RepositorySession : IDisposable
 /// <inheritdoc/>
     internal string Root { get; }
 /// <inheritdoc/>
-    internal MSBuildWorkspace Workspace => workspace.Value;
+    internal Workspace Workspace => workspace.Value;
 /// <inheritdoc/>
     internal IReadOnlyList<Project> Projects => projects.Value;
 /// <inheritdoc/>
@@ -196,24 +207,24 @@ internal sealed class RepositorySession : IDisposable
     {
         var result = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         string reference = baseRef is not null ? MergeBase(baseRef) : HeadId();
+        IReadOnlyList<RepositoryPathStatus> status = paths.Length > 0 ? RepositoryStatus() : [];
         foreach (string relative in paths)
         {
             string full = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
             var lines = new HashSet<int>();
-            bool untracked = Git("status", "--porcelain", "--", relative).Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(x => x.StartsWith("??", StringComparison.Ordinal));
+            bool untracked = status.Any(entry => entry.IsUntracked && entry.Path == relative);
             if (untracked || reference == "UNBORN")
             {
                 lines.UnionWith(Enumerable.Range(1, File.ReadAllLines(full).Length));
             }
             else
             {
-                string diff = Git("diff", "--no-ext-diff", "--unified=0", reference, "--", relative);
                 SourceText? sourceText = null;
                 SyntaxNode? syntaxRoot = null;
-                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(diff, "(?m)^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@"))
+                foreach (ChangedHunk hunk in repository.Hunks(reference, relative))
                 {
-                    int start = int.Parse(match.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
-                    int count = match.Groups[4].Success ? int.Parse(match.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture) : 1;
+                    int start = hunk.NewStart;
+                    int count = hunk.NewCount;
                     for (int line = start; line < start + count; line++) { lines.Add(line); }
                     if (count != 0) { continue; }
 
@@ -223,10 +234,9 @@ internal sealed class RepositorySession : IDisposable
                     // types or at EOF must not make its neighbor look changed.
                     sourceText ??= SourceText.From(File.ReadAllText(full));
                     syntaxRoot ??= CSharpSyntaxTree.ParseText(sourceText).GetRoot();
-                    int newStart = int.Parse(match.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
-                    int position = newStart == 0
+                    int position = start == 0
                         ? 0
-                        : sourceText.Lines[Math.Min(newStart - 1, sourceText.Lines.Count - 1)].EndIncludingLineBreak;
+                        : sourceText.Lines[Math.Min(start - 1, sourceText.Lines.Count - 1)].EndIncludingLineBreak;
                     if (position > 0 && position < sourceText.Length && syntaxRoot.DescendantNodes().OfType<TypeDeclarationSyntax>()
                         .Any(declaration => declaration.SpanStart < position && position < declaration.Span.End))
                     {
@@ -239,17 +249,22 @@ internal sealed class RepositorySession : IDisposable
         return result;
     }
 
-    internal string HeadId()
+    private IReadOnlyList<RepositoryPathStatus> RepositoryStatus()
     {
-        try { return Git("rev-parse", "--verify", "HEAD").Trim(); }
-        catch (IOException e) when (e.Message.Contains("Needed a single revision", StringComparison.Ordinal) || e.Message.Contains("unknown revision", StringComparison.Ordinal)) { return "UNBORN"; }
+        try { return repository.Status(); }
         catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
     }
+
+    internal string HeadId()
+    {
+        try { return repository.Head(); }
+        catch (Exception e) when (e is Win32Exception or IOException) { throw new EnvironmentException("Git is unavailable."); }
+    }
+
     internal string MergeBase(string reference)
     {
         if (string.IsNullOrWhiteSpace(reference)) { throw new ArgumentException("--base requires a Git ref."); }
-        try { return Git("merge-base", reference, "HEAD").Trim(); }
-        catch (IOException) { throw new ProductException($"Git ref '{reference}' is invalid or has no merge base with HEAD."); }
+        return repository.MergeBase(reference);
     }
 
     private IEnumerable<string> GitChanged(string? baseRef = null)
@@ -257,41 +272,21 @@ internal sealed class RepositorySession : IDisposable
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (baseRef is null)
         {
-            string[] entries = Git("status", "--porcelain", "-z", "--untracked-files=all").Split('\0', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < entries.Length; i++)
+            foreach (RepositoryPathStatus entry in RepositoryStatus().Where(entry => !entry.IsDeleted))
             {
-                string entry = entries[i];
-                if (entry.Length < 4 || entry.StartsWith(" D", StringComparison.Ordinal) || entry.StartsWith("D ", StringComparison.Ordinal)) { continue; }
-                string relative = entry[3..];
-                if (entry.StartsWith("R", StringComparison.Ordinal) || entry.StartsWith("C", StringComparison.Ordinal)) { i++; }
-                paths.Add(Path.GetFullPath(Path.Combine(Root, relative)));
+                paths.Add(Path.GetFullPath(Path.Combine(Root, entry.Path)));
             }
         }
         else
         {
             string merge = MergeBase(baseRef);
-            foreach (string path in Git("diff", "--name-only", "--no-renames", "--diff-filter=ACMRTUXB", "-z", merge, "--").Split('\0', StringSplitOptions.RemoveEmptyEntries))
-            { paths.Add(Path.GetFullPath(Path.Combine(Root, path))); }
+            foreach (string path in repository.PathsChangedSince(merge))
+            {
+                paths.Add(Path.GetFullPath(Path.Combine(Root, path)));
+            }
             foreach (string path in GitChanged()) { paths.Add(path); }
         }
         return paths.Where(File.Exists).Order(StringComparer.Ordinal);
-    }
-
-    private string Git(params string[] arguments)
-    {
-        var psi = new System.Diagnostics.ProcessStartInfo("git") { WorkingDirectory = Root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string argument in arguments) { psi.ArgumentList.Add(argument); }
-        using var process = System.Diagnostics.Process.Start(psi) ?? throw new IOException();
-        Task<string> outputTask = process.StandardOutput.ReadToEndAsync(); Task<string> errorTask = process.StandardError.ReadToEndAsync(); process.WaitForExit();
-        Task.WaitAll(outputTask, errorTask); string output = outputTask.Result; string error = errorTask.Result;
-        if (process.ExitCode != 0) { throw new IOException(error); }
-        return output;
-    }
-
-    private MSBuildWorkspace CreateWorkspace()
-    {
-        RoslynWorkspaceRegistration.EnsureRegistered();
-        return MSBuildWorkspace.Create(new Dictionary<string, string> { ["DesignTimeBuild"] = "true" });
     }
 
     private Project[] LoadProjects()
@@ -315,7 +310,7 @@ internal sealed class RepositorySession : IDisposable
                     }
 
                     Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
-                    Project loaded = existing ?? Workspace.OpenProjectAsync(path).GetAwaiter().GetResult();
+                    Project loaded = existing ?? acquisition.OpenProject(Workspace, path);
                     loadedProjects.Add(Workspace.CurrentSolution.GetProject(loaded.Id)!);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)

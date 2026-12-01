@@ -213,6 +213,27 @@ Project aliases are derived from the release registry (`eng/release/registry.psd
 
 A focused selection proves only the tests it ran and is never complete-suite evidence. Release preparation runs the same test-execution mechanism over every registered test project and the shared AgentSkills suite, unfiltered, after its fresh solution build.
 
+### Hygiene test ownership and categories (M0036)
+
+Hygiene tests carry one primary native TUnit category: `[Category("Unit")]`, `[Category("Interop")]`, `[Category("Gate")]`, or `[Category("Stress")]` with `[Explicit]`. A homogeneous class may declare its category at class level; otherwise each method declares its own.
+
+- **Unit** runs product logic on controlled external outcomes. `ControlledDependencies` (Core.Tests, linked into Cli.Tests) scripts the Git outcomes a fixture needs, fails any unscripted Git command or SDK evaluation, and supplies real in-memory Roslyn projects whose analyzer-config documents come from the fixture's `.editorconfig` files. Unit tests do not start a process.
+- **Interop** runs one real fixture per expensive boundary. `GitInteropTests` uses one disposable repository (base, diverged feature and main-only commits, staged, working-tree, untracked, deleted, renamed and spaced paths) with the real Git adapter, a checkpoint reread after real index and HEAD changes, and `check-ignore` semantics; no SDK. `SdkInteropTests` uses one shared SDK repository with two projects (a project reference, conditional symbol, Compile Remove, nested EditorConfig, Debug and Release imported properties, defining sources, central package and path-analyzer items, excluded source and above-root exclusion), built once per process and never mutated. `CliNormalizationInteropTests` runs exactly one real Autoformat normalize pass on one small committed SDK project. `GateTests` runs one built CLI check against a committed repository.
+- **Gate** is the one representative composed path: `GateTests` runs the built Hygiene CLI as a process against a committed SDK repository and checks JSON output, exit status and that source, HEAD and status are unchanged.
+- **Stress** is explicit only; see "Stress and scale verification" below.
+
+Selectors for the Hygiene wrapper:
+
+```powershell
+./eng/hygiene/validate.ps1 -Category Unit
+./eng/hygiene/validate.ps1 -Project Core -Category Interop
+./eng/hygiene/validate.ps1 -Project Cli -Category Gate
+```
+
+`-Category` is mutually exclusive with `-Class` and `-Method`. An unfiltered run includes every routine category and excludes Stress. A category selection fails when it runs zero tests overall, or when a project named with `-Project` runs zero tests; a project without matching tests is acceptable inside an overall selection. Stress runs only when its class is named explicitly (`-Project Core -Class ExhaustiveAuditStressTests`). The category filter is applied by the pinned runner's native tree-node filter, and the test assembly is resolved from the evaluated build output (`TargetPath`), not by picking the newest matching DLL.
+
+Test model (M0036, amendment A1). Unit tests run product logic on controlled external boundaries and never start Git, an SDK evaluation, a formatter or a `dotnet` process; any unscripted call fails the test. Repository facts are declared per scenario by `ScriptedRepository`, and SDK evaluation is supplied by `ControlledDependencies`. Roslyn projects are built from an explicit description by `ControlledProjectGraph` (project identities, real source and analyzer-configuration documents, project references, preprocessor symbols, nullable setting and a named reference set). `ControlledReferences` loads a small framework reference set, or the ASP.NET Core set for fixtures that declare `FrameworkReference Microsoft.AspNetCore.App`, for the controlled project's target framework (`net11.0` by default), from the newest installed reference-pack version that provides that framework in every required pack under the dotnet installation hosting the running SDK and runtime. It is loaded once per process and fails closed when no installed pack provides the framework; the runtime's own version is not assumed to match. Unit families: `LifecycleTests`, `GateLocalReviewTests`, `GateScriptedTests`, `M0005EvidenceTests`, `GitBoundaryUnitTests`, the Roslyn, modernization and M0025 checks (including the cross-project relationship checks with a missing-reference negative edge), `M0025BehaviorRuleTests`, every Cli workflow family, `CliFormatterForwardingUnitTests`, `CliUpdatePolicyUnitTests` and `RewriteEngineRoutingUnitTests`. Gate: `GateTests`. Stress: `ExhaustiveAuditStressTests` (explicit only).
+
 Historical (M0020): the pinned 0.9.0 previous-version package was immutable test input; it is not part of the current ordinary aggregate. Its optional cache is outside the repository and is keyed by pinned commit/tree, exact SDK version, package ID and version; a sidecar records and rechecks its SHA-256. Reuse requires this identity and content verification. Missing, malformed or changed cache evidence triggers clean worktree reconstruction. Release candidates are not development validation records: since M0035 they are produced only by `./eng/release.ps1` and are kept under `artifacts/release/candidates`. Consumer repositories, feeds, package installs and caches remain isolated per consumer stage.
 
 The M0013 and M0015 research entrypoints under `eng/` are investigative tools, not part of the ordinary Core/CLI test projects or the canonical M0020 stage list. Do not run historical simulations as default regression or release validation; preserve the independent research records and execute a simulation only when an active task asks for it.
@@ -244,11 +265,11 @@ The only supported public command namespace is `dotnet hygiene`, packaged with `
 
 M0019 adds an independent read-only audit path. Run its focused checks through the authoritative selectors (see Validation workflow; `-Help` lists the options):
 
-- `.\eng\hygiene\validate.ps1 -Project Core -Class GateLocalReviewTests -Method ExhaustiveAuditBypassesNormalSampleAndAcceptedObservationWithoutPublishingNormalState`
+- `.\eng\hygiene\validate.ps1 -Project Core -Class GateScriptedTests -Method ExhaustiveAuditBypassesNormalSampleAndAcceptedObservationWithoutPublishingNormalState`
 - `.\eng\hygiene\validate.ps1 -Project Core -Class GateLocalReviewTests -Method AuditDeterministicCoverageSeparatesFindingsApproximationAndDisabledZeroPopulation`
-- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliProcessTests -Method ExhaustiveAuditRequiresAttestationResumesJudgmentsAndPreservesNormalState`
-- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliProcessTests -Method ExhaustiveAuditStopsWithoutAcceptedBaselineAndLeavesDestinationAbsent`
-- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliProcessTests -Method ExhaustiveAuditResumeUsesRecordedRepositoryIdentityAcrossRepositories`
+- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliWorkflowUnitTests -Method ExhaustiveAuditRequiresAttestationResumesJudgmentsAndPreservesNormalState`
+- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliWorkflowUnitTests -Method ExhaustiveAuditStopsWithoutAcceptedBaselineAndLeavesDestinationAbsent`
+- `.\eng\hygiene\validate.ps1 -Project Cli -Class CliWorkflowUnitTests -Method ExhaustiveAuditResumeUsesRecordedRepositoryIdentityAcrossRepositories`
 
 The 50,000-obligation scale check is an explicit Stress scenario, not a routine test; see the next section. These focused commands prove only the selected tests and create no receipts. Do not run the unrelated historical release matrix solely for M0019.
 

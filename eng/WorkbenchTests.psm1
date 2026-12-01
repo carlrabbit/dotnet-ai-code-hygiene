@@ -9,6 +9,9 @@ Import-Module (Join-Path $PSScriptRoot 'release/ReleaseCommon.psm1')
 
 $script:ClassSelectorPattern = '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$'
 $script:IdentifierPattern = '^[A-Za-z_][A-Za-z0-9_]*$'
+# Routine ownership categories (native [Category] values on Hygiene test classes). Stress remains explicit-only and is
+# selected by class/method, never by category.
+$script:RoutineCategories = @('Unit', 'Interop', 'Gate')
 
 function Get-WorkbenchTestProjectAlias {
     [CmdletBinding()] param([Parameter(Mandatory)][string] $Project)
@@ -23,7 +26,16 @@ function Get-WorkbenchTreeNodeFilter {
     matches any namespace; a namespace-qualified name pins the namespace. Wildcards and expressions are rejected.
     #>
     [CmdletBinding()]
-    param([string] $Class, [string] $Method)
+    param([string] $Class, [string] $Method, [string] $Category)
+    if (-not [string]::IsNullOrEmpty($Category)) {
+        if (-not [string]::IsNullOrEmpty($Class) -or -not [string]::IsNullOrEmpty($Method)) {
+            throw '-Category is mutually exclusive with -Class and -Method.'
+        }
+        if ($script:RoutineCategories -cnotcontains $Category) {
+            throw "Category '$Category' is not a routine category. Choose one of: $($script:RoutineCategories -join ', ')."
+        }
+        return "/*/*/*/*[Category=$Category]"
+    }
     if ([string]::IsNullOrEmpty($Class)) {
         if (-not [string]::IsNullOrEmpty($Method)) { throw '-Method requires -Class.' }
         return $null
@@ -40,26 +52,35 @@ function Get-WorkbenchTreeNodeFilter {
     "/*/$namespace/$($segments[-1])/$leaf"
 }
 
+function Get-WorkbenchTestAssemblyPath {
+    <#
+    Returns the test assembly the SDK built for this project's evaluated configuration (MSBuild TargetPath). Does not
+    build; the caller has built the same project with the same global arguments.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $ProjectPath, [string[]] $GlobalArguments = @())
+    $arguments = @('msbuild', $ProjectPath, '-nologo', '-getProperty:TargetPath', '-p:Configuration=Release') + @($GlobalArguments)
+    $output = @(& dotnet @arguments 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "Could not evaluate TargetPath for $ProjectPath (exit code $LASTEXITCODE)." }
+    $path = ($output | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1).Trim()
+    if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "The evaluated TargetPath '$path' for $ProjectPath is not a built assembly; build the project before discovery."
+    }
+    $path
+}
+
 function Get-WorkbenchDiscoveredTests {
     <#
     Asks the pinned runner which tests a built test project contains (dotnet test --list-tests json). Nothing is executed.
     Returns namespace, class and method identity from the runner's own discovery; no source scanning or custom catalog.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Project, [string[]] $GlobalArguments = @(), [switch] $NoBuild)
-    # Discovery reads the built test assembly. The SDK's aggregated listing omits class identity, so the assembly is queried
-    # directly; it is built first unless the caller guarantees the existing build (release, -NoBuild).
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Project, [string[]] $GlobalArguments = @())
+    # Discovery reads the test assembly that the caller has already built. The assembly path is the project's evaluated
+    # TargetPath for the same configuration and properties, not the newest matching file on disk.
     $projectPath = Join-Path $Root $Project
-    if (-not $NoBuild) {
-        $buildOutput = @(& dotnet build $projectPath -c Release @GlobalArguments 2>&1 | ForEach-Object { "$_" })
-        if ($LASTEXITCODE -ne 0) { $buildOutput | ForEach-Object { Write-Output $_ }; throw "Build of $Project failed with exit code $LASTEXITCODE; discovery is not evidence." }
-    }
-    $projectDirectory = Split-Path -Parent $projectPath
-    $assemblyName = [IO.Path]::GetFileNameWithoutExtension($projectPath)
-    $assembly = Get-ChildItem -LiteralPath (Join-Path $projectDirectory 'bin/Release') -Filter "$assemblyName.dll" -Recurse -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (-not $assembly) { throw "No built test assembly for $Project was found for discovery." }
-    $lines = @(& dotnet $assembly.FullName --list-tests json 2>&1 | ForEach-Object { "$_" })
+    $assemblyPath = Get-WorkbenchTestAssemblyPath -ProjectPath $projectPath -GlobalArguments $GlobalArguments
+    $lines = @(& dotnet $assemblyPath --list-tests json 2>&1 | ForEach-Object { "$_" })
     $exit = $LASTEXITCODE
     if ($exit -ne 0) { throw "Test discovery for $Project failed with exit code $exit." }
     # The JSON document is the block delimited by a line holding only '{' and the last line holding only '}'.
@@ -86,11 +107,10 @@ function Resolve-WorkbenchTreeNodeFilter {
         [Parameter(Mandatory)][string] $Project,
         [Parameter(Mandatory)][string] $Class,
         [string] $Method,
-        [string[]] $GlobalArguments = @(),
-        [switch] $NoBuild
+        [string[]] $GlobalArguments = @()
     )
     $syntax = Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method
-    $tests = Get-WorkbenchDiscoveredTests -Root $Root -Project $Project -GlobalArguments $GlobalArguments -NoBuild:$NoBuild
+    $tests = Get-WorkbenchDiscoveredTests -Root $Root -Project $Project -GlobalArguments $GlobalArguments
     $segments = @($Class.Split('.'))
     $typeName = $segments[-1]
     if ($segments.Count -eq 1) {
@@ -127,35 +147,47 @@ function Invoke-WorkbenchTestProject {
         [Parameter(Mandatory)][string] $Project,
         [string] $Class,
         [string] $Method,
+        [string] $Category,
         [switch] $NoBuild,
+        [switch] $AllowNoMatch,
         [string[]] $GlobalArguments = @()
     )
-    $filter = if (-not [string]::IsNullOrEmpty($Class)) {
-        Resolve-WorkbenchTreeNodeFilter -Root $Root -Project $Project -Class $Class -Method $Method -GlobalArguments $GlobalArguments -NoBuild:$NoBuild
+    # One build per invocation: discovery and execution both use this build (--no-build), never a second compile.
+    $projectPath = Join-Path $Root $Project
+    if (-not $NoBuild) {
+        $buildOutput = @(& dotnet build $projectPath -c Release @GlobalArguments 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 0) { $buildOutput | ForEach-Object { Write-Host $_ }; throw "Build of $Project failed with exit code $LASTEXITCODE; tests are not evidence." }
     }
-    else { Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method }
-    $arguments = @('test', (Join-Path $Root $Project), '-c', 'Release')
-    if ($NoBuild) { $arguments += '--no-build' }
+    $filter = if (-not [string]::IsNullOrEmpty($Class)) {
+        Resolve-WorkbenchTreeNodeFilter -Root $Root -Project $Project -Class $Class -Method $Method -GlobalArguments $GlobalArguments
+    }
+    else { Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method -Category $Category }
+    $arguments = @('test', $projectPath, '-c', 'Release', '--no-build')
     $arguments += @($GlobalArguments)
     if ($filter) { $arguments += @('--treenode-filter', $filter) }
     $scope = if ($filter) { "selection $filter" } else { 'complete project' }
-    Write-Output "Starting $Project ($scope)"
+    Write-Host "Starting $Project ($scope)"
     # Stream runner output as it is produced; the captured copy is only for the summary checks below.
     $captured = [Collections.Generic.List[string]]::new()
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    & dotnet @arguments 2>&1 | ForEach-Object { $line = "$_"; $captured.Add($line); Write-Output $line }
+    & dotnet @arguments 2>&1 | ForEach-Object { $line = "$_"; $captured.Add($line); Write-Host $line }
     $exit = $LASTEXITCODE
     $timer.Stop()
-    Write-Output ("Finished $Project ($scope) in {0:N1}s with exit code {1}" -f $timer.Elapsed.TotalSeconds, $exit)
+    Write-Host ("Finished $Project ($scope) in {0:N1}s with exit code {1}" -f $timer.Elapsed.TotalSeconds, $exit)
     $lines = $captured
-    # Runner exit 8 means the selection matched no tests; report that instead of a generic failure.
-    if ($exit -eq 8) { throw "No tests matched '$(if ($filter) { $filter } else { 'complete project' })' in $Project; the selection is not evidence." }
+    # Runner exit 8 means the selection matched no tests. A category may legitimately be absent from one project; the
+    # caller decides whether the overall selection is empty. Any other selection reports that as failure.
+    if ($exit -eq 8) {
+        if ($AllowNoMatch) { return [pscustomobject]@{ Project = $Project; Scope = $scope; Executed = 0 } }
+        throw "No tests matched '$(if ($filter) { $filter } else { 'complete project' })' in $Project; the selection is not evidence."
+    }
     if ($exit -ne 0) { throw "Tests for $Project failed with exit code $exit." }
     $text = $lines -join "`n"
     $totals = [regex]::Matches($text, '(?m)^\s*total:\s*(\d+)\s*$')
     if ($totals.Count -eq 0) { throw "Tests for $Project reported no execution summary; the result is not evidence." }
     $executed = [int] $totals[$totals.Count - 1].Groups[1].Value
-    if ($executed -eq 0) { throw "No tests were executed in $Project for selection '$(if ($filter) { $filter } else { 'complete project' })'." }
+    if ($executed -eq 0 -and -not $AllowNoMatch) { throw "No tests were executed in $Project for selection '$(if ($filter) { $filter } else { 'complete project' })'." }
+    [pscustomobject]@{ Project = $Project; Scope = $scope; Executed = $executed }
 }
 
 function Get-WorkbenchToolSelection {
@@ -195,9 +227,10 @@ function Invoke-WorkbenchToolValidation {
         [Parameter(Mandatory)][string] $Key,
         [string] $Project,
         [string] $Class,
-        [string] $Method
+        [string] $Method,
+        [string] $Category
     )
-    Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method | Out-Null
+    Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method -Category $Category | Out-Null
     $registry = Get-RegistryDefinition -Root $Root
     $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key -Project $Project -Class $Class -Method $Method
     if ($selection.Build) {
@@ -206,8 +239,15 @@ function Invoke-WorkbenchToolValidation {
         $exit = $LASTEXITCODE
         if ($exit -ne 0) { $output | ForEach-Object { Write-Output "$_" }; throw "$Key build failed with exit code $exit." }
     }
-    foreach ($testProject in $selection.TestProjects) {
-        Invoke-WorkbenchTestProject -Root $Root -Project $testProject -Class $Class -Method $Method
+    # A category spans the selected projects: a project without that category is not a failure, but the selection as a
+    # whole must run at least one test. An explicitly named project must itself run tests.
+    $allowNoMatch = (-not [string]::IsNullOrEmpty($Category)) -and [string]::IsNullOrEmpty($Project)
+    $results = @(foreach ($testProject in $selection.TestProjects) {
+        Invoke-WorkbenchTestProject -Root $Root -Project $testProject -Class $Class -Method $Method -Category $Category -AllowNoMatch:$allowNoMatch
+    })
+    if (-not [string]::IsNullOrEmpty($Category)) {
+        $executed = ($results | Measure-Object -Property Executed -Sum).Sum
+        if ($executed -eq 0) { throw "No $Category tests ran in $Key; the selection is not evidence." }
     }
 }
 
@@ -223,10 +263,14 @@ function Write-WorkbenchValidationHelp {
     Write-Output ('Projects: ' + ($aliases -join ', ') + $(if ($aliases.Count -gt 1) { ' (-Class and -Method require -Project)' } else { ' (implicit)' }))
     Write-Output '-Class     exact class name, or a namespace-qualified class name (no wildcards). A short name must be unique in the project; if two classes share it, use the namespace-qualified name the error lists.'
     Write-Output '-Method    exact method name; requires -Class and selects all of its cases'
+    if ($Key -ceq 'hygiene') {
+        Write-Output '-Category  Unit, Interop or Gate: runs every routine test of that ownership category (across the selected projects). Mutually exclusive with -Class and -Method. Explicit Stress tests are never selected by a category.'
+    }
     Write-Output 'Exit status is nonzero for build failure, test failure, invalid or ambiguous selection, or a selection that runs zero tests.'
     Write-Output ''
     Write-Output 'Examples:'
     Write-Output "  .\$Script"
+    if ($Key -ceq 'hygiene') { Write-Output "  .\$Script -Category Unit" }
     if ($aliases.Count -gt 1) {
         Write-Output "  .\$Script -Project $($aliases[0]) -Class <ClassName>"
         Write-Output "  .\$Script -Project $($aliases[0]) -Class <ClassName> -Method <MethodName>"
