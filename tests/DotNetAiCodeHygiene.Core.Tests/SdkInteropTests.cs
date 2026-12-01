@@ -1,173 +1,175 @@
 using System.Diagnostics;
-using System.Text.Json;
 using DotNetAiCodeHygiene.Core;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.MSBuild;
 using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
-/// Real SDK interoperability through one shared fixture: MSBuild evaluation (configuration-specific and imported properties,
-/// defining sources, evaluated Compile membership), project references, conditional symbols, Compile Remove, nested
-/// EditorConfig and the positional-record summary subject. The fixture is built once per test process by the production
-/// profile bootstrap and is never mutated: tests read it and publish no state, so restores and SDK loads are not repeated.
+/// Real SDK interoperability through one shared fixture built once per test process and never mutated. The fixture is one
+/// committed repository with two projects (App references Shared), a profile prepared with controlled evaluation, one loaded
+/// repository session owning the Roslyn projects, one actual adapter evaluation per configuration, and one documentation-rule run
+/// over the session's documents. Tests read these shared facts; none starts another workspace, complete Hygiene check or SDK
+/// evaluation. Compiler-resolution assertions reject error-type symbols and check the expected referenced assembly identity.
 /// </summary>
 [Category("Interop")]
 public sealed class SdkInteropTests
 {
-    private static readonly Lazy<Task<SdkFixture>> Fixture = new(() => SdkFixture.CreateAsync());
+    private static readonly Lazy<SdkFixture> Fixture = new(SdkFixture.Create);
 
     [Test]
-    public async Task EvaluationRetainsConfigurationSpecificPropertiesAndCompileMembership()
+    public async Task EvaluationAdapterRetainsConfigurationSpecificImportsAndCompileMembership()
     {
-        SdkFixture sdk = await Fixture.Value;
-        string project = Path.Combine("src", "App", "App.csproj");
+        SdkFixture sdk = Fixture.Value;
 
-        JsonElement debug = Evaluate(sdk.Root, project, "Debug");
-        JsonElement release = Evaluate(sdk.Root, project, "Release");
+        // The profile's Directory.Build.props sets AnalysisLevel for every configuration; the imported Release-only override is
+        // visible through the adapter only for Release.
+        await Assert.That(sdk.Debug.Property("AnalysisLevel")).IsEqualTo("11");
+        await Assert.That(sdk.Release.Property("AnalysisLevel")).IsEqualTo("latest-recommended");
 
-        await Assert.That(ImportedMode(debug)).IsEqualTo(string.Empty);
-        await Assert.That(ImportedMode(release)).IsEqualTo("release-only");
-
-        string[] compile = release.GetProperty("Items").GetProperty("Compile").EnumerateArray()
-            .Select(item => item.GetProperty("Identity").GetString()!.Replace('\\', '/')).ToArray();
+        string[] compile = sdk.Release.Item("Compile").Select(item => item.Identity.Replace('\\', '/')).ToArray();
         await Assert.That(compile.Any(identity => identity == "Included.cs")).IsTrue();
         await Assert.That(compile.Any(identity => identity == "Excluded.cs")).IsFalse();
         await Assert.That(compile.Any(identity => identity.EndsWith("ProjectGenerated.cs", StringComparison.Ordinal))).IsTrue();
 
-        // Defining source is real SDK data: an explicit Compile Include is defined by the project file, while the SDK's
-        // default glob is defined by its own props file.
-        JsonElement[] compileItems = release.GetProperty("Items").GetProperty("Compile").EnumerateArray().ToArray();
-        string explicitDefinition = Path.GetFileName(compileItems.Single(item => item.GetProperty("Identity").GetString()!.EndsWith("ProjectGenerated.cs", StringComparison.Ordinal))
-            .GetProperty("DefiningProjectFullPath").GetString()!);
-        string globDefinition = Path.GetFileName(compileItems.Single(item => item.GetProperty("Identity").GetString() == "Included.cs")
-            .GetProperty("DefiningProjectFullPath").GetString()!);
-        await Assert.That(explicitDefinition).IsEqualTo("App.csproj");
-        await Assert.That(globDefinition).IsEqualTo("Microsoft.NET.Sdk.DefaultItems.props");
+        // Defining source is real SDK data: an explicit Compile Include is defined by the project file, while the SDK's default
+        // glob is defined by its own props file.
+        EvaluatedItem explicitItem = sdk.Release.Item("Compile").Single(item => item.Identity.EndsWith("ProjectGenerated.cs", StringComparison.Ordinal));
+        EvaluatedItem globItem = sdk.Release.Item("Compile").Single(item => item.Identity == "Included.cs");
+        await Assert.That(Path.GetFileName(explicitItem.DefiningProjectFullPath)).IsEqualTo("App.csproj");
+        await Assert.That(Path.GetFileName(globItem.DefiningProjectFullPath)).IsEqualTo("Microsoft.NET.Sdk.DefaultItems.props");
     }
 
     [Test]
-    public async Task ProjectGraphProvidesReferencesConditionalSymbolsAndDocumentMembership()
+    public async Task EvaluationAdapterReportsCentralPackageAndPathAnalyzerDefinitions()
     {
-        SdkFixture sdk = await Fixture.Value;
-        string source = Path.Combine(sdk.Root, "src", "App", "Consumer.cs");
+        SdkFixture sdk = Fixture.Value;
 
-        CheckResult result = new HygieneEngine(sdk.Root).Check([source], false, true, false, false);
-        await Assert.That(result.Findings.Count(f => f.RuleId == "docs.summary.required" && f.Path == "src/App/Consumer.cs")).IsEqualTo(1);
-        await Assert.That(result.Findings.Single(f => f.Path == "src/App/Consumer.cs").Symbol).IsEqualTo("Consumer");
+        await Assert.That(sdk.Release.Property("ManagePackageVersionsCentrally")).IsEqualTo("true");
+        EvaluatedItem reference = sdk.Release.Item("PackageReference").Single(item => item.Identity == "Example.Package");
+        await Assert.That(Path.GetFileName(reference.DefiningProjectFullPath)).IsEqualTo("App.csproj");
+        EvaluatedItem version = sdk.Release.Item("PackageVersion").Single(item => item.Identity == "Example.Package");
+        await Assert.That(Path.GetFileName(version.DefiningProjectFullPath)).IsEqualTo("Directory.Packages.props");
+        // The SDK adds implicit analyzer items, so the fixture's own path-based analyzer is selected by its path.
+        EvaluatedItem analyzer = sdk.Release.Item("Analyzer").Single(item => item.FullPath.EndsWith(Path.Combine("Analyzers", "Fixture.Analyzer.dll"), StringComparison.Ordinal));
+        await Assert.That(Path.GetFileName(analyzer.DefiningProjectFullPath)).IsEqualTo("App.csproj");
+    }
 
-        using var workspace = MSBuildWorkspace.Create();
-        Project project = await workspace.OpenProjectAsync(Path.Combine(sdk.Root, "src", "App", "App.csproj"));
-        Compilation compilation = (await project.GetCompilationAsync())!;
-        SyntaxTree consumerTree = compilation.SyntaxTrees.Single(t => Path.GetFullPath(t.FilePath).Equals(source, StringComparison.OrdinalIgnoreCase));
+    [Test]
+    public async Task ProjectReferenceConditionalSymbolAndNestedAnalyzerPreferenceResolveInTheLoadedProject()
+    {
+        SdkFixture sdk = Fixture.Value;
+        SyntaxTree consumerTree = sdk.Consumer;
         await Assert.That(((CSharpParseOptions)consumerTree.Options).LanguageVersion).IsEqualTo(LanguageVersion.CSharp10);
 
-        SemanticModel model = compilation.GetSemanticModel(consumerTree);
+        SemanticModel model = sdk.AppCompilation.GetSemanticModel(consumerTree);
         ClassDeclarationSyntax consumer = consumerTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        string[] baseTypes = consumer.BaseList!.Types.Select(t => model.GetTypeInfo(t.Type).Type).Select(t => t?.ToDisplayString() ?? "<null>").ToArray();
-        await Assert.That(baseTypes.Contains("Shared.Dependency")).IsTrue();
-        await Assert.That(baseTypes.Contains("Generated.IProjectGenerated")).IsTrue();
-        await Assert.That(baseTypes.Contains("<null>")).IsFalse();
 
-        // Nested EditorConfig: the SDK-loaded project exposes the directory's analyzer configuration to its syntax trees.
-        bool hasPreference = project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(consumerTree)
+        // The conditional symbol PROJECT_CONTEXT is defined: the class exists and is resolved from the App assembly.
+        INamedTypeSymbol? consumerSymbol = model.GetDeclaredSymbol(consumer);
+        await Assert.That(IsResolved(consumerSymbol)).IsTrue();
+        await Assert.That(consumerSymbol!.ContainingAssembly.Identity.Name).IsEqualTo("App");
+
+        // Base types are compiler-resolved: neither is an error type, and each comes from the assembly that defines it.
+        ITypeSymbol? dependency = model.GetTypeInfo(consumer.BaseList!.Types[0].Type).Type;
+        await Assert.That(IsResolved(dependency)).IsTrue();
+        await Assert.That(dependency!.ToDisplayString()).IsEqualTo("Shared.Dependency");
+        await Assert.That(dependency.ContainingAssembly.Identity.Name).IsEqualTo("Shared");
+
+        ITypeSymbol? generated = model.GetTypeInfo(consumer.BaseList!.Types[1].Type).Type;
+        await Assert.That(IsResolved(generated)).IsTrue();
+        await Assert.That(generated!.ToDisplayString()).IsEqualTo("Generated.IProjectGenerated");
+        await Assert.That(generated.ContainingAssembly.Identity.Name).IsEqualTo("App");
+
+        // No unresolved-name diagnostic exists anywhere in the loaded App compilation.
+        await Assert.That(sdk.AppCompilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error && d.Id is "CS0246" or "CS0234" or "CS0103")).IsFalse();
+
+        // Nested EditorConfig: the loaded project exposes the directory's analyzer configuration to its syntax trees.
+        bool hasPreference = sdk.App.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(consumerTree)
             .TryGetValue("dotnet_style_qualification_for_field", out string? preference);
         await Assert.That(hasPreference && preference == "false:warning").IsTrue();
+
+        // The documentation rule, run on the same loaded session, reports the consumer's undocumented symbol.
+        await Assert.That(sdk.Findings.Count(f => f.RuleId == "docs.summary.required" && f.Path == "src/App/Consumer.cs" && f.Symbol == "Consumer")).IsEqualTo(1);
     }
 
     [Test]
-    public async Task CompileRemovedFilesAreRejectedAndProjectsAboveRepositoryRootAreNotDiscovered()
+    public async Task CompileRemovedFilesAreNotLoadedOrTargetedAndProjectsAboveRepositoryRootAreNotDiscovered()
     {
-        SdkFixture sdk = await Fixture.Value;
-        var engine = new HygieneEngine(sdk.Root);
+        SdkFixture sdk = Fixture.Value;
 
-        CheckResult discovered = engine.Check([], false, true, false, false);
-        await Assert.That(discovered.Findings.Any(f => f.Path == "src/App/Included.cs")).IsTrue();
-        await Assert.That(discovered.Findings.Any(f => f.Path == "src/App/Excluded.cs")).IsFalse();
-        await Assert.That(discovered.Findings.Any(f => f.Path.StartsWith("..", StringComparison.Ordinal))).IsFalse();
+        string[] trees = sdk.AppCompilation.SyntaxTrees.Select(tree => Path.GetFileName(tree.FilePath)).ToArray();
+        await Assert.That(trees.Contains("Included.cs")).IsTrue();
+        await Assert.That(trees.Contains("Excluded.cs")).IsFalse();
 
+        await Assert.That(sdk.Session.Projects.All(project => project.FilePath!.StartsWith(sdk.Root, StringComparison.OrdinalIgnoreCase))).IsTrue();
+        await Assert.That(sdk.Session.Projects.Any(project => Path.GetFileName(project.FilePath) == "Outside.csproj")).IsFalse();
+
+        // The product's target resolution rejects an explicit path to the removed file; the included file remains a target.
         string excluded = Path.Combine(sdk.Root, "src", "App", "Excluded.cs");
-        await Assert.That(Throws(() => engine.Check([excluded], false, true, false, false))).IsTrue();
+        bool rejected = false;
+        try { _ = sdk.Session.AssignTargets(sdk.Session.ResolveTargets([excluded], false), [excluded]); }
+        catch (ProductException) { rejected = true; }
+        await Assert.That(rejected).IsTrue();
+
+        await Assert.That(sdk.Findings.Any(f => f.Path == "src/App/Included.cs")).IsTrue();
+        await Assert.That(sdk.Findings.Any(f => f.Path == "src/App/Excluded.cs")).IsFalse();
+        await Assert.That(sdk.Findings.Any(f => f.Path.StartsWith("..", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
     public async Task PositionalRecordPropertyIsSummarySubjectInRealSdkProject()
     {
-        SdkFixture sdk = await Fixture.Value;
-        CheckResult result = new HygieneEngine(sdk.Root).Check([], false, true, false, false);
-        string[] summaries = result.Findings.Where(f => f.RuleId == "docs.summary.required" && f.Path == "src/App/Records.cs")
+        SdkFixture sdk = Fixture.Value;
+        string[] summaries = sdk.Findings.Where(f => f.RuleId == "docs.summary.required" && f.Path == "src/App/Records.cs")
             .Select(f => f.Symbol!).ToArray();
         await Assert.That(summaries.Contains("T:App.PositionalRecord.Value")).IsTrue();
     }
 
+    private static bool IsResolved(ISymbol? symbol) =>
+        symbol is not null && symbol is not IErrorTypeSymbol && (symbol is not ITypeSymbol type || type.TypeKind != TypeKind.Error);
 
     /// <summary>
-    /// The production evaluation adapter reports the central package and path-analyzer metadata of the shared project: the
-    /// PackageReference and Analyzer items are defined by the project file, the PackageVersion by the central props file.
+    /// The one real SDK repository: an outer decoy project above the root, a shared library and an application that references it.
+    /// The profile is prepared with controlled evaluation; the SDK is consulted only for the two adapter evaluations and the one
+    /// loaded session.
     /// </summary>
-    [Test]
-    public async Task EvaluationAdapterReportsCentralPackageAndPathAnalyzerDefinitions()
+    private sealed record SdkFixture(
+        string Root,
+        string Outer,
+        RepositorySession Session,
+        Project App,
+        Compilation AppCompilation,
+        SyntaxTree Consumer,
+        EffectiveEvaluation Debug,
+        EffectiveEvaluation Release,
+        IReadOnlyList<Finding> Findings)
     {
-        SdkFixture sdk = await Fixture.Value;
-        string project = Path.Combine(sdk.Root, "src", "App", "App.csproj");
-        EffectiveEvaluation evaluation = MSBuildEvaluationAdapter.For(ExternalCommandAdapters.MSBuild, sdk.Root)(project, "Release");
-
-        await Assert.That(evaluation.Property("ManagePackageVersionsCentrally")).IsEqualTo("true");
-        EvaluatedItem reference = evaluation.Item("PackageReference").Single(item => item.Identity == "Example.Package");
-        await Assert.That(Path.GetFileName(reference.DefiningProjectFullPath)).IsEqualTo("App.csproj");
-        EvaluatedItem version = evaluation.Item("PackageVersion").Single(item => item.Identity == "Example.Package");
-        await Assert.That(Path.GetFileName(version.DefiningProjectFullPath)).IsEqualTo("Directory.Packages.props");
-        EvaluatedItem analyzer = evaluation.Item("Analyzer").Single(item => item.FullPath.EndsWith(Path.Combine("Analyzers", "Fixture.Analyzer.dll"), StringComparison.Ordinal));
-        await Assert.That(analyzer.FullPath.EndsWith(Path.Combine("Analyzers", "Fixture.Analyzer.dll"), StringComparison.Ordinal)).IsTrue();
-        await Assert.That(evaluation.Item("Compile").Any(item => Path.GetFileName(item.FullPath) == "Included.cs")).IsTrue();
-        await Assert.That(evaluation.Item("Compile").Any(item => Path.GetFileName(item.FullPath) == "Excluded.cs")).IsFalse();
-    }
-    private static JsonElement Evaluate(string root, string project, string configuration)
-    {
-        ExternalCommandResult result = HygieneDependencies.Production.Evaluate(root,
-            [project, "-property:Configuration=" + configuration, "-getProperty:Hygiene_Fixture_Mode", "-getItem:Compile"]);
-        if (result.ExitCode != 0)
-        {
-            throw new InvalidOperationException("Real SDK evaluation failed: " + result.StandardError);
-        }
-        return JsonDocument.Parse(result.StandardOutput).RootElement.Clone();
-    }
-
-    private static string ImportedMode(JsonElement evaluation) =>
-        evaluation.GetProperty("Properties").TryGetProperty("Hygiene_Fixture_Mode", out JsonElement value) ? value.GetString() ?? "" : "";
-
-    private static bool Throws(Func<CheckResult> action)
-    {
-        try { _ = action(); return false; }
-        catch (ProductException) { return true; }
-    }
-
-    /// <summary>The single real SDK repository: an outer decoy project above the root, a shared library and an application.</summary>
-    private sealed record SdkFixture(string Root, string Outer)
-    {
-        internal static Task<SdkFixture> CreateAsync()
+        internal static SdkFixture Create()
         {
             string outer = Path.Combine(Path.GetTempPath(), "hygiene-sdk-fixture-" + Guid.NewGuid().ToString("N"));
             string root = Path.Combine(outer, "repo");
             Directory.CreateDirectory(Path.Combine(root, "src", "App"));
             Directory.CreateDirectory(Path.Combine(root, "src", "Shared"));
             Directory.CreateDirectory(Path.Combine(root, "src", "Generated"));
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => DeleteTreeQuietly(outer);
-
             File.WriteAllText(Path.Combine(outer, "Outside.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            Run(root, "init", "-q");
             File.WriteAllText(Path.Combine(root, "src", "Shared", "Shared.csproj"), """
                 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
                 """);
             File.WriteAllText(Path.Combine(root, "src", "Shared", "Dependency.cs"), "namespace Shared; public class Dependency { }");
             File.WriteAllText(Path.Combine(root, "src", "Generated", "ProjectGenerated.cs"), "namespace Generated; public interface IProjectGenerated { }");
+            File.WriteAllText(Path.Combine(root, "Directory.Packages.props"), """
+                <Project>
+                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                  <ItemGroup><PackageVersion Include="Example.Package" Version="1.0.0" /></ItemGroup>
+                </Project>
+                """);
             File.WriteAllText(Path.Combine(root, "src", "App", "Fixture.props"), """
                 <Project>
                   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-                    <Hygiene_Fixture_Mode>release-only</Hygiene_Fixture_Mode>
+                    <AnalysisLevel>latest-recommended</AnalysisLevel>
                   </PropertyGroup>
                 </Project>
                 """);
@@ -195,15 +197,25 @@ public sealed class SdkInteropTests
                 public class Consumer : Dependency, IProjectGenerated { }
                 #endif
                 """);
+            Run(root, "init", "-q");
 
-            File.WriteAllText(Path.Combine(root, "Directory.Packages.props"), """
-                <Project>
-                  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
-                  <ItemGroup><PackageVersion Include="Example.Package" Version="1.0.0" /></ItemGroup>
-                </Project>
-                """);
-            new ProfileManager(root).Bootstrap();
-            return Task.FromResult(new SdkFixture(root, outer));
+            // The profile is a supported current state written with controlled evaluation; no real SDK evaluation is spent on setup.
+            _ = new ProfileManager(root, null, ControlledDependencies.Bootstrapped().EffectiveFor(root)).Bootstrap();
+
+            string app = Path.Combine(root, "src", "App", "App.csproj");
+            ProjectEvaluator evaluate = MSBuildEvaluationAdapter.For(ExternalCommandAdapters.MSBuild, root);
+            EffectiveEvaluation debug = evaluate(app, "Debug");
+            EffectiveEvaluation release = evaluate(app, "Release");
+
+            // One owning session loads the SDK projects once; the compilation and the documentation rule read that same load.
+            var session = new RepositorySession(root);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => { session.Dispose(); DeleteTreeQuietly(outer); };
+            Project project = session.Projects.Single(candidate => string.Equals(Path.GetFileName(candidate.FilePath), "App.csproj", StringComparison.OrdinalIgnoreCase));
+            Compilation compilation = session.GetCompilation(project);
+            SyntaxTree consumer = compilation.SyntaxTrees.Single(tree => Path.GetFileName(tree.FilePath) == "Consumer.cs");
+            Document[] documents = session.Projects.SelectMany(candidate => candidate.Documents).ToArray();
+            IReadOnlyList<Finding> findings = new DocumentationSummaryRequiredRuleModule().Evaluate(new RuleContext(session, documents)).Findings;
+            return new SdkFixture(root, outer, session, project, compilation, consumer, debug, release, findings);
         }
 
         private static void Run(string directory, params string[] arguments)

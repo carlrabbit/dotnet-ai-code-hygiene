@@ -129,13 +129,13 @@ Use focused class/method/category checks through the authoritative scripts durin
 - Selector error paths verified: `-Category` with `-Class` refused; `-Category Stress` refused; unknown category refused; `-Category Gate -Project Core` fails with zero matches.
 - Baselines (earlier, same executor): cc8e741 Core 414.6 s and CLI 399.9 s wrapper.
 
-**Deviations and limitations.**
+**Deviations and limitations (checkpoint 1f40110; superseded by the A1 completion evidence and the A1 correction below, which is authoritative).**
 - Three M0025 project-reference checks and `M0025BehaviorRuleTests` stay Interop. The in-memory provider does not model project references, and one serializer-boundary subject the real SDK produces was not produced on controlled projects. That difference is unexplained, so the equivalence is not verified.
-- In-memory Roslyn checks cost about 2.5 s each, so the Unit objective of 30 s is not met. The Interop plus Gate objective of 60 s is not met either: the normalization fixture alone takes about 105 s.
+- In-memory Roslyn checks were estimated at about 2.5 s each (an unmeasured estimate, withdrawn in the A1 correction), so the Unit objective of 30 s is not met. The Interop plus Gate objective of 60 s is not met either: the normalization fixture alone takes about 105 s.
 - Routine wall time fell from about 814 s (baseline, Core plus CLI) to about 272 s (final routine run). The comparison is not a like-for-like sequential cost.
 
 **Follow-up recommendations.**
-- Explain the `M0025BehaviorRuleTests` serializer-boundary difference between in-memory and real SDK projects, then decide whether that test can move to Unit.
+- (Superseded by the A1 correction: the serializer difference is explained and the test runs as Unit.)
 - Reduce in-memory Roslyn cost (for example, a smaller reference set per fixture) before tightening the Unit objective.
 - Split the normalization fixture only if a cheaper bootstrap becomes available without duplicating the real delegation.
 - Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.
@@ -160,9 +160,40 @@ The checkpoint note above is historical and is kept as written. Amendment A1 is 
 - Reference baselines reused, not rerun: cc8e741 Core 414.6 s and CLI 399.9 s wrapper; checkpoint 1f40110 Core 237.0 s and CLI 294.9 s wrapper.
 
 **Deviations and limitations (performance objectives are advisory; architectural obligations are met).**
-- The Unit objective of 30 s and the Interop plus Gate objective of 60 s are not met. The Interop SDK fixture (one bootstrap and project load) and the normalization fixture (one real Autoformat pass) together exceed 60 s.
-- Real SDK acquisition remains separate for project-reference semantics that the controlled provider deliberately does not model; the shared SDK fixture verifies the real evaluation contract once.
+- The Unit objective of 30 s is not met: the Core Unit category measured 108.1 s in the A1 correction round. The Interop plus Gate objective of 60 s is not met when read as a sum of separately measured runs (see the correction).
+- The M0025 project-reference checks and `M0025BehaviorRuleTests` run as Unit on controlled graphs and execute no SDK evaluation; only the consolidated SDK Interop fixture performs real SDK evaluation and project loading.
 
 **Follow-up recommendations.**
 - Reduce the cost of the shared SDK fixture bootstrap if a cheaper project-load contract can verify the same adapter facts.
+- Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.
+
+### A1 correction (2026-12-01; on top of ed47705)
+
+This section is authoritative for the points it covers. It corrects the A1 evidence above where they differ.
+
+**Changes in this round.**
+- **SDK Interop consolidation (CORE-02, INT-01).** `SdkInteropTests` now uses one shared fixture built once per process: one committed repository with two projects (App references Shared), a profile prepared with controlled evaluation (`ControlledDependencies.Bootstrapped`), two actual adapter evaluations (`MSBuildEvaluationAdapter`, Debug and Release), one loaded repository session that owns the Roslyn projects (the compilation and the documentation-rule run read that same load), and one run of the documentation summary rule over the session's documents. The former raw SDK evaluation, the second workspace load, the complete Hygiene checks and the real profile bootstrap are removed. The Release-only imported property is now `AnalysisLevel`, which the adapter reports, rather than a fixture-only property the adapter does not read.
+- **Compiler-resolution assertions (CORE-03, INT-01).** Resolved symbols are rejected when they are null or of error type (`TypeKind.Error`). The base types are checked by exact display name and by the expected referenced assembly identity: `Shared.Dependency` from `Shared`, `Generated.IProjectGenerated` and the conditional-symbol class from `App`. The App compilation must contain no unresolved-name diagnostic (CS0246, CS0234, CS0103).
+- **Reference packs by target framework (CORE-03).** `ControlledReferences` no longer assumes that the reference pack's version equals the running runtime's directory name. For the controlled project's target framework (`net11.0` by default; `ControlledProject.TargetFramework` states another), it selects the newest installed version that provides that framework in every required pack under the dotnet installation hosting the running SDK and runtime, and it fails closed when none does. Loaded references are cached per set and framework within the process.
+- **Documentation correction (DOC-01).** The contradictory statements about M0025 SDK execution are corrected: the M0025 checks run as Unit on controlled graphs and execute no SDK evaluation, and only the consolidated SDK Interop fixture performs real SDK evaluation and project loading. Performance figures are labelled as measured or reused; the earlier "about 2.5 s per check" figure was an estimate and is withdrawn.
+
+**Measured in this round (focused runs through the authoritative script).**
+- SDK Interop, consolidated: 5 passed, 34.8 s (the prior fixture measured 69.1 s before consolidation; that is historical).
+- Core Unit: 108 passed, 108.1 s (affected by the reference-pack change).
+- CLI Unit: 45 passed, 43.0 s (affected by the reference-pack change; earlier runs of the class measured 17.7–22.3 s, and the difference is not explained).
+
+**Reused evidence, not repeated.** The complete routine run at ed47705 (Core 116 passed in 111.0 s; CLI 47 passed in 57.0 s; wall 3 m 04.6 s; exit 0) is retained. Its test counts are unchanged by this round. Unchanged classes keep their evidence: `GitInteropTests` (the file content is unchanged beyond the reread test added at ed47705), `CliNormalizationInteropTests` (45.9 s) and `GateTests` (34.4 s).
+
+**Performance objectives (advisory, not met).**
+- Unit: the Core Unit category measured 108.1 s against the advisory 30 s; the Unit objective is not met.
+- Interop plus Gate: the advisory 60 s is not met when the separately measured runs are summed (SDK Interop 34.8 s, CLI normalization Interop 45.9 s, Gate 34.4 s, plus Git Interop). No single wall-time measurement of the combined selection exists in this round, so the sum is not presented as one run.
+
+**Architectural obligations.** All 11 obligations are done. None is blocked, reopened or superseded by this round.
+
+**Limitations.**
+- The M0025 relationship and project-reference semantics are verified on controlled graphs; the real SDK is verified only by the consolidated fixture's acquisition and evaluation contracts.
+- No change was made to Autoformat's standalone algorithms or its test suite, AgentTrace, AgentSkills, release, CI, the pinned guide, or package identity.
+
+**Follow-up recommendations.**
+- Reduce the Core Unit category cost (measured 108.1 s) before tightening its objective; measure first, since the earlier measurements used different test sets.
 - Carry the remaining Autoformat, AgentTrace, AgentSkills and release-consumer overlap into the follow-up workbench milestone.

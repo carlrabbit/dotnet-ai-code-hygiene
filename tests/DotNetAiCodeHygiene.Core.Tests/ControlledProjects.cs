@@ -28,7 +28,8 @@ internal sealed record ControlledProject(
     IReadOnlyList<string> AnalyzerConfigs,
     ControlledReferenceSet References = ControlledReferenceSet.Framework,
     IReadOnlyList<string>? DefineConstants = null,
-    bool Nullable = false);
+    bool Nullable = false,
+    string TargetFramework = ControlledReferences.DefaultTargetFramework);
 
 /// <summary>
 /// Immutable installed reference assemblies from the matching reference packs of the running runtime. Each list is a small,
@@ -52,29 +53,74 @@ internal static class ControlledReferences
         "Microsoft.AspNetCore.Http.Features", "Microsoft.AspNetCore.Routing.Abstractions", "Microsoft.Net.Http.Headers",
     ];
 
-    private static readonly Lazy<MetadataReference[]> Framework = new(() => Load("Microsoft.NETCore.App.Ref", FrameworkAssemblies));
-    private static readonly Lazy<MetadataReference[]> AspNet = new(() => Load("Microsoft.AspNetCore.App.Ref", AspNetCoreAssemblies));
+    /// <summary>The target framework of controlled projects unless a test states another one.</summary>
+    internal const string DefaultTargetFramework = "net11.0";
 
-    internal static IReadOnlyList<MetadataReference> For(ControlledReferenceSet set) =>
-        set == ControlledReferenceSet.AspNetCore ? [.. Framework.Value, .. AspNet.Value] : Framework.Value;
+    private static readonly Dictionary<(ControlledReferenceSet Set, string Framework), MetadataReference[]> Cache = [];
+    private static readonly Lock CacheLock = new();
 
-    private static MetadataReference[] Load(string pack, string[] assemblies)
+    /// <summary>The references of one set for one target framework, loaded once per process and immutable once returned.</summary>
+    internal static IReadOnlyList<MetadataReference> For(ControlledReferenceSet set, string targetFramework = DefaultTargetFramework)
     {
-        // The reference pack matches the runtime that runs the tests: the same version directory under the dotnet root.
-        string runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        string version = Path.GetFileName(runtime);
-        string dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."));
-        string directory = Path.Combine(dotnetRoot, "packs", pack, version, "ref", "net11.0");
-        if (!Directory.Exists(directory))
+        lock (CacheLock)
         {
-            throw new InvalidOperationException($"The reference pack '{pack}' {version} is not installed at '{directory}'.");
+            if (!Cache.TryGetValue((set, targetFramework), out MetadataReference[]? references))
+            {
+                references = Load(set, targetFramework);
+                Cache[(set, targetFramework)] = references;
+            }
+            return references;
         }
-        return assemblies.Select(name =>
+    }
+
+    /// <summary>
+    /// The reference packs the SDK context resolves for the target framework: the dotnet installation that hosts the running SDK
+    /// and runtime is searched for reference packs that provide <paramref name="targetFramework"/>. The newest version providing
+    /// the target framework in every required pack is used; the runtime's own version is not assumed to match, so a newer or older
+    /// pack for the same framework resolves the same way the SDK would. No pack for the target framework fails closed.
+    /// </summary>
+    private static MetadataReference[] Load(ControlledReferenceSet set, string targetFramework)
+    {
+        string runtime = RuntimeEnvironment.GetRuntimeDirectory().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string dotnetRoot = Path.GetFullPath(Path.Combine(runtime, "..", "..", ".."));
+        string[] requiredPacks = set == ControlledReferenceSet.AspNetCore
+            ? ["Microsoft.NETCore.App.Ref", "Microsoft.AspNetCore.App.Ref"]
+            : ["Microsoft.NETCore.App.Ref"];
+        string version = NewestPackVersion(dotnetRoot, requiredPacks, targetFramework)
+            ?? throw new InvalidOperationException($"No installed reference pack under '{dotnetRoot}' provides target framework '{targetFramework}'.");
+
+        var references = new List<MetadataReference>();
+        foreach (string pack in requiredPacks)
         {
-            string path = Path.Combine(directory, name + ".dll");
-            if (!File.Exists(path)) { throw new InvalidOperationException($"Reference assembly '{name}' is missing from '{directory}'."); }
-            return (MetadataReference)MetadataReference.CreateFromFile(path);
-        }).ToArray();
+            string directory = Path.Combine(dotnetRoot, "packs", pack, version, "ref", targetFramework);
+            foreach (string name in pack == "Microsoft.AspNetCore.App.Ref" ? AspNetCoreAssemblies : FrameworkAssemblies)
+            {
+                string path = Path.Combine(directory, name + ".dll");
+                if (!File.Exists(path)) { throw new InvalidOperationException($"Reference assembly '{name}' is missing from '{directory}'."); }
+                references.Add(MetadataReference.CreateFromFile(path));
+            }
+        }
+        return [.. references];
+    }
+
+    /// <summary>The newest version present in every required pack with a reference directory for the target framework.</summary>
+    private static string? NewestPackVersion(string dotnetRoot, string[] packs, string targetFramework)
+    {
+        IEnumerable<string>? common = null;
+        foreach (string pack in packs)
+        {
+            string packRoot = Path.Combine(dotnetRoot, "packs", pack);
+            if (!Directory.Exists(packRoot)) { return null; }
+            string[] versions = Directory.EnumerateDirectories(packRoot)
+                .Where(directory => Directory.Exists(Path.Combine(directory, "ref", targetFramework)))
+                .Select(Path.GetFileName).Select(name => name!).ToArray();
+            common = common is null ? versions : common.Intersect(versions, StringComparer.Ordinal);
+        }
+        // Order by the numeric core, then by the full name so that prerelease labels remain deterministic.
+        return common?
+            .OrderByDescending(version => Version.TryParse(version.Split('-')[0], out Version? parsed) ? parsed : new Version(0, 0))
+            .ThenByDescending(version => version, StringComparer.Ordinal)
+            .FirstOrDefault();
     }
 }
 
@@ -110,7 +156,7 @@ internal static class ControlledProjectGraph
                 compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                     nullableContextOptions: project.Nullable ? NullableContextOptions.Enable : NullableContextOptions.Disable),
                 parseOptions: new CSharpParseOptions(LanguageVersion.Latest, preprocessorSymbols: project.DefineConstants ?? []),
-                metadataReferences: ControlledReferences.For(project.References),
+                metadataReferences: ControlledReferences.For(project.References, project.TargetFramework),
                 projectReferences: project.ProjectReferences.Select(reference => new ProjectReference(identities[Path.GetFullPath(reference)])));
             solution = solution.AddProject(info);
         }
