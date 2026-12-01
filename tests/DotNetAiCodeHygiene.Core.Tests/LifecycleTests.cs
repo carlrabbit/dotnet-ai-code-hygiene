@@ -93,6 +93,20 @@ public sealed class LifecycleTests
         finally { DeleteTree(repo); }
     }
 
+    private sealed class TextOnlyFixtureRule(Rule descriptor) : IRuleModule
+    {
+        public Rule Descriptor => descriptor;
+        public RuleModuleResult Evaluate(RuleContext context)
+        {
+            foreach (Document document in context.ReportingDocuments)
+            {
+                _ = context.Text(document);
+            }
+
+            return RuleModuleResult.FindingsOnly(new List<Finding>());
+        }
+    }
+
     private sealed class TestRuleModule(Rule descriptor) : IRuleModule
     {
         public Rule Descriptor => descriptor;
@@ -112,9 +126,8 @@ public sealed class LifecycleTests
             Document document = workspace.AddDocument(project.Id, "Short.cs", SourceText.From("class Short { }"));
             using var session = new RepositorySession(repo);
             var context = new RuleContext(session, [document]);
-            var disabled = RuleCatalog.All.Select(rule => rule.Id).Where(id => id != "readability.long-line.review").ToHashSet(StringComparer.Ordinal);
-            RuleModuleExecution execution = RuleCatalog.Runner.Run(context, disabled)
-                .Single(item => item.Descriptor.Id == "readability.long-line.review");
+            var runner = new RuleModuleRunner([new TextOnlyFixtureRule(new Rule("test.text-only", 1, "finding", "finding", "Fixture text-only rule.", true))]);
+            RuleModuleExecution execution = runner.Run(context, new HashSet<string>(StringComparer.Ordinal)).Single();
 
             await Assert.That(execution.Result.Findings.Count).IsEqualTo(0);
             await Assert.That(session.HasWorkspace).IsFalse();
@@ -122,10 +135,7 @@ public sealed class LifecycleTests
             await Assert.That(session.CompilationCount).IsEqualTo(0);
             await Assert.That(session.FactCount).IsEqualTo(1);
         }
-        finally
-        {
-            DeleteTree(repo);
-        }
+        finally { DeleteTree(repo); }
     }
 
     [Test]
@@ -285,10 +295,11 @@ public sealed class LifecycleTests
                 new ProfileManager(repo).Update();
                 string config = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
                 await Assert.That(config).Contains("# autoformat profile:begin");
-                await Assert.That(config).Contains("# hygiene profile:begin");
-                int hygieneStart = config.IndexOf("# hygiene profile:begin", StringComparison.Ordinal);
-                int hygieneEnd = config.IndexOf("# hygiene profile:end", hygieneStart, StringComparison.Ordinal);
-                await Assert.That(config[hygieneStart..hygieneEnd]).DoesNotContain("dotnet_diagnostic.IDE0011.severity");
+                await Assert.That(config).Contains("dotnet_diagnostic.IDE0011.severity = error");
+                string directoryProps = await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"));
+                await Assert.That(directoryProps).Contains("hygiene profile import:begin");
+                string hygieneProps = await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "profile", "Hygiene.props"));
+                await Assert.That(hygieneProps).DoesNotContain("dotnet_diagnostic.IDE0011.severity");
             }
             finally { DeleteTree(repo); }
         }
@@ -345,15 +356,15 @@ public sealed class LifecycleTests
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "public class Sample { public void Run() { var x = 1; if (x > 0) { x++; } } }\n");
             var engine = new HygieneEngine(repo);
             string[] registered = engine.ListRules().Select(x => x.Rule.Id).ToArray();
-            await Assert.That(registered.Length).IsEqualTo(50);
+            await Assert.That(registered.Length).IsEqualTo(32);
             await Assert.That(registered).Contains(AbstractionNecessityReviewRuleModule.RuleId);
             await Assert.That(registered).Contains(CommentIntentQualityReviewRuleModule.RuleId);
             await Assert.That(registered.Any(id => id is "architecture.boringness.review" or "readability.type-responsibility.review" or "tests.quality.review")).IsFalse();
             await Assert.That(engine.ListRules().All(x => x.Enabled)).IsTrue();
             CheckResult result = engine.Check([], false);
-            await Assert.That(result.Findings.Select(x => x.RuleId).ToArray()).IsEquivalentTo(new[] { "docs.summary.required", "docs.summary.required", "readability.control-flow.visual-block" });
-            await Assert.That(result.Findings.Select(x => x.Id).SequenceEqual(new[] { "F-1", "F-2", "F-3" })).IsTrue();
-            Finding target = result.Findings.First(f => f.RuleId == "readability.control-flow.visual-block");
+            await Assert.That(result.Findings.Select(x => x.RuleId).ToArray()).IsEquivalentTo(new[] { "docs.summary.required", "docs.summary.required" });
+            await Assert.That(result.Findings.Select(x => x.Id).SequenceEqual(new[] { "F-1", "F-2" })).IsTrue();
+            Finding target = result.Findings.First(f => f.RuleId == "docs.summary.required");
             IgnoreDecision decision = engine.Ignore(target.Id, "Reviewed");
             CheckResult after = engine.Check([], false);
             await Assert.That(after.IgnoredCount).IsEqualTo(1);
@@ -659,29 +670,6 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    public async Task LongLineUsesPhysicalUtf16Length()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(repo);
-        try
-        {
-            await Git(repo, "init"); Directory.CreateDirectory(Path.Combine(repo, "src"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-            string line = "// " + new string('x', 198);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), line);
-            var result = new HygieneEngine(repo).Check([], false);
-            await Assert.That(result.Findings.Count(x => x.RuleId == "readability.long-line.review")).IsEqualTo(1);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "// " + new string('x', 197));
-            CheckResult atLimit = new HygieneEngine(repo).Check([], false);
-            await Assert.That(atLimit.Findings.Count(x => x.RuleId == "readability.long-line.review")).IsEqualTo(0);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "// " + new string('x', 147) + "\n// " + new string('y', 147));
-            CheckResult wrapped = new HygieneEngine(repo).Check([], false);
-            await Assert.That(wrapped.Findings.Count(x => x.RuleId == "readability.long-line.review")).IsEqualTo(0);
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
     public async Task RuleStateIsCamelCasePersistedAndMalformedStateIsRejected()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -690,11 +678,11 @@ public sealed class LifecycleTests
         {
             await Git(repo, "init");
             var engine = new HygieneEngine(repo);
-            engine.SetRule("readability.long-line.review", false);
+            engine.SetRule("docs.summary.required", false);
             string config = await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"));
             await Assert.That(config).Contains("\"schemaVersion\"");
             await Assert.That(config).Contains("\"disabledRules\"");
-            await Assert.That(engine.ListRules().Single(x => x.Rule.Id == "readability.long-line.review").Enabled).IsFalse();
+            await Assert.That(engine.ListRules().Single(x => x.Rule.Id == "docs.summary.required").Enabled).IsFalse();
             string before = config;
             try { engine.SetRule("unknown.rule", false); } catch (ProductException) { }
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"))).IsEqualTo(before);
@@ -707,7 +695,7 @@ public sealed class LifecycleTests
             bool decisionsRejected = false;
             try { _ = engine.Check([], false); } catch (ProductException) { decisionsRejected = true; }
             await Assert.That(decisionsRejected).IsTrue();
-            string externalState = "{\"schemaVersion\":1,\"disabledRules\":[\"readability.long-line.review\"]}";
+            string externalState = "{\"schemaVersion\":1,\"disabledRules\":[\"docs.xml.consistent\"]}";
             string configPath = Path.Combine(repo, ".hygiene", "config.json");
             var conflicting = new HygieneEngine(repo, () => File.WriteAllText(configPath, externalState));
             bool conflictRejected = false;
@@ -717,7 +705,7 @@ public sealed class LifecycleTests
             await Assert.That(Directory.EnumerateFiles(Path.Combine(repo, ".hygiene"), "*.tmp").Any()).IsFalse();
             var cancelled = new HygieneEngine(repo, () => throw new OperationCanceledException());
             bool cancellationObserved = false;
-            try { cancelled.SetRule("readability.long-line.review", true); } catch (OperationCanceledException) { cancellationObserved = true; }
+            try { cancelled.SetRule("docs.summary.required", true); } catch (OperationCanceledException) { cancellationObserved = true; }
             await Assert.That(cancellationObserved).IsTrue();
             await Assert.That(await File.ReadAllTextAsync(configPath)).IsEqualTo(externalState);
             await Assert.That(Directory.EnumerateFiles(Path.Combine(repo, ".hygiene"), "*.tmp").Any()).IsFalse();
@@ -1019,47 +1007,6 @@ public sealed class LifecycleTests
     }
 
     [Test]
-    public async Task VisualBlockRuleHonorsBlankLinesAndLeadingComments()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-            string file = Path.Combine(repo, "src", "Sample.cs");
-            var engine = new HygieneEngine(repo);
-            await File.WriteAllTextAsync(file, "class C { void M() { var x = 1; if (x > 0) { x++; } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(1);
-            await File.WriteAllTextAsync(file, "class C { void M() { if (true) { } if (false) { } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(0);
-            await File.WriteAllTextAsync(file, "class C { void M() { if (true) { } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(0);
-            await File.WriteAllTextAsync(file, "class C { void M() { var x = 1;\n\nif (x > 0) { x++; } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(0);
-            await File.WriteAllTextAsync(file, "class C { void M() { if (true) { } var x = 1; if (x > 0) { x++; } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(1);
-            await File.WriteAllTextAsync(file, "class C { void M() { var x = 1;\n// explain this branch\nif (x > 0) { x++; } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(1);
-            await File.WriteAllTextAsync(file, "class C { void M() { var x = 1;\n\n// explain this branch\nif (x > 0) { x++; } } }");
-            await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(0);
-
-            string[] controls =
-            [
-                "if (x > 0) { }", "switch (x) { default: break; }", "for (int i = 0; i < 1; i++) { }",
-                "foreach (var item in new int[0]) { }", "while (x > 0) { break; }", "do { break; } while (x > 0);",
-                "try { } catch { }", "using (var stream = new System.IO.MemoryStream()) { }", "lock (this) { }"
-            ];
-            foreach (string control in controls)
-            {
-                await File.WriteAllTextAsync(file, "class C { void M() { var x = 1; " + control + " } }");
-                await Assert.That(engine.Check([], false).Findings.Count(f => f.RuleId == "readability.control-flow.visual-block")).IsEqualTo(1);
-            }
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
     public async Task FingerprintsKeepRelevantIdentityAndMarkChangedOccurrencesStale()
     {
         string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
@@ -1069,17 +1016,16 @@ public sealed class LifecycleTests
             await Git(repo, "init", "-q");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             string file = Path.Combine(repo, "src", "Sample.cs");
-            string payload = new string('x', 210);
-            await File.WriteAllTextAsync(file, "public class Sample { public string Value = \"" + payload + "\"; }");
+            await File.WriteAllTextAsync(file, "public class Sample { public void Run() { } }");
             var engine = new HygieneEngine(repo);
-            Finding lineFinding = engine.Check([], false).Findings.Single(f => f.RuleId == "readability.long-line.review");
-            IgnoreDecision decision = engine.Ignore(lineFinding.Id, "Reviewed line");
-            await File.WriteAllTextAsync(file, "public class Sample { public string Value      = \"" + payload + "\"; }");
+            Finding summary = engine.Check([], false).Findings.Single(f => f.RuleId == "docs.summary.required" && f.Symbol!.Contains("Run", StringComparison.Ordinal));
+            IgnoreDecision decision = engine.Ignore(summary.Id, "Reviewed missing summary");
+            await File.WriteAllTextAsync(file, "public class Sample { public   void Run() { } }");
             await Assert.That(engine.Check([], false).IgnoredCount).IsEqualTo(1);
-            await File.WriteAllTextAsync(file, "public class Sample { public string Value      = \"" + new string('y', 210) + "\"; }");
+            await File.WriteAllTextAsync(file, "public class Sample { public void Walk() { } }");
             CheckResult changed = engine.Check([], false);
             await Assert.That(changed.IgnoredCount).IsEqualTo(0);
-            await Assert.That(changed.Findings.Any(f => f.RuleId == "readability.long-line.review")).IsTrue();
+            await Assert.That(changed.Findings.Any(f => f.RuleId == "docs.summary.required" && f.Symbol!.Contains("Walk", StringComparison.Ordinal))).IsTrue();
             await Assert.That(engine.ListIgnores([]).Single(x => x.Id == decision.Id).State).IsEqualTo("stale");
         }
         finally { DeleteTree(repo); }
@@ -1126,52 +1072,6 @@ public sealed class LifecycleTests
             try { engine.Ignore(finding.Handle, "stale"); } catch (ProductException) { rejected = true; }
             await Assert.That(rejected).IsTrue();
             await Assert.That(File.Exists(Path.Combine(repo, ".hygiene", "decisions.json"))).IsFalse();
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
-    public async Task IdenticalOccurrencesWithinOneAnchorRemainDistinct()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-            string line = "// " + new string('x', 205);
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.cs"), "public class Sample { public void Run() {\n" + line + "\n" + line + "\n} }");
-            var engine = new HygieneEngine(repo);
-            Finding[] findings = engine.Check([], false).Findings.Where(f => f.RuleId == "readability.long-line.review").ToArray();
-            await Assert.That(findings.Length).IsEqualTo(2);
-            await Assert.That(findings[0].Fingerprint).IsNotEqualTo(findings[1].Fingerprint);
-            engine.Ignore(findings[0].Id, "One occurrence reviewed");
-            CheckResult next = engine.Check([], false);
-            await Assert.That(next.IgnoredCount).IsEqualTo(1);
-            await Assert.That(next.Findings.Count(f => f.RuleId == "readability.long-line.review")).IsEqualTo(1);
-        }
-        finally { DeleteTree(repo); }
-    }
-
-    [Test]
-    public async Task BlankLineResolvesAnIgnoredControlFlowOccurrence()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-test-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await Git(repo, "init", "-q");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Sample.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-            string file = Path.Combine(repo, "src", "Sample.cs");
-            await File.WriteAllTextAsync(file, "public class Sample { public void Run() { var x = 1; if (x > 0) { x++; } } }");
-            var engine = new HygieneEngine(repo);
-            Finding finding = engine.Check([], false).Findings.Single(f => f.RuleId == "readability.control-flow.visual-block");
-            IgnoreDecision decision = engine.Ignore(finding.Id, "Reviewed grouping");
-            await File.WriteAllTextAsync(file, "public class Sample { public void Run() { var x = 1;\n\nif (x > 0) { x++; } } }");
-            CheckResult resolved = engine.Check([], false);
-            await Assert.That(resolved.IgnoredCount).IsEqualTo(0);
-            await Assert.That(resolved.Findings.Any(f => f.RuleId == "readability.control-flow.visual-block")).IsFalse();
-            await Assert.That(engine.ListIgnores([]).Single(x => x.Id == decision.Id).State).IsEqualTo("stale");
         }
         finally { DeleteTree(repo); }
     }

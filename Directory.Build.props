@@ -5,6 +5,22 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>default</LangVersion>
   </PropertyGroup>
+  <!--
+    Workbench release authority: the single numeric version shared by every distributable tool.
+    Ordinary builds and direct SDK packs are prereleases (X.Y.Z-preview.<sequence>, default sequence 0).
+    Only WorkbenchStable=true selects the suffix-free version. The official coordinated preparation
+    (eng/release.ps1) supplies WorkbenchStable and a fresh WorkbenchPrereleaseSequence; never set them in source.
+    Increment WorkbenchVersion deliberately between stable releases.
+  -->
+  <PropertyGroup>
+    <WorkbenchVersion>0.13.0</WorkbenchVersion>
+    <WorkbenchStable Condition="'$(WorkbenchStable)' == ''">false</WorkbenchStable>
+    <WorkbenchPrereleaseSequence Condition="'$(WorkbenchPrereleaseSequence)' == ''">0</WorkbenchPrereleaseSequence>
+    <WorkbenchEffectiveVersion Condition="'$(WorkbenchStable)' == 'true'">$(WorkbenchVersion)</WorkbenchEffectiveVersion>
+    <WorkbenchEffectiveVersion Condition="'$(WorkbenchStable)' != 'true'">$(WorkbenchVersion)-preview.$(WorkbenchPrereleaseSequence)</WorkbenchEffectiveVersion>
+    <Version>$(WorkbenchEffectiveVersion)</Version>
+    <InformationalVersion>$(WorkbenchEffectiveVersion)</InformationalVersion>
+  </PropertyGroup>
   <!-- hygiene profile import:begin -->
   <Import Project="$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props" Condition="Exists('$(MSBuildThisFileDirectory).hygiene/profile/Hygiene.props')" />
   <!-- hygiene profile import:end -->

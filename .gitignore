@@ -6,4 +6,3 @@ TestResults/
 **/.agenttrace/
 **/bin/
 **/obj/
-.execution/validation/

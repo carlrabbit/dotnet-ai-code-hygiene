@@ -29,33 +29,60 @@ public sealed class M0005EvidenceTests
     }
 
     [Test]
-    public async Task M0024V2MigrationReportsFormerMechanicalDisablesAndPreservesSemanticDisables()
+    public async Task CurrentProfileOnlyRejectsHistoricalStateWithoutMutation()
     {
         string repo = await NewProfileRepo(withProject: true);
         try
         {
             string marker = Path.Combine(repo, ".hygiene", "profile.json");
             string config = Path.Combine(repo, ".hygiene", "config.json");
+            await File.WriteAllTextAsync(config, "{\n  \"schemaVersion\": 1,\n  \"disabledRules\": [\"docs.summary.quality.review\"],\n  \"userData\": \"preserve\"\n}\n");
             await File.WriteAllTextAsync(marker, "{\n  \"schemaVersion\": 1,\n  \"profile\": \"dotnet-11\",\n  \"version\": 2\n}\n");
-            await File.WriteAllTextAsync(config, "{\n  \"schemaVersion\": 1,\n  \"disabledRules\": [\"style.braces.required\", \"style.usings.unused\", \"readability.long-line.review\"],\n  \"userData\": \"preserve\"\n}\n");
+            string historical = Snapshot(repo);
 
-            ProfileResult migration = new ProfileManager(repo).Update();
+            string? updateMessage = null, bootstrapMessage = null;
+            try { _ = new ProfileManager(repo).Update(); } catch (ProductException e) { updateMessage = e.Message; }
+            try { _ = new ProfileManager(repo).Bootstrap(); } catch (ProductException e) { bootstrapMessage = e.Message; }
 
-            await Assert.That(migration.MigrationNotes!).Contains("Removed former mechanical rule toggle 'style.braces.required'; the v3 profile now owns this behavior.");
-            await Assert.That(migration.MigrationNotes!).Contains("Removed former mechanical rule toggle 'style.usings.unused'; the v3 profile now owns this behavior.");
-            string migrated = await File.ReadAllTextAsync(config);
-            await Assert.That(migrated).Contains("readability.long-line.review");
-            await Assert.That(migrated).Contains("userData");
-            await Assert.That(await File.ReadAllTextAsync(marker)).Contains("\"version\": 3");
-            string editor = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
-            await Assert.That(editor).Contains("csharp_style_implicit_object_creation_when_type_is_apparent = true");
-            await Assert.That(editor.Contains("dotnet_style_object_creation_when_type_is_apparent", StringComparison.Ordinal)).IsFalse();
-            await Assert.That(editor).Contains("csharp_preferred_modifier_order = public,private,protected,internal,file,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,required,volatile,async");
-            await Assert.That(editor).Contains("dotnet_style_prefer_inferred_anonymous_type_member_names = true");
-            await Assert.That(editor).DoesNotContain("dotnet_diagnostic.IDE0071.severity");
+            await Assert.That(updateMessage).Contains("Unsupported hygiene profile");
+            await Assert.That(bootstrapMessage).Contains("Unsupported hygiene profile");
+            await Assert.That(Snapshot(repo)).IsEqualTo(historical);
         }
         finally { DeleteTree(repo); }
     }
+
+    [Test]
+    public async Task CurrentProfileRejectsRetiredRuleToggleWithoutMutationAndPreservesSemanticToggles()
+    {
+        string repo = await NewProfileRepo(withProject: true);
+        try
+        {
+            string config = Path.Combine(repo, ".hygiene", "config.json");
+            await File.WriteAllTextAsync(config, "{\n  \"schemaVersion\": 1,\n  \"disabledRules\": [\"style.braces.required\"],\n  \"userData\": \"preserve\"\n}\n");
+            string beforeRetired = Snapshot(repo);
+
+            string? message = null;
+            try { _ = new ProfileManager(repo).Update(); } catch (ProductException e) { message = e.Message; }
+
+            await Assert.That(message).Contains("style.braces.required");
+            await Assert.That(Snapshot(repo)).IsEqualTo(beforeRetired);
+
+            await File.WriteAllTextAsync(config, "{\n  \"schemaVersion\": 1,\n  \"disabledRules\": [\"docs.summary.quality.review\"],\n  \"userData\": \"preserve\"\n}\n");
+            _ = new ProfileManager(repo).Update();
+            string retained = await File.ReadAllTextAsync(config);
+            await Assert.That(retained).Contains("docs.summary.quality.review");
+            await Assert.That(retained).Contains("userData");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "profile.json"))).Contains("\"version\": 3");
+        }
+        finally { DeleteTree(repo); }
+    }
+
+    // Ignored build output (bin/obj) written by MSBuild evaluation is not profile, configuration, source or approval state.
+    private static string Snapshot(string repo) => string.Concat(Directory.EnumerateFiles(repo, "*", SearchOption.AllDirectories)
+        .Where(path => !path.Contains(Path.DirectorySeparatorChar + ".git" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        .Order(StringComparer.Ordinal).Select(path => Path.GetRelativePath(repo, path) + "\0" + File.ReadAllText(path) + "\0"));
 
     [Test]
     public async Task M0024TargetTypedPreferenceUsesEffectiveNestedEditorConfigValue()
@@ -131,8 +158,10 @@ public sealed class M0005EvidenceTests
             string editor = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
             string props = await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"));
             await Assert.That(editor.Contains("indent_size = 2", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(editor.Contains("root = true", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(editor.Contains("root = false", StringComparison.Ordinal)).IsTrue();
             await Assert.That(props.Contains("<UserSetting>keep</UserSetting>", StringComparison.Ordinal)).IsTrue();
+            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
+            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == ".editorconfig")).IsTrue();
         }
         finally { DeleteTree(repo); }
     }
@@ -195,14 +224,14 @@ public sealed class M0005EvidenceTests
             await File.WriteAllTextAsync(Path.Combine(nested, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"nested/Projected.cs\" /></ItemGroup></Project>");
             IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
-            await Assert.That(findings.Any(f => f.RuleId == "style.braces.required" && f.Path == "src/nested/Loose.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(findings.Any(f => f.Path == "src/nested/Loose.cs")).IsFalse();
             await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Projected.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
         }
         finally { DeleteTree(repo); }
     }
 
     [Test]
-    public async Task EC05MissingRootCutoffInheritsParentEditorConfig()
+    public async Task EC05ParentEditorConfigConflictBlocksBootstrapWithoutMutation()
     {
         string container = Path.Combine(Path.GetTempPath(), "hygiene-m0005-parent-editorconfig-" + Guid.NewGuid().ToString("N"));
         string repo = Path.Combine(container, "repo");
@@ -214,10 +243,13 @@ public sealed class M0005EvidenceTests
             Directory.CreateDirectory(Path.Combine(repo, "src"));
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
-            _ = new ProfileManager(repo).Bootstrap();
-            await File.WriteAllTextAsync(Path.Combine(repo, ".editorconfig"), "root = false\n[*.cs]\nindent_size = 2\n");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo).Analyze();
-            await Assert.That(findings.Any(f => f.Path == "src/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
+            string before = Snapshot(repo);
+
+            string? message = null;
+            try { _ = new ProfileManager(repo).Bootstrap(); } catch (ProductException e) { message = e.Message; }
+
+            await Assert.That(message).Contains("IDE0011");
+            await Assert.That(Snapshot(repo)).IsEqualTo(before);
         }
         finally { DeleteTree(container); }
     }

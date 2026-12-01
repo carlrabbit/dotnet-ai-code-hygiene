@@ -140,18 +140,18 @@ public sealed class HygieneEngine
         get
         {
             Config value = Read(ConfigPath, new Config(1, []));
-            string[] fixedMechanical = [];
-            string[] retired = ["architecture.boringness.review", "readability.type-responsibility.review", "tests.quality.review"];
-            if (value.DisabledRules?.Any(retired.Contains) == true)
+            if (value.SchemaVersion != 1 || value.DisabledRules is null || value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
             {
-                throw new ProductException(".hygiene/config.json disables retired M0017 semantic rule IDs. Preserve a copy of the file, remove only the retired IDs, then rerun; no configuration bytes were changed.");
+                throw new ProductException("Invalid or unsupported .hygiene/config.json; no repository files were changed.");
             }
-            if (value.SchemaVersion != 1 || value.DisabledRules is null || value.DisabledRules.Any(id => !Rules.Any(r => r.Id == id && (r.Configurable || fixedMechanical.Contains(id, StringComparer.Ordinal)))) || value.DisabledRules.Distinct(StringComparer.Ordinal).Count() != value.DisabledRules.Length)
+            string[] unsupported = value.DisabledRules.Where(id => !Rules.Any(r => r.Id == id && r.Configurable)).Order(StringComparer.Ordinal).ToArray();
+            if (unsupported.Length > 0)
             {
-                throw new ProductException("Invalid or unsupported .hygiene/config.json.");
+                throw new ProductException("Unsupported .hygiene/config.json: these rule identifiers are not configurable in this product (" + string.Join(", ", unsupported) +
+                    "). Historical configuration is not migrated; explicitly archive or resolve it, then rerun. No repository files were changed.");
             }
 
-            return value.DisabledRules.Where(id => !fixedMechanical.Contains(id, StringComparer.Ordinal)).ToArray();
+            return value.DisabledRules;
         }
     }
     private DecisionFile ReadDecisions()
@@ -286,10 +286,12 @@ public sealed class HygieneEngine
         }
         ReviewItem[] all = ordered.Select((s, i) => CreateItem(s, i, false)).ToArray();
         var ids = ordered.Select((s, i) => (s.Identity, Id: "RI-" + (i + 1))).ToDictionary(x => x.Identity, x => x.Id, StringComparer.Ordinal);
+        // Identity-to-position lookup built once from the ordered, deduplicated population (A4: replaces a per-selection linear scan).
+        var positions = new Dictionary<string, int>(ordered.Length, StringComparer.Ordinal);
+        for (int i = 0; i < ordered.Length; i++) { positions[ordered[i].Identity] = i; }
         ReviewItem[] sample = selectedSubjects.Select(s =>
         {
-            int index = Array.FindIndex(ordered, candidate => candidate.Identity == s.Identity);
-            if (index < 0) { throw new ProductException("A rule selected review work outside its eligible population."); }
+            if (!positions.TryGetValue(s.Identity, out int index)) { throw new ProductException("A rule selected review work outside its eligible population."); }
             var candidate = ordered[index];
             return CreateItem((s, candidate.Identity, candidate.Content, candidate.Item, candidate.ContentFingerprint), index, true);
         }).ToArray();

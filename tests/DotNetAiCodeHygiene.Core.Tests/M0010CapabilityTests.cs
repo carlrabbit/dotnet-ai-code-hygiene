@@ -14,8 +14,7 @@ public sealed class M0010CapabilityTests
         }
 
         await Assert.That(RuleCatalog.All.Any(rule => rule.Id == "modernization.source-exception")).IsTrue();
-        await Assert.That(RuleCatalog.All.Any(rule => rule.Id == "style.braces.required" && !rule.Configurable)).IsTrue();
-        await Assert.That(RuleCatalog.All.Any(rule => rule.Id == "style.accessibility.explicit" && !rule.Configurable)).IsTrue();
+        await Assert.That(RuleCatalog.All.Any(rule => rule.Id.StartsWith("style.", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
