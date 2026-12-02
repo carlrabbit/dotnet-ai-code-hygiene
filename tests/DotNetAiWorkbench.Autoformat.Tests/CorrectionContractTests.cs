@@ -90,7 +90,7 @@ public sealed class CorrectionContractTests
     {
         const string source = "class Sample {\n    public void Run() {\n        root.SetAction(parse => Run(() => parse.GetValue(yoloAll) ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? \"text\") : RunAutonomous(parse.GetValue(output) ?? \"text\")));\n        Console.WriteLine(\"done\");\n    }\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
-        const string expected = """
+        string expected = """
             class Sample {
                 public void Run() {
                     root.SetAction(
@@ -105,6 +105,7 @@ public sealed class CorrectionContractTests
                                 : RunAutonomous(parse.GetValue(output) ?? "text")
                         )
                     );
+
                     Console.WriteLine("done");
                 }
             }
@@ -148,13 +149,139 @@ public sealed class CorrectionContractTests
 
     // Layout (CORR-04): an expression-bodied body that must wrap starts on its own line one level below the member.
     [Test]
-    public async Task LongLogicalChainBreaksAfterOperatorsOneLevelDeeperThanItsAnchor()
+    public async Task LongLogicalChainUsesLeadingOperatorsAtOneContinuationLevel()
     {
         const string source = "class Sample {\n    bool Check(Candidate candidate) => candidate.Subject.Identity == alphaValue && candidate.RuleIdentity == betaValue && candidate.GateIdentity == gammaValue && candidate.Final;\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
 
-        await Assert.That(result).Contains("    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue &&\n            candidate.RuleIdentity == betaValue &&\n            candidate.GateIdentity == gammaValue &&\n            candidate.Final;");
+        await Assert.That(result).Contains("    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue\n            && candidate.RuleIdentity == betaValue\n            && candidate.GateIdentity == gammaValue\n            && candidate.Final;");
         await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+    }
+
+    [Test]
+    public async Task FinalLayoutSeparatesIndependentAndNewlyMultilineStatementsAndMembers()
+    {
+        const string source = """
+            class Sample {
+                const int A = 1;
+                const int B = 2;
+                int P { get; }
+                int Q => 2;
+                [Obsolete]
+                int Decorated { get; }
+                void Run(bool ready) {
+                    int first = Create("this initializer is deliberately long enough to make this declaration wrap", second, third, fourth, fifth);
+                    int second = 2;
+                    if (ready) Work();
+                    if (!ready) Work();
+                    try { Work(); } catch { Work(); }
+                    int Local() => 3;
+                    Work();
+                }
+                int Create(string a, int b, int c, int d, int e) => 1;
+                void Work() { }
+            }
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(Lf(result)).Contains("    const int A = 1;\n    const int B = 2;");
+        await Assert.That(Lf(result)).Contains("int P { get; }\n\n    int Q => 2;");
+        await Assert.That(Lf(result)).Contains("int Q => 2;\n\n    [Obsolete]\n    int Decorated { get; }");
+        await Assert.That(Lf(result)).Contains("int first = Create(\n");
+        await Assert.That(Lf(result)).Contains("        );\n\n        int second = 2;");
+        await Assert.That(Lf(result)).Contains("if (ready) Work();\n\n        if (!ready) Work();");
+        await Assert.That(Lf(result)).Contains("        int Local() => 3;\n\n        Work();");
+        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
+    }
+
+    [Test]
+    public async Task LogicalChainsUseLeadingOperatorsAndRespectMixedPrecedenceAndThresholds()
+    {
+        const string source = """
+            class Sample {
+                bool Run(bool a, bool b, bool c, bool d, bool e, bool f) {
+                    bool shortPair = a && b;
+                    bool same = a && b && c;
+                    bool mixed = a || b && c || d;
+                    bool nested = a || (b && c);
+                    bool deep = a || (b && c && d);
+                    bool nestedDeep = a || (b && (c || d || e)) || f;
+                    bool old = a ||
+                        b ||
+                        c;
+                    return same && mixed && nested && deep && old;
+                }
+                bool Expr(bool a, bool b, bool c) => a && b && c;
+            }
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(Lf(result)).Contains("bool shortPair = a && b;");
+        await Assert.That(Lf(result)).Contains("bool same = a\n            && b\n            && c;");
+        await Assert.That(Lf(result)).Contains("bool mixed = a\n            || b && c\n            || d;");
+        await Assert.That(Lf(result)).Contains("bool nested = a\n            || (b && c);");
+        await Assert.That(Lf(result)).Contains("bool deep = a\n            || (\n                b\n                && c\n                && d\n            );");
+        await Assert.That(Lf(result)).Contains("bool nestedDeep = a\n            || (\n                b\n                && (\n                    c\n                    || d\n                    || e\n                )\n            )\n            || f;");
+        await Assert.That(Lf(result)).DoesNotContain("||\n");
+        await Assert.That(Lf(result)).Contains("bool Expr(\n");
+        await Assert.That(Lf(result)).Contains(") =>\n        a\n            && b\n            && c;");
+        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        string layoutOnly = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _);
+        string[] sourceTokens = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
+        string[] layoutTokens = CSharpSyntaxTree.ParseText(layoutOnly).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
+        await Assert.That(
+            layoutTokens.SequenceEqual(sourceTokens, StringComparer.Ordinal)
+        ).IsTrue();
+        await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
+        string lf = source.ReplaceLineEndings("\n");
+        string crlf = lf.ReplaceLineEndings("\r\n");
+        string fromLf = CSharpCanonicalizer.ApplyReadabilityLayout(lf, out _);
+        string fromCrlf = CSharpCanonicalizer.ApplyReadabilityLayout(crlf, out _);
+        await Assert.That(fromCrlf).IsEqualTo(fromLf.ReplaceLineEndings("\r\n"));
+        await Assert.That(fromLf.Contains('\n')).IsTrue();
+        await Assert.That(fromLf.Contains('\r')).IsFalse();
+        await Assert.That(fromCrlf.Contains("\r\n", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\n')).IsFalse();
+        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\r')).IsFalse();
+        await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromLf, out _)).IsEqualTo(fromLf);
+        await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromCrlf, out _)).IsEqualTo(fromCrlf);
+    }
+
+    [Test]
+    public async Task LogicalPatternsAndCatchFiltersWrapAtLeadingOperators()
+    {
+        const string source = """
+            class Sample {
+                void Run(Exception error) {
+                    if (error is IOException or JsonException or UnauthorizedAccessException) Work();
+                    try { Work(); }
+                    catch (Exception ex) when (ex is IOException || ex is JsonException || ex is UnauthorizedAccessException) { Work(); }
+                }
+                void Work() { }
+                bool IsIo(Exception error) => error is IOException or JsonException or UnauthorizedAccessException;
+            }
+            """;
+        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+
+        await Assert.That(Lf(result)).Contains("if (error is IOException\n            or JsonException\n            or UnauthorizedAccessException) Work();");
+        await Assert.That(Lf(result)).Contains("when (\n            ex is IOException\n                || ex is JsonException\n                || ex is UnauthorizedAccessException\n        )");
+        await Assert.That(Lf(result)).Contains("bool IsIo(Exception error) =>\n        error is IOException\n            or JsonException\n            or UnauthorizedAccessException;");
+        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
+    }
+
+    [Test]
+    public async Task TopLevelStatementBoundariesTreatUsingDeclarationsAsDeclarations()
+    {
+        const string source = "int first = 1;\nusing System.IO.MemoryStream stream = new System.IO.MemoryStream();\nint second = 2;\nConsole.WriteLine(first + second);\nif (args.Length > 0) Console.WriteLine(args[0]);";
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
+
+        await Assert.That(result).Contains("int first = 1;\nusing System.IO.MemoryStream stream = new System.IO.MemoryStream();\nint second = 2;");
+        await Assert.That(result).Contains("int second = 2;\n\nConsole.WriteLine(first + second);");
+        await Assert.That(result).Contains("Console.WriteLine(first + second);\n\nif (args.Length > 0)");
+        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
     // Protected trivia (CORR-03/04): comments inside a construct keep the construct's layout exactly.
@@ -328,16 +455,20 @@ public sealed class CorrectionContractTests
 
             public sealed class Probe
             {
-                public void Run(int value)
+                public void Run(int value, bool a, bool b, bool c, bool d)
                 {
-                    int a = 1; int b = 2;
+                    int firstValue = 1; int secondValue = 2;
                     try { value++; } catch (Exception) { Work(); } finally { value = 0; }
                     Action act = () => { Work(); };
                     var items = new int[4];
                     items[0] = value;
-                    Configure(a, "text", b > 0);
+                    Configure(firstValue, "text", secondValue > 0);
                     Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
-                    Console.WriteLine(Describe(value, /* keep this note */ a, b));
+                    Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));
+                    bool allowed = a || b && c;
+                    Console.WriteLine(allowed);
+                    Console.WriteLine(a || b && c);
+                    Console.WriteLine(d);
             #if DEBUG
                     Work();
             #endif
@@ -426,8 +557,10 @@ public sealed class CorrectionContractTests
             // Protected layout, exactly as the SDK and final layout leave it: the comment stays inside its argument list, the
             // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
             // with no blank line inserted at the boundary.
-            await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ a, b));\n");
+            await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));\n");
             await Assert.That(text).Contains("        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
+            await Assert.That(text).Contains("        bool allowed = a\n            || b && c;\n\n        Console.WriteLine(allowed);");
+            await Assert.That(text).Contains("        Console.WriteLine(\n            a\n                || b && c\n        );\n\n        Console.WriteLine(d);");
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");
@@ -435,7 +568,7 @@ public sealed class CorrectionContractTests
             byte[] committed = File.ReadAllBytes(source);
             RewriteResult second = engine.Rewrite("normalize", [source]);
             await Assert.That(second.ChangedCount).IsEqualTo(0);
-            await Assert.That(File.ReadAllBytes(source)).IsEquivalentTo(committed);
+            await Assert.That(File.ReadAllBytes(source).SequenceEqual(committed)).IsTrue();
         }
         finally { DeleteTree(root); }
     }

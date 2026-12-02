@@ -217,7 +217,17 @@ public class CanonicalizerTests
     [Test]
     public async Task KeepsTargetTypedObjectInitializersAndConvertsExplicitListInitializers()
     {
-        const string source = "class Customer { public string Name { get; set; } = \"\"; public int Age { get; set; } } class Sample { Customer customer = new() { Name = \"Alice\", Age = 35 }; IReadOnlyList<int> values = new List<int> { 1, 2 }; List<int> concrete = new() { 3, 4 }; }";
+        const string source = """
+            class Customer {
+                public string Name { get; set; } = "";
+                public int Age { get; set; }
+            }
+            class Sample {
+                Customer customer = new() { Name = "Alice", Age = 35 };
+                IReadOnlyList<int> values = new List<int> { 1, 2 };
+                List<int> concrete = new() { 3, 4 };
+            }
+            """;
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
         await Assert.That(result).Contains("Customer customer = new() { Name = \"Alice\", Age = 35 }");
         await Assert.That(result).Contains("IReadOnlyList<int> values = [1, 2]");
@@ -228,7 +238,14 @@ public class CanonicalizerTests
     [Test]
     public async Task RestrictsCollectionExpressionsToSupportedInitializerShapes()
     {
-        const string source = "class Sample { List<int> values = new List<int> { Capacity = 10 }; int[,] grid = new int[,] { { 1, 2 }, { 3, 4 } }; IReadOnlyList<int> items = new List<int> { 5, 6 }; int[] vector = new int[] { 7, 8 }; }";
+        const string source = """
+            class Sample {
+                List<int> values = new List<int> { Capacity = 10 };
+                int[,] grid = new int[,] { { 1, 2 }, { 3, 4 } };
+                IReadOnlyList<int> items = new List<int> { 5, 6 };
+                int[] vector = new int[] { 7, 8 };
+            }
+            """;
         string first = CSharpCanonicalizer.Normalize(source, null, out _);
         string second = CSharpCanonicalizer.Normalize(first, null, out _);
         await Assert.That(first).Contains("List<int> values = new List<int> { Capacity = 10 }");
@@ -367,7 +384,15 @@ public class CanonicalizerTests
     [Test]
     public async Task TypeLevelPrimaryConstructorRetainSuppressesOnlyThatModernization()
     {
-        const string source = "// autoformat:retain modernization.primary-constructor -- Preserve explicit construction contract.\nclass Service { private readonly int _value; public Service(int value) { _value = value; } int Value() { return 1; } IReadOnlyList<int> Items = new List<int> { 2, 3 }; }";
+        const string source = """
+            // autoformat:retain modernization.primary-constructor -- Preserve explicit construction contract.
+            class Service {
+                private readonly int _value;
+                public Service(int value) { _value = value; }
+                int Value() { return 1; }
+                IReadOnlyList<int> Items = new List<int> { 2, 3 };
+            }
+            """;
         string first = CSharpCanonicalizer.Normalize(source, null, out _);
         string second = CSharpCanonicalizer.Normalize(first, null, out _);
         await Assert.That(first).Contains("// autoformat:retain modernization.primary-constructor -- Preserve explicit construction contract.");
