@@ -1,6 +1,4 @@
 using DotNetAiCodeHygiene.Core;
-using DotNetAiCodeHygiene.Core.Tests;
-using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
@@ -16,10 +14,17 @@ public sealed class CliFormatterForwardingUnitTests
     public async Task FormatAndNormalizeForwardPositionalTokensToTheFormatterOperation()
     {
         using var workspace = CliWorkspace.Create("hygiene-formatter-forwarding");
-        workspace.Write("src/Fixture.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+
+        workspace.Write(
+            "src/Fixture.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
+        );
+
         workspace.Write("src/Fixture.cs", "public class Fixture { }\n");
         workspace.Commit("clean fixture");
-        var forwarded = new List<string>();
+
+        List<string> forwarded = new();
+
         workspace.Formatter = (command, paths) =>
         {
             forwarded.Add(command + " " + string.Join(' ', paths));
@@ -33,6 +38,9 @@ public sealed class CliFormatterForwardingUnitTests
         await Assert.That(format.ExitCode).IsEqualTo(0);
         await Assert.That(normalize.ExitCode).IsEqualTo(0);
         await Assert.That(explicitFile.ExitCode).IsEqualTo(0);
-        await Assert.That(forwarded).IsEquivalentTo(new[] { "format --check", "normalize --changed", "format src/Fixture.cs" });
+
+        await Assert.That(forwarded).IsEquivalentTo(
+            new[] { "format --check", "normalize --changed", "format src/Fixture.cs" }
+        );
     }
 }

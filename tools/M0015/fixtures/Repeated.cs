@@ -1,2 +1,9 @@
 namespace Fixture;
-public partial class Repeated { public int Value { get; set; } }
+
+public partial class Repeated
+{
+    public int Value
+    {
+        get; set;
+    }
+}

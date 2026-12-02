@@ -3,18 +3,26 @@ using System.Text.Json;
 namespace DotNetAiCodeHygiene.Core;
 
 /// <summary>One evaluated item with the metadata the profile needs: identity, full path and the file that defines it.</summary>
-internal sealed record EvaluatedItem(string Identity, string FullPath, string DefiningProjectFullPath);
+internal sealed record EvaluatedItem(
+    string Identity,
+    string FullPath,
+    string DefiningProjectFullPath
+);
 
 /// <summary>
 /// Effective MSBuild evaluation of one project for one configuration: the profile's properties and item lists. Values are
 /// typed facts; interpreting them against profile policy stays in <see cref="ProfileManager"/>. Tests supply independently
 /// specified evaluations instead of starting MSBuild.
 /// </summary>
-internal sealed record EffectiveEvaluation(IReadOnlyDictionary<string, string> Properties, IReadOnlyDictionary<string, IReadOnlyList<EvaluatedItem>> Items)
+internal sealed record EffectiveEvaluation(
+    IReadOnlyDictionary<string, string> Properties,
+    IReadOnlyDictionary<string, IReadOnlyList<EvaluatedItem>> Items
+)
 {
     internal string Property(string name) => Properties.TryGetValue(name, out string? value) ? value : "";
 
-    internal IReadOnlyList<EvaluatedItem> Item(string name) => Items.TryGetValue(name, out IReadOnlyList<EvaluatedItem>? items) ? items : [];
+    internal IReadOnlyList<EvaluatedItem> Item(string name) =>
+        Items.TryGetValue(name, out IReadOnlyList<EvaluatedItem>? items) ? items : [];
 }
 
 /// <summary>Evaluates one project file for one configuration in a fixed root; the profile's only SDK evaluation boundary.</summary>
@@ -33,9 +41,15 @@ internal static class MSBuildEvaluationAdapter
     internal static ProjectEvaluator For(MSBuildEvaluationRunner runner, string root) =>
         (project, configuration) => Evaluate(runner, root, project, configuration);
 
-    private static EffectiveEvaluation Evaluate(MSBuildEvaluationRunner runner, string root, string project, string configuration)
+    private static EffectiveEvaluation Evaluate(
+        MSBuildEvaluationRunner runner,
+        string root,
+        string project,
+        string configuration
+    )
     {
         ExternalCommandResult result;
+
         try
         {
             result = runner(root, [project, "-property:Configuration=" + configuration, Properties, Items]);
@@ -65,21 +79,29 @@ internal static class MSBuildEvaluationAdapter
         using JsonDocument document = JsonDocument.Parse(json);
         JsonElement root = document.RootElement;
 
-        var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> properties = new(StringComparer.Ordinal);
+
         foreach (JsonProperty property in root.GetProperty("Properties").EnumerateObject())
         {
             properties[property.Name] = property.Value.GetString() ?? "";
         }
 
-        var items = new Dictionary<string, IReadOnlyList<EvaluatedItem>>(StringComparer.Ordinal);
+        Dictionary<string, IReadOnlyList<EvaluatedItem>> items = new(StringComparer.Ordinal);
+
         foreach (JsonProperty list in root.GetProperty("Items").EnumerateObject())
         {
-            items[list.Name] = list.Value.EnumerateArray().Select(item => new EvaluatedItem(
-                Text(item, "Identity"), Text(item, "FullPath"), Text(item, "DefiningProjectFullPath"))).ToArray();
+            items[list.Name] = list.Value.EnumerateArray().Select(
+                item => new EvaluatedItem(
+                    Text(item, "Identity"),
+                    Text(item, "FullPath"),
+                    Text(item, "DefiningProjectFullPath")
+                )
+            ).ToArray();
         }
 
         return new EffectiveEvaluation(properties, items);
     }
 
-    private static string Text(JsonElement item, string key) => item.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
+    private static string Text(JsonElement item, string key) =>
+        item.TryGetProperty(key, out JsonElement value) ? value.GetString() ?? "" : "";
 }
