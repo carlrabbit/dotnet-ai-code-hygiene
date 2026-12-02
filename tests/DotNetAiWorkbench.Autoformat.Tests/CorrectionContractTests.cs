@@ -149,7 +149,7 @@ public sealed class CorrectionContractTests
 
     // Layout (CORR-04): an expression-bodied body that must wrap starts on its own line one level below the member.
     [Test]
-    public async Task LongLogicalChainBreaksAfterOperatorsOneLevelDeeperThanItsAnchor()
+    public async Task LongLogicalChainUsesLeadingOperatorsAtOneContinuationLevel()
     {
         const string source = "class Sample {\n    bool Check(Candidate candidate) => candidate.Subject.Identity == alphaValue && candidate.RuleIdentity == betaValue && candidate.GateIdentity == gammaValue && candidate.Final;\n}";
         string result = CSharpCanonicalizer.Normalize(source, null, out _);
@@ -230,11 +230,22 @@ public sealed class CorrectionContractTests
         string layoutOnly = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _);
         string[] sourceTokens = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
         string[] layoutTokens = CSharpSyntaxTree.ParseText(layoutOnly).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
-        await Assert.That(layoutTokens).IsEquivalentTo(sourceTokens);
+        await Assert.That(
+            layoutTokens.SequenceEqual(sourceTokens, StringComparer.Ordinal)
+        ).IsTrue();
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
-        string crlf = CSharpCanonicalizer.Normalize(source.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
-        await Assert.That(crlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\n')).IsFalse();
-        await Assert.That(CSharpCanonicalizer.Normalize(crlf, null, out _)).IsEqualTo(crlf);
+        string lf = source.ReplaceLineEndings("\n");
+        string crlf = lf.ReplaceLineEndings("\r\n");
+        string fromLf = CSharpCanonicalizer.ApplyReadabilityLayout(lf, out _);
+        string fromCrlf = CSharpCanonicalizer.ApplyReadabilityLayout(crlf, out _);
+        await Assert.That(fromCrlf).IsEqualTo(fromLf.ReplaceLineEndings("\r\n"));
+        await Assert.That(fromLf.Contains('\n')).IsTrue();
+        await Assert.That(fromLf.Contains('\r')).IsFalse();
+        await Assert.That(fromCrlf.Contains("\r\n", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\n')).IsFalse();
+        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\r')).IsFalse();
+        await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromLf, out _)).IsEqualTo(fromLf);
+        await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromCrlf, out _)).IsEqualTo(fromCrlf);
     }
 
     [Test]
@@ -444,16 +455,20 @@ public sealed class CorrectionContractTests
 
             public sealed class Probe
             {
-                public void Run(int value)
+                public void Run(int value, bool a, bool b, bool c, bool d)
                 {
-                    int a = 1; int b = 2;
+                    int firstValue = 1; int secondValue = 2;
                     try { value++; } catch (Exception) { Work(); } finally { value = 0; }
                     Action act = () => { Work(); };
                     var items = new int[4];
                     items[0] = value;
-                    Configure(a, "text", b > 0);
+                    Configure(firstValue, "text", secondValue > 0);
                     Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
-                    Console.WriteLine(Describe(value, /* keep this note */ a, b));
+                    Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));
+                    bool allowed = a || b && c;
+                    Console.WriteLine(allowed);
+                    Console.WriteLine(a || b && c);
+                    Console.WriteLine(d);
             #if DEBUG
                     Work();
             #endif
@@ -542,8 +557,10 @@ public sealed class CorrectionContractTests
             // Protected layout, exactly as the SDK and final layout leave it: the comment stays inside its argument list, the
             // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
             // with no blank line inserted at the boundary.
-            await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ a, b));\n");
+            await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));\n");
             await Assert.That(text).Contains("        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
+            await Assert.That(text).Contains("        bool allowed = a\n            || b && c;\n\n        Console.WriteLine(allowed);");
+            await Assert.That(text).Contains("        Console.WriteLine(\n            a\n                || b && c\n        );\n\n        Console.WriteLine(d);");
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");
@@ -551,7 +568,7 @@ public sealed class CorrectionContractTests
             byte[] committed = File.ReadAllBytes(source);
             RewriteResult second = engine.Rewrite("normalize", [source]);
             await Assert.That(second.ChangedCount).IsEqualTo(0);
-            await Assert.That(File.ReadAllBytes(source)).IsEquivalentTo(committed);
+            await Assert.That(File.ReadAllBytes(source).SequenceEqual(committed)).IsTrue();
         }
         finally { DeleteTree(root); }
     }

@@ -200,7 +200,7 @@ internal static class CSharpLayoutEngine
             {
                 // Length is measured on the invocation head only (through the closing parenthesis). An object initializer
                 // or other trailing syntax belongs to its own boundary and must not force this argument list to wrap.
-                bool wraps = list.Arguments.Any(IsMultilineContent) || IsMultilineContent(list)
+                bool wraps = list.Arguments.Any(IsMultilineContent) || list.Arguments.Any(argument => ContainsWrappedLogical(argument, columns)) || IsMultilineContent(list)
                     || list.Parent is { } owner && HeadLong(owner.SpanStart, list.CloseParenToken.Span.End, columns(owner.GetFirstToken().SpanStart));
                 if (!wraps)
                 {
@@ -214,6 +214,26 @@ internal static class CSharpLayoutEngine
 
                 Break(list.CloseParenToken, list.OpenParenToken, 0);
             });
+        }
+
+        private bool ContainsWrappedLogical(SyntaxNode node, Func<int, int> columns)
+        {
+            foreach (SyntaxNode candidate in node.DescendantNodesAndSelf())
+            {
+                if (candidate is BinaryExpressionSyntax expression && IsLogical(expression) && !IsSameLogicalLeft(expression)
+                    && LogicalWrap(expression, LogicalOperatorCount(expression), columns(expression.SpanStart)))
+                {
+                    return true;
+                }
+
+                if (candidate is BinaryPatternSyntax pattern && IsLogical(pattern) && !IsSameLogicalLeft(pattern)
+                    && LogicalWrap(pattern, LogicalOperatorCount(pattern), columns(pattern.SpanStart)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void PlanParameterList(ParameterListSyntax list)
