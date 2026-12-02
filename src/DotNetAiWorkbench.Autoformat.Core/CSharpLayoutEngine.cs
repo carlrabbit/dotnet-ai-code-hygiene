@@ -29,7 +29,8 @@ internal static class CSharpLayoutEngine
     {
         string text = root.ToFullString();
         var planner = new Planner(root, text, NewlineFlags(root));
-        return new Walker(text, newline, planner).Run(root);
+        SyntaxNode laidOut = new Walker(text, newline, planner).Run(root);
+        return new BoundaryPass(newline).Apply(laidOut);
     }
 
     /// <summary>Per token: true when the token begins a physical line in the input.</summary>
@@ -72,8 +73,8 @@ internal static class CSharpLayoutEngine
         // Owned line starts: token start -> (anchor token start, continuation level).
         public Dictionary<int, (int Anchor, int Offset)> Breaks { get; } = new();
 
-        // Owned blank-line boundaries keyed by the token after the boundary: true requires exactly one blank line.
-        public Dictionary<int, bool> Blanks { get; } = new();
+        // Right operands whose old trailing-operator newline must be joined after the operator moves to the next line.
+        public HashSet<int> LogicalRights { get; } = new();
 
         // Constructs whose first line may move: their non-owned interior lines shift with them.
         public List<(int Start, int End)> Regions { get; } = new();
@@ -94,6 +95,7 @@ internal static class CSharpLayoutEngine
                     case AnonymousObjectCreationExpressionSyntax anonymous: PlanAnonymous(anonymous); break;
                     case ConditionalExpressionSyntax conditional: PlanConditional(conditional); break;
                     case BinaryExpressionSyntax binary when IsLogical(binary) && !IsSameLogicalLeft(binary): PlanLogical(binary); break;
+                    case BinaryPatternSyntax pattern when IsLogical(pattern) && !IsSameLogicalLeft(pattern): PlanLogical(pattern); break;
                     case ArrowExpressionClauseSyntax arrow: PlanArrow(arrow); break;
                     case AnonymousFunctionExpressionSyntax function:
                         if (function.Block is not null)
@@ -103,12 +105,13 @@ internal static class CSharpLayoutEngine
 
                         Region(function);
                         break;
-                    case CatchClauseSyntax catchClause when catchClause.Block is not null: PlanBlock(catchClause.Block, catchClause.CatchKeyword); break;
+                    case CatchClauseSyntax catchClause:
+                        if (catchClause.Block is not null) { PlanBlock(catchClause.Block, catchClause.CatchKeyword); }
+                        if (catchClause.Filter is { } filter) { PlanCatchFilter(catchClause, filter); }
+                        break;
                     case FinallyClauseSyntax finallyClause when finallyClause.Block is not null: PlanBlock(finallyClause.Block, finallyClause.FinallyKeyword); break;
                     case TryStatementSyntax tryStatement: PlanTry(tryStatement); break;
-                    case TypeDeclarationSyntax type: PlanMembers(type.Members); break;
-                    case BlockSyntax block: PlanStatements(block.Statements); break;
-                    case SwitchSectionSyntax section: PlanStatements(section.Statements); break;
+                    // Sibling blank boundaries are evaluated after Walker.Run, against final physical spans.
                 }
             }
         }
@@ -166,8 +169,20 @@ internal static class CSharpLayoutEngine
             });
 
         private static bool IsLogical(BinaryExpressionSyntax binary) => binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression);
+        private static bool IsLogical(BinaryPatternSyntax pattern) => pattern.IsKind(SyntaxKind.AndPattern) || pattern.IsKind(SyntaxKind.OrPattern);
 
         private static bool IsSameLogicalLeft(BinaryExpressionSyntax binary) => binary.Parent is BinaryExpressionSyntax parent && parent.Left == binary && parent.Kind() == binary.Kind();
+        private static bool IsSameLogicalLeft(BinaryPatternSyntax pattern) => pattern.Parent is BinaryPatternSyntax parent && parent.Left == pattern && parent.Kind() == pattern.Kind();
+
+        private static int LogicalOperatorCount(BinaryExpressionSyntax node) => IsLogical(node)
+            ? 1 + (node.Left is BinaryExpressionSyntax left && left.Kind() == node.Kind() ? LogicalOperatorCount(left) : 0)
+                + (node.Right is BinaryExpressionSyntax right && right.Kind() == node.Kind() ? LogicalOperatorCount(right) : 0)
+            : 0;
+
+        private static int LogicalOperatorCount(BinaryPatternSyntax node) => IsLogical(node)
+            ? 1 + (node.Left is BinaryPatternSyntax left && left.Kind() == node.Kind() ? LogicalOperatorCount(left) : 0)
+                + (node.Right is BinaryPatternSyntax right && right.Kind() == node.Kind() ? LogicalOperatorCount(right) : 0)
+            : 0;
 
         private void PlanArgumentList(ArgumentListSyntax list)
         {
@@ -185,7 +200,7 @@ internal static class CSharpLayoutEngine
             {
                 // Length is measured on the invocation head only (through the closing parenthesis). An object initializer
                 // or other trailing syntax belongs to its own boundary and must not force this argument list to wrap.
-                bool wraps = list.Arguments.Any(IsMultilineContent) || IsMultilineContent(list)
+                bool wraps = list.Arguments.Any(IsMultilineContent) || list.Arguments.Any(argument => ContainsWrappedLogical(argument, columns)) || IsMultilineContent(list)
                     || list.Parent is { } owner && HeadLong(owner.SpanStart, list.CloseParenToken.Span.End, columns(owner.GetFirstToken().SpanStart));
                 if (!wraps)
                 {
@@ -199,6 +214,26 @@ internal static class CSharpLayoutEngine
 
                 Break(list.CloseParenToken, list.OpenParenToken, 0);
             });
+        }
+
+        private bool ContainsWrappedLogical(SyntaxNode node, Func<int, int> columns)
+        {
+            foreach (SyntaxNode candidate in node.DescendantNodesAndSelf())
+            {
+                if (candidate is BinaryExpressionSyntax expression && IsLogical(expression) && !IsSameLogicalLeft(expression)
+                    && LogicalWrap(expression, LogicalOperatorCount(expression), columns(expression.SpanStart)))
+                {
+                    return true;
+                }
+
+                if (candidate is BinaryPatternSyntax pattern && IsLogical(pattern) && !IsSameLogicalLeft(pattern)
+                    && LogicalWrap(pattern, LogicalOperatorCount(pattern), columns(pattern.SpanStart)))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void PlanParameterList(ParameterListSyntax list)
@@ -332,7 +367,7 @@ internal static class CSharpLayoutEngine
 
             foreach (BinaryExpressionSyntax op in operators)
             {
-                Region(op.Right);
+                Region(op.OperatorToken.Parent!);
             }
 
             Region(root);
@@ -341,17 +376,123 @@ internal static class CSharpLayoutEngine
                 return;
             }
 
+            if (root.Parent is ParenthesizedExpressionSyntax parenthesized)
+            {
+                Defer(parenthesized.OpenParenToken, columns =>
+                {
+                    int column = columns(parenthesized.OpenParenToken.SpanStart) + 1;
+                    if (LogicalWrap(root, operators.Count, column))
+                    {
+                        Break(root.GetFirstToken(), parenthesized.OpenParenToken, 1);
+                        Break(parenthesized.CloseParenToken, ClosingLineAnchor(parenthesized, root.GetFirstToken()), 0);
+                    }
+                });
+            }
+
             Defer(root.GetFirstToken(), columns =>
             {
-                if (!Long(root, columns(root.SpanStart)) && !IsMultilineContent(root))
+                if (!LogicalWrap(root, operators.Count, columns(root.SpanStart)))
                 {
                     return;
                 }
 
                 foreach (BinaryExpressionSyntax op in operators)
                 {
-                    Break(op.Right.GetFirstToken(), root.GetFirstToken(), 1);
+                    ParenthesizedExpressionSyntax? group = root.Parent as ParenthesizedExpressionSyntax;
+                    if (group is not null)
+                    {
+                        Break(root.GetFirstToken(), group.OpenParenToken, 1);
+                        Break(group.CloseParenToken, ClosingLineAnchor(group, root.GetFirstToken()), 0);
+                    }
+
+                    Break(op.OperatorToken, root.GetFirstToken(), group is null ? 1 : 0);
+                    JoinLogicalRight(op.Right.GetFirstToken());
                 }
+            });
+        }
+
+        private void PlanLogical(BinaryPatternSyntax root)
+        {
+            var operators = new List<BinaryPatternSyntax>();
+            BinaryPatternSyntax current = root;
+            while (true)
+            {
+                operators.Add(current);
+                if (current.Left is BinaryPatternSyntax left && left.Kind() == root.Kind()) { current = left; }
+                else { break; }
+            }
+
+            Region(root);
+            if (Protected(root) || CSharpCanonicalizer.Retained(root, "readability.long-line")) { return; }
+            if (root.Parent is ParenthesizedPatternSyntax parenthesized)
+            {
+                Defer(parenthesized.OpenParenToken, columns =>
+                {
+                    int column = columns(parenthesized.OpenParenToken.SpanStart) + 1;
+                    if (LogicalWrap(root, operators.Count, column))
+                    {
+                        Break(root.GetFirstToken(), parenthesized.OpenParenToken, 1);
+                        Break(parenthesized.CloseParenToken, ClosingLineAnchor(parenthesized, root.GetFirstToken()), 0);
+                    }
+                });
+            }
+            Defer(root.GetFirstToken(), columns =>
+            {
+                if (!LogicalWrap(root, operators.Count, columns(root.SpanStart))) { return; }
+                foreach (BinaryPatternSyntax op in operators)
+                {
+                    ParenthesizedPatternSyntax? group = root.Parent as ParenthesizedPatternSyntax;
+                    if (group is not null)
+                    {
+                        Break(root.GetFirstToken(), group.OpenParenToken, 1);
+                        Break(group.CloseParenToken, ClosingLineAnchor(group, root.GetFirstToken()), 0);
+                    }
+
+                    Break(op.OperatorToken, root.GetFirstToken(), group is null ? 1 : 0);
+                    JoinLogicalRight(op.Right.GetFirstToken());
+                }
+            });
+        }
+
+        private void JoinLogicalRight(SyntaxToken token)
+        {
+            LogicalRights.Add(token.SpanStart);
+        }
+
+        private static SyntaxToken ClosingLineAnchor(SyntaxNode group, SyntaxToken fallback) => group.Parent switch
+        {
+            BinaryExpressionSyntax { Right: var right } binary when right == group => binary.OperatorToken,
+            BinaryPatternSyntax { Right: var right } pattern when right == group => pattern.OperatorToken,
+            _ => group.Parent?.GetFirstToken() ?? fallback
+        };
+
+        private bool LogicalWrap(SyntaxNode root, int operatorCount, int column) =>
+            operatorCount >= 2 || LogicalLeaves(root) >= 3 || Long(root, column) || IsMultilineContent(root) || SourceNewline(root);
+
+        private static int LogicalLeaves(SyntaxNode node) => node switch
+        {
+            ParenthesizedExpressionSyntax parenthesized when IsLogicalTree(parenthesized.Expression) => LogicalLeaves(parenthesized.Expression),
+            ParenthesizedPatternSyntax parenthesized => LogicalLeaves(parenthesized.Pattern),
+            BinaryExpressionSyntax binary when IsLogical(binary) => LogicalLeaves(binary.Left) + LogicalLeaves(binary.Right),
+            BinaryPatternSyntax pattern when IsLogical(pattern) => LogicalLeaves(pattern.Left) + LogicalLeaves(pattern.Right),
+            _ => 1
+        };
+
+        private static bool IsLogicalTree(SyntaxNode node) => node is BinaryExpressionSyntax binary && IsLogical(binary) || node is BinaryPatternSyntax pattern && IsLogical(pattern);
+
+        private void PlanCatchFilter(CatchClauseSyntax clause, CatchFilterClauseSyntax filter)
+        {
+            if (Protected(filter) || Protected(clause)) { return; }
+            Defer(filter.OpenParenToken, columns =>
+            {
+                ExpressionSyntax condition = filter.FilterExpression;
+                bool wraps = condition is BinaryExpressionSyntax expression && IsLogical(expression)
+                    ? LogicalWrap(expression, LogicalOperatorCount(expression), columns(expression.SpanStart))
+                    : condition is IsPatternExpressionSyntax isPattern && isPattern.Pattern is BinaryPatternSyntax pattern
+                        && LogicalWrap(pattern, LogicalOperatorCount(pattern), columns(pattern.SpanStart));
+                if (!wraps) { return; }
+                Break(condition.GetFirstToken(), filter.OpenParenToken, 1);
+                Break(filter.CloseParenToken, clause.CatchKeyword, 0);
             });
         }
 
@@ -368,7 +509,8 @@ internal static class CSharpLayoutEngine
                 // The body would start on the arrow's line; break after `=>` when it is long there or inherently multi-line.
                 bool wraps = body switch
                 {
-                    BinaryExpressionSyntax binary when IsLogical(binary) && !IsSameLogicalLeft(binary) => Long(binary, columns(body.SpanStart)) || IsMultilineContent(binary),
+                    BinaryExpressionSyntax binary when IsLogical(binary) && !IsSameLogicalLeft(binary) => LogicalWrap(binary, LogicalOperatorCount(binary), columns(body.SpanStart)),
+                    IsPatternExpressionSyntax isPattern when isPattern.Pattern is BinaryPatternSyntax pattern => LogicalWrap(pattern, LogicalOperatorCount(pattern), columns(body.SpanStart)),
                     ConditionalExpressionSyntax conditional => Long(conditional, columns(body.SpanStart)) || IsMultilineContent(conditional),
                     InvocationExpressionSyntax invocation => Long(invocation, columns(body.SpanStart)) || IsMultilineContent(invocation),
                     _ => false
@@ -419,46 +561,6 @@ internal static class CSharpLayoutEngine
             }
         }
 
-        private void PlanMembers(SyntaxList<MemberDeclarationSyntax> members)
-        {
-            for (int index = 1; index < members.Count; index++)
-            {
-                MemberDeclarationSyntax previous = members[index - 1], current = members[index];
-                if (CSharpCanonicalizer.Retained(current, "readability.comments"))
-                {
-                    continue;
-                }
-
-                // Methods, constructors and nested types are separated by exactly one blank line, and so are their
-                // boundaries with fields and properties. Adjacent fields and properties may remain grouped.
-                Blanks[current.GetFirstToken().SpanStart] = IsBlockMember(previous) || IsBlockMember(current);
-            }
-        }
-
-        private static bool IsBlockMember(MemberDeclarationSyntax member) => member is BaseMethodDeclarationSyntax or BaseTypeDeclarationSyntax or DelegateDeclarationSyntax;
-
-        private void PlanStatements(SyntaxList<StatementSyntax> statements)
-        {
-            for (int index = 1; index < statements.Count; index++)
-            {
-                StatementSyntax previous = statements[index - 1], current = statements[index];
-                if (current is LocalFunctionStatementSyntax
-                    || CSharpCanonicalizer.Retained(current, "readability.visual-block") || CSharpCanonicalizer.Retained(previous, "readability.visual-block")
-                    || HasDirectiveTrivia(current) || HasDirectiveTrivia(previous))
-                {
-                    continue;
-                }
-
-                bool declarationTransition = (previous is LocalDeclarationStatementSyntax) != (current is LocalDeclarationStatementSyntax);
-                bool flowTransition = IsFlow(previous) != IsFlow(current);
-                Blanks[current.GetFirstToken().SpanStart] = declarationTransition || flowTransition;
-            }
-        }
-
-        private static bool IsFlow(StatementSyntax statement) => statement is IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or TryStatementSyntax or UsingStatementSyntax or LockStatementSyntax;
-
-        private static bool HasDirectiveTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true)
-            .Any(t => t.IsKind(SyntaxKind.DisabledTextTrivia) || t.HasStructure && t.GetStructure() is DirectiveTriviaSyntax);
     }
 
     private sealed class Walker(string source, string newline, Planner planner)
@@ -490,6 +592,17 @@ internal static class CSharpLayoutEngine
                 int original = OriginalIndent(token.SpanStart);
                 SyntaxTriviaList leading = Leading(token);
                 int prefix = PrefixLength(leading);
+                if (planner.LogicalRights.Contains(token.SpanStart) && previous is { } logicalOperator && IsLogicalOperator(logicalOperator))
+                {
+                    leading = SyntaxFactory.TriviaList().AddRange(leading.Skip(prefix));
+                    prefix = 0;
+                    SyntaxTriviaList operatorTrailing = Trailing(logicalOperator);
+                    if (CountEol(operatorTrailing) > 0)
+                    {
+                        trailingEdits[logicalOperator.SpanStart] = SyntaxFactory.TriviaList(SyntaxFactory.Whitespace(" "));
+                    }
+                    leadingEdits[token.SpanStart] = leading;
+                }
                 bool previousEnds = previous is { } prior && CountEol(Trailing(prior)) > 0;
                 bool startsLine = previous is null || previousEnds || CountEol(leading, prefix) > 0;
 
@@ -498,22 +611,6 @@ internal static class CSharpLayoutEngine
                     int indent = (anchorIndent.TryGetValue(owned.Anchor, out int anchor) ? anchor : currentIndent) + Step * owned.Offset;
                     EnsureLineEnd(prev);
                     leadingEdits[token.SpanStart] = Build(indent, [], leading, prefix);
-                    currentIndent = indent;
-                    startsLine = true;
-                }
-                else if (previous is { } blankPrev && planner.Blanks.TryGetValue(token.SpanStart, out bool required))
-                {
-                    int previousEol = CountEol(Trailing(blankPrev));
-                    if (previousEol == 0)
-                    {
-                        EnsureLineEnd(blankPrev);
-                        previousEol = 1;
-                    }
-
-                    int existingEol = CountEol(leading, prefix);
-                    int desired = required || previousEol + existingEol >= 2 ? 2 : 1;
-                    int indent = original + shift;
-                    leadingEdits[token.SpanStart] = Build(indent, Enumerable.Repeat(SyntaxFactory.EndOfLine(newline), Math.Max(0, desired - previousEol)), leading, prefix);
                     currentIndent = indent;
                     startsLine = true;
                 }
@@ -659,6 +756,9 @@ internal static class CSharpLayoutEngine
             return width;
         }
 
+        private static bool IsLogicalOperator(SyntaxToken token) => token.IsKind(SyntaxKind.AmpersandAmpersandToken)
+            || token.IsKind(SyntaxKind.BarBarToken) || token.IsKind(SyntaxKind.AndKeyword) || token.IsKind(SyntaxKind.OrKeyword);
+
         /// <summary>The leading-space width of the physical line containing a position, read from the input text.</summary>
         private int OriginalIndent(int position)
         {
@@ -671,5 +771,149 @@ internal static class CSharpLayoutEngine
 
             return width;
         }
+    }
+
+    /// <summary>Applies sibling blank boundaries using the final spans produced by the one layout walk.</summary>
+    private sealed class BoundaryPass(string newline)
+    {
+        private readonly Dictionary<int, (bool Blank, string Indent)> required = new();
+        private Microsoft.CodeAnalysis.Text.SourceText layoutText = null!;
+
+        public SyntaxNode Apply(SyntaxNode root)
+        {
+            string text = root.ToFullString();
+            layoutText = Microsoft.CodeAnalysis.Text.SourceText.From(text);
+            foreach (SyntaxNode node in root.DescendantNodesAndSelf())
+            {
+                switch (node)
+                {
+                    case TypeDeclarationSyntax type: Members(type.Members, text); break;
+                    case BaseNamespaceDeclarationSyntax ns: Members(ns.Members, text); break;
+                    case CompilationUnitSyntax unit:
+                        Members(unit.Members, text);
+                        var globals = unit.Members.OfType<GlobalStatementSyntax>().ToArray();
+                        Statements(globals.Select(item => item.Statement).ToArray(), text);
+                        break;
+                    case BlockSyntax block: Statements(block.Statements.ToArray(), text); break;
+                    case SwitchSectionSyntax section: Statements(section.Statements.ToArray(), text); break;
+                }
+            }
+
+            if (required.Count == 0) { return root; }
+            SyntaxToken[] tokens = root.DescendantTokens().ToArray();
+            var trailing = new Dictionary<int, SyntaxTriviaList>();
+            var leading = new Dictionary<int, SyntaxTriviaList>();
+            SyntaxToken? previous = null;
+            foreach (SyntaxToken token in tokens)
+            {
+                if (previous is { } prior && required.TryGetValue(token.SpanStart, out (bool Blank, string Indent) boundary))
+                {
+                    SyntaxTriviaList before = leading.TryGetValue(token.SpanStart, out SyntaxTriviaList existingLeading) ? existingLeading : token.LeadingTrivia;
+                    SyntaxTriviaList after = trailing.TryGetValue(prior.SpanStart, out SyntaxTriviaList existingTrailing) ? existingTrailing : prior.TrailingTrivia;
+                    if (boundary.Blank)
+                    {
+                        int afterEol = CountEol(after);
+                        if (afterEol == 0)
+                        {
+                            int end = after.Count;
+                            while (end > 0 && after[end - 1].IsKind(SyntaxKind.WhitespaceTrivia)) { end--; }
+                            after = SyntaxFactory.TriviaList(after.Take(end)).Add(SyntaxFactory.EndOfLine(newline));
+                            afterEol = 1;
+                        }
+
+                        int prefix = PrefixLength(before);
+                        var items = BoundaryPrefix(before, prefix, Math.Max(0, 2 - afterEol), boundary.Indent);
+                        items.AddRange(before.Skip(prefix));
+                        leading[token.SpanStart] = SyntaxFactory.TriviaList(items);
+                        trailing[prior.SpanStart] = after;
+                    }
+                    else
+                    {
+                        // Compact excess whitespace-only blank lines without touching attached comments.
+                        int prefix = PrefixLength(before);
+                        int total = CountEol(after) + CountEol(before.Take(prefix));
+                        if (total > 2 && before.Skip(prefix).All(t => !t.IsKind(SyntaxKind.EndOfLineTrivia)))
+                        {
+                            int keep = Math.Max(0, 2 - CountEol(after));
+                            leading[token.SpanStart] = SyntaxFactory.TriviaList(BoundaryPrefix(before, prefix, keep, boundary.Indent)).AddRange(before.Skip(prefix));
+                        }
+                    }
+                }
+
+                previous = token;
+            }
+
+            var changed = new HashSet<int>(leading.Keys.Concat(trailing.Keys));
+            return root.ReplaceTokens(tokens.Where(token => changed.Contains(token.SpanStart)), (token, _) =>
+            {
+                if (leading.TryGetValue(token.SpanStart, out SyntaxTriviaList lead)) { token = token.WithLeadingTrivia(lead); }
+                if (trailing.TryGetValue(token.SpanStart, out SyntaxTriviaList trail)) { token = token.WithTrailingTrivia(trail); }
+                return token;
+            });
+        }
+
+        private void Members(IReadOnlyList<MemberDeclarationSyntax> members, string text)
+        {
+            for (int i = 1; i < members.Count; i++)
+            {
+                MemberDeclarationSyntax previous = members[i - 1], current = members[i];
+                if (ProtectedBoundary(previous, current)) { continue; }
+                bool always = IsBlockMember(previous) || IsBlockMember(current) || IsProperty(previous) || IsProperty(current);
+                Mark(previous, current, always || Multiline(previous) || Multiline(current), text);
+            }
+        }
+
+        private void Statements(IReadOnlyList<StatementSyntax> statements, string text)
+        {
+            for (int i = 1; i < statements.Count; i++)
+            {
+                StatementSyntax previous = statements[i - 1], current = statements[i];
+                if (ProtectedBoundary(previous, current)) { continue; }
+                bool declarationTransition = (previous is LocalDeclarationStatementSyntax) != (current is LocalDeclarationStatementSyntax);
+                bool flow = IsFlow(previous) || IsFlow(current);
+                bool localFunction = previous is LocalFunctionStatementSyntax || current is LocalFunctionStatementSyntax;
+                Mark(previous, current, declarationTransition || flow || localFunction || Multiline(previous) || Multiline(current), text);
+            }
+        }
+
+        private void Mark(SyntaxNode previous, SyntaxNode current, bool blank, string text) => required[current.GetFirstToken().SpanStart] = (blank, LineIndent(text, current.GetFirstToken().SpanStart));
+
+        private static string LineIndent(string text, int position)
+        {
+            int lineStart = position == 0 ? 0 : text.LastIndexOf('\n', position - 1) + 1;
+            int end = lineStart;
+            while (end < position && text[end] is ' ' or '\t') { end++; }
+            return text[lineStart..end];
+        }
+
+        private bool Multiline(SyntaxNode node)
+        {
+            int start = node is MemberDeclarationSyntax member ? MemberCodeStart(member) : node.SpanStart;
+            return layoutText.Lines.GetLineFromPosition(start).LineNumber
+                != layoutText.Lines.GetLineFromPosition(node.Span.End).LineNumber;
+        }
+
+        private static int MemberCodeStart(MemberDeclarationSyntax member) => member.ChildNodes()
+            .FirstOrDefault(child => child is not AttributeListSyntax)?.SpanStart ?? member.SpanStart;
+
+        private static bool ProtectedBoundary(SyntaxNode previous, SyntaxNode current) =>
+            CSharpCanonicalizer.Retained(previous, "readability.visual-block") || CSharpCanonicalizer.Retained(current, "readability.visual-block")
+            || CSharpCanonicalizer.Retained(previous, "readability.comments") || CSharpCanonicalizer.Retained(current, "readability.comments")
+            || HasDirectiveTrivia(previous) || HasDirectiveTrivia(current);
+
+        private static bool IsBlockMember(MemberDeclarationSyntax member) => member is BaseMethodDeclarationSyntax or BaseTypeDeclarationSyntax or DelegateDeclarationSyntax
+            || member is EventDeclarationSyntax { AccessorList: not null };
+        private static bool IsProperty(MemberDeclarationSyntax member) => member is PropertyDeclarationSyntax or IndexerDeclarationSyntax;
+        private static bool IsFlow(StatementSyntax statement) => statement is IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or ForEachStatementSyntax or ForEachVariableStatementSyntax or WhileStatementSyntax or DoStatementSyntax or TryStatementSyntax or UsingStatementSyntax or LockStatementSyntax or CheckedStatementSyntax or UnsafeStatementSyntax or FixedStatementSyntax or BlockSyntax;
+        private static bool HasDirectiveTrivia(SyntaxNode node) => node.DescendantTrivia(descendIntoTrivia: true).Any(t => t.IsKind(SyntaxKind.DisabledTextTrivia) || t.HasStructure && t.GetStructure() is DirectiveTriviaSyntax);
+        private static int PrefixLength(SyntaxTriviaList list) { int i = 0; while (i < list.Count && (list[i].IsKind(SyntaxKind.EndOfLineTrivia) || list[i].IsKind(SyntaxKind.WhitespaceTrivia))) { i++; } return i; }
+        private List<SyntaxTrivia> BoundaryPrefix(SyntaxTriviaList before, int prefix, int eolCount, string lineIndent)
+        {
+            var items = Enumerable.Repeat(SyntaxFactory.EndOfLine(newline), eolCount).ToList();
+            if (lineIndent.Length > 0) { items.Add(SyntaxFactory.Whitespace(lineIndent)); }
+            return items;
+        }
+        private static int CountEol(IEnumerable<SyntaxTrivia> list) => list.Count(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+        private static int CountEol(SyntaxTriviaList list) => CountEol((IEnumerable<SyntaxTrivia>)list);
     }
 }
