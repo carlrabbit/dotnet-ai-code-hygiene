@@ -1,0 +1,23 @@
+  Determining projects to restore...
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Word\Yadg.Word.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Presentation\Yadg.Presentation.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.WordRenderer\Yadg.WordRenderer.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\third-party\DiagramForge\src\DiagramForge\DiagramForge.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Renderer\Yadg.Renderer.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Cli\Yadg.Cli.csproj (in 368 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\tests\Yadg.IntegrationTests\Yadg.IntegrationTests.csproj (in 369 ms).
+  Restored C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Core\Yadg.Core.csproj (in 368 ms).
+  DiagramForge -> C:\srcC\General\m0034-regen-a4\yadg\third-party\DiagramForge\src\DiagramForge\bin\Debug\net10.0\DiagramForge.dll
+  Yadg.Core -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Core\bin\Release\net10.0\Yadg.Core.dll
+  Yadg.Renderer -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Renderer\bin\Release\net10.0\Yadg.Renderer.dll
+  Yadg.WordRenderer -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.WordRenderer\bin\Release\net10.0\Yadg.WordRenderer.dll
+  Yadg.Presentation -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Presentation\bin\Release\net10.0\Yadg.Presentation.dll
+  Yadg.Word -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Word\bin\Release\net10.0\Yadg.Word.dll
+  Yadg.Cli -> C:\srcC\General\m0034-regen-a4\yadg\src\Yadg.Cli\bin\Release\net10.0\yadg.dll
+  Yadg.IntegrationTests -> C:\srcC\General\m0034-regen-a4\yadg\tests\Yadg.IntegrationTests\bin\Release\net10.0-windows\Yadg.IntegrationTests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:14.46
