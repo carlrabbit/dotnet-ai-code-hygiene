@@ -1,5 +1,3 @@
-using DotNetAiCodeHygiene.Core;
-
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 [Category("Unit")]
@@ -22,6 +20,7 @@ public sealed class M0010CapabilityTests
     public async Task SDKFormatterUsesFixedApprovedDiagnosticInventory()
     {
         string[] expected = ["IDE0005", "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0004", "IDE0037"];
+
         await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(expected);
     }
 }

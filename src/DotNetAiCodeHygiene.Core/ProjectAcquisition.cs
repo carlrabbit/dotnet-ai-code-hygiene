@@ -17,5 +17,6 @@ internal sealed record ProjectAcquisition(Func<Workspace> CreateWorkspace, Func<
             RoslynWorkspaceRegistration.EnsureRegistered();
             return MSBuildWorkspace.Create(new Dictionary<string, string> { ["DesignTimeBuild"] = "true" });
         },
-        (workspace, projectFile) => ((MSBuildWorkspace)workspace).OpenProjectAsync(projectFile).GetAwaiter().GetResult());
+        (workspace, projectFile) => ((MSBuildWorkspace)workspace).OpenProjectAsync(projectFile).GetAwaiter().GetResult()
+    );
 }

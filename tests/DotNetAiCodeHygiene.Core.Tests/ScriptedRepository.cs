@@ -1,5 +1,3 @@
-using DotNetAiCodeHygiene.Core;
-
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
@@ -23,7 +21,11 @@ internal sealed class ScriptedRepository
     /// <summary>A repository with one committed checkpoint on <paramref name="branch"/>: the state most workflows start from.</summary>
     internal static ScriptedRepository Committed(string root, string branch = "main")
     {
-        var repository = new ScriptedRepository(root) { branch = branch };
+        ScriptedRepository repository = new(root)
+        {
+            branch = branch
+        };
+
         repository.Checkpoint("c0");
         return repository;
     }
@@ -31,7 +33,10 @@ internal sealed class ScriptedRepository
     /// <summary>A repository with an unborn HEAD and no references: Git reports HEAD as "UNBORN" for it.</summary>
     internal static ScriptedRepository Unborn(string root) => new(root);
 
-    internal string Root { get; }
+    internal string Root
+    {
+        get;
+    }
 
     internal string Head => head;
 
@@ -49,7 +54,12 @@ internal sealed class ScriptedRepository
     internal ScriptedRepository OnBranch(string name)
     {
         branch = name;
-        if (head != "UNBORN") { references[name] = head; }
+
+        if (head != "UNBORN")
+        {
+            references[name] = head;
+        }
+
         return this;
     }
 
@@ -97,7 +107,11 @@ internal sealed class ScriptedRepository
     }
 
     /// <summary>Declares the changed hunks of <paramref name="path"/> against <paramref name="reference"/>.</summary>
-    internal ScriptedRepository Hunk(string reference, string path, params ChangedHunk[] values)
+    internal ScriptedRepository Hunk(
+        string reference,
+        string path,
+        params ChangedHunk[] values
+    )
     {
         hunks[(Key(reference), path)] = values;
         return this;
@@ -107,6 +121,7 @@ internal sealed class ScriptedRepository
     private string Key(string reference)
     {
         string commit = Resolve(reference);
+
         return commit.Length > 0 ? commit : reference;
     }
 
@@ -115,33 +130,56 @@ internal sealed class ScriptedRepository
         Head: () => head,
         Status: () => status.ToArray(),
         MergeBase: MergeBase,
-        PathsChangedSince: merge => changedSince.TryGetValue(Key(merge), out string[]? paths) ? paths : Array.Empty<string>(),
-        Hunks: (reference, path) => hunks.TryGetValue((Key(reference), path), out ChangedHunk[]? values) ? values : Array.Empty<ChangedHunk>(),
+        PathsChangedSince: merge => changedSince.TryGetValue(Key(merge), out string[]? paths)
+            ? paths
+            : Array.Empty<string>(),
+        Hunks: (reference, path) => hunks.TryGetValue((Key(reference), path), out ChangedHunk[]? values)
+            ? values
+            : Array.Empty<ChangedHunk>(),
         Branch: () => branch,
         StagedIdentity: () => Staged,
         HasMergeBase: reference => Resolve(reference).Length > 0 && related.Contains(reference),
         RemoteHead: () => RemoteHead,
-        ReferenceCommit: Resolve);
+        ReferenceCommit: Resolve
+    );
 
     private string MergeBase(string reference)
     {
         if (Resolve(reference).Length == 0 || !related.Contains(reference))
         {
-            throw new DotNetAiCodeHygiene.Core.ProductException($"Git ref '{reference}' is invalid or has no merge base with HEAD.");
+            throw new DotNetAiCodeHygiene.Core.ProductException(
+                $"Git ref '{reference}' is invalid or has no merge base with HEAD."
+            );
         }
+
         return Resolve(reference);
     }
 
     /// <summary>Resolves a specification the way the adapter asks for it: <c>name^{commit}</c>, <c>refs/remotes/name</c> or a bare name.</summary>
     private string Resolve(string specification)
     {
-        string name = specification.EndsWith("^{commit}", StringComparison.Ordinal) ? specification[..^"^{commit}".Length] : specification;
-        if (name == "HEAD") { return head == "UNBORN" ? "" : head; }
-        if (name.StartsWith("refs/remotes/", StringComparison.Ordinal)) { name = name["refs/remotes/".Length..]; }
+        string name = specification.EndsWith("^{commit}", StringComparison.Ordinal)
+            ? specification[..^"^{commit}".Length]
+            : specification;
+
+        if (name == "HEAD")
+        {
+            return head == "UNBORN" ? "" : head;
+        }
+
+        if (name.StartsWith("refs/remotes/", StringComparison.Ordinal))
+        {
+            name = name["refs/remotes/".Length..];
+        }
+
         return references.TryGetValue(name, out string? commit) ? commit : "";
     }
 
-    private ScriptedRepository Track(string path, bool untracked, bool deleted)
+    private ScriptedRepository Track(
+        string path,
+        bool untracked,
+        bool deleted
+    )
     {
         status.RemoveAll(entry => entry.Path == path);
         status.Add(new RepositoryPathStatus(path, untracked, deleted));

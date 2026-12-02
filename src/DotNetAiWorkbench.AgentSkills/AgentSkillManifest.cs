@@ -38,6 +38,7 @@ internal static class AgentSkillManifest
     public static State Read(AgentSkillDefinition skill, string path)
     {
         AgentSkillFiles.EnsureNotRedirected(path);
+
         if (Directory.Exists(path))
         {
             return new State(Kind.Unrecognized, null);
@@ -52,17 +53,34 @@ internal static class AgentSkillManifest
         {
             using JsonDocument document = JsonDocument.Parse(AgentSkillFiles.ReadAllBytes(path));
             JsonElement root = document.RootElement;
+
             if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 4)
             {
                 return new State(Kind.Unrecognized, null);
             }
 
             bool versionMatches = root.TryGetProperty("schemaVersion", out JsonElement version)
-                && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int number) && number == SchemaVersion;
-            bool ownerMatches = root.TryGetProperty("owner", out JsonElement owner) && owner.ValueKind == JsonValueKind.String && owner.GetString() == skill.OwnerId;
-            bool nameMatches = root.TryGetProperty("skill", out JsonElement name) && name.ValueKind == JsonValueKind.String && name.GetString() == skill.Name;
-            string? fingerprint = root.TryGetProperty("skillSha256", out JsonElement sha) && sha.ValueKind == JsonValueKind.String ? sha.GetString() : null;
-            if (versionMatches && ownerMatches && nameMatches && IsSha256(fingerprint))
+                && version.ValueKind == JsonValueKind.Number
+                && version.TryGetInt32(out int number)
+                && number == SchemaVersion;
+
+            bool ownerMatches = root.TryGetProperty("owner", out JsonElement owner)
+                && owner.ValueKind == JsonValueKind.String
+                && owner.GetString() == skill.OwnerId;
+
+            bool nameMatches = root.TryGetProperty("skill", out JsonElement name)
+                && name.ValueKind == JsonValueKind.String
+                && name.GetString() == skill.Name;
+
+            string? fingerprint = root.TryGetProperty("skillSha256", out JsonElement sha)
+                && sha.ValueKind == JsonValueKind.String
+                ? sha.GetString()
+                : null;
+
+            if (versionMatches
+                && ownerMatches
+                && nameMatches
+                && IsSha256(fingerprint))
             {
                 return new State(Kind.Owned, fingerprint);
             }
@@ -86,13 +104,18 @@ internal static class AgentSkillManifest
             $"  \"owner\": \"{skill.OwnerId}\",\n" +
             $"  \"skill\": \"{skill.Name}\",\n" +
             $"  \"skillSha256\": \"{skillSha256}\"\n" +
-            "}\n");
+            "}\n"
+        );
 
     /// <summary>Computes the lowercase SHA-256 hex fingerprint of the given bytes.</summary>
     /// <param name="bytes">The bytes to hash.</param>
     /// <returns>The lowercase hexadecimal digest.</returns>
-    public static string Sha256(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    public static string Sha256(ReadOnlySpan<byte> bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
     private static bool IsSha256(string? value) =>
-        value is { Length: 64 } && value.All(character => character is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+        value is { Length: 64 } && value.All(
+            character => character is (>= '0' and <= '9')
+                or (>= 'a' and <= 'f')
+        );
 }

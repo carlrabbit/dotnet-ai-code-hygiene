@@ -1,6 +1,5 @@
 using DotNetAiCodeHygiene.Core;
 using DotNetAiCodeHygiene.Core.Tests;
-using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
@@ -15,11 +14,17 @@ public sealed class CliFormatterRootUnitTests
     public async Task AutonomousFormatterPassIsKeyedByTheRepositoryRootWhenInvokedFromASubdirectory()
     {
         using var workspace = CliWorkspace.Create("hygiene-formatter-root");
-        workspace.Write("src/Fixture.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+
+        workspace.Write(
+            "src/Fixture.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
+        );
+
         workspace.Write("src/Nested/Fixture.cs", "public class Fixture { }\n");
         workspace.Commit("fixture checkpoint");
 
-        var formatterRoots = new List<string>();
+        List<string> formatterRoots = new();
+
         HygieneDependencies dependencies = ControlledDependencies.Scripted(workspace.Git) with
         {
             Formatter = root =>
@@ -29,11 +34,21 @@ public sealed class CliFormatterRootUnitTests
             },
         };
 
-        ProcessResult result = await workspace.RunFromSubdirectory("src/Nested", dependencies, "bootstrap", "--output", "json");
+        ProcessResult result = await workspace.RunFromSubdirectory(
+            "src/Nested",
+            dependencies,
+            "bootstrap",
+            "--output",
+            "json"
+        );
 
         await Assert.That(result.ExitCode).IsEqualTo(0);
         await Assert.That(formatterRoots.Count).IsGreaterThan(0);
+
         string expected = Path.GetFullPath(workspace.Root).TrimEnd(Path.DirectorySeparatorChar);
-        await Assert.That(formatterRoots.All(root => Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) == expected)).IsTrue();
+
+        await Assert.That(
+            formatterRoots.All(root => Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) == expected)
+        ).IsTrue();
     }
 }
