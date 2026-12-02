@@ -4,7 +4,7 @@
 
 **Milestone:** `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`
 **Planning base:** workbench `main` `33f438a3c4507ea5ad86ac12bb587adacc682273`
-**State:** A3 focused correction on PR #51 (`f68f12a`, on accepted A3 `99f3b04`): the SDK fixture gained two discriminating regression cases; documented focused validation `eng/autoformat/validate.ps1` 57/57 passes. Owner review of A3 pending. CORR-07 deferred pending owner authorization; no regeneration performed. REVIEW-01 pending; DOC-01 partial. M0034 is not closed.
+**State:** A4 ready on reconciled main; PR #60 post-A3 workbench evidence reviewed; A4 implementation pending; corrected regeneration deferred, REVIEW-01 pending, DOC-01 partial.
 
 Each obligation ID has exactly one **current status** below. Earlier statuses and evidence are kept in the history section; they do not compete with the current table.
 
@@ -29,7 +29,7 @@ Each obligation ID has exactly one **current status** below. Earlier statuses an
 | CORR-04 | implemented (A3); owner review pending | Preliminary custom readability pass removed: `Modernize` runs before SDK style and whitespace, and `ApplyReadabilityLayout` runs exactly once after SDK whitespace. Tests `SdkStylePhaseReceivesModernizedSourceWithoutReadabilityLayout` (SDK input has no preliminary layout), `InitializerLengthDoesNotWrapAShortConstructorArgumentList`, `GenuinelyLongArgumentListStillUsesTheVerticalLayout`, `EngineCanonicalizesCompactFlowBoundariesInOnePass`. A2 final outputs with sticky premature wraps (PR #49 `2f82400`) remain historical evidence. |
 | CORR-05 | done | One project-aware evaluation per `init` (`ProjectAwareEvaluationCount`); missing and conflicting settings both rejected before publish; truthful `changedPaths` (created, upgraded or ready). Test `EachSuccessfulInitializationPerformsOneProjectAwareEvaluation`. Corrected workbench `init` timing: see CORR-07 history. |
 | CORR-06 | verified locally (A3 focused, `f68f12a`); owner review pending | Documented command `eng/autoformat/validate.ps1` (builds the Autoformat CLI and runs its focused project): 57/57 pass at `f68f12a`, including the extended committed real-SDK fixture `SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint`. Two A3 regression cases were added to that single fixture: an overlong explicit-type declaration shortened by SDK implicit object creation (intermediate length 126 columns, final `new(sourceDocument, outputPath, enabled)` inline) and a compact control-flow block whose physical line is 127 columns, with a short `return new(null, null, null);` after SDK expansion. Discrimination: the same fixture run against the A2 generation (`9aba26a`, temporary check-only worktree, removed) wraps both constructor calls vertically (`new(` and `return new(`), while A3 keeps them inline. The second normalize remains byte-identical. The Hygiene CLI batch test passes. Three Hygiene CLI tests (`IsolatedRepositorySupportsJsonExplainAndIgnoreLifecycle`, `ModernizationReviewDecideRecordsOneOccurrenceAndItemAcceptanceIsRejected`, `NativeSuppressionsAreValidatedSeparatelyAndDoNotDisableOtherSdkFixes`) fail identically on accepted revision `da07279`; they predate A3 and are not addressed here. |
-| CORR-07 | deferred (owner review of A3 required) | No A3 regeneration performed or authorized in this pass. A2 final generation on CLI `66eb444`, Workbench #49 `2f82400` and YADG #26 `a880cab` remains historical evidence; see record below and do not treat it as A3 output. |
+| CORR-07 | deferred (A4 correction then separate regeneration authorization) | Post-A3 workbench raw output PR #60 (f84ba7e) reviewed by owner; no new YADG generation established. A4 regeneration not authorized. A2 final generation on CLI `66eb444`, Workbench #49 `2f82400` and YADG #26 `a880cab` remains historical evidence; see record below and do not treat it as A3 output. |
 | CORR-08 | reconciled locally; owner review pending | Operative phase responsibilities (`docs/specs/REWRITES.md`), research record (A3 focused verification section), milestone and PR #51 description reconciled to the A3 sequencing, the A2 history (three published generations, the final-generation over-wrap defect), and this focused round (`f68f12a`). No new experiment output, regeneration or owner acceptance is claimed. |
 
 ## CORR-07 A2 regeneration record (historical)
@@ -67,7 +67,7 @@ The full text of the round-1 and round-2 obligation rows (with their detailed ev
 
 ## Completion accounting
 
-Fourteen obligation IDs are tracked: six original (`TOOL-01`, `YADG-01`, `SELF-01`, `BUILD-01`, `REVIEW-01`, `DOC-01`) and eight correction IDs (`CORR-01` to `CORR-08`). Each has one current status above. `REVIEW-01` is not marked complete by any agent, and M0034 is not closed; both depend on the project owner's decision on the corrected outputs. No extra receipts, test case maps, repeat timing study, release suite or new review infrastructure is part of this ledger.
+Eighteen obligation IDs are tracked: four A4 IDs below, six original (`TOOL-01`, `YADG-01`, `SELF-01`, `BUILD-01`, `REVIEW-01`, `DOC-01`) and eight correction IDs (`CORR-01` to `CORR-08`). Each has one current status in its respective table. `REVIEW-01` is not marked complete by any agent, and M0034 is not closed; both depend on the project owner's decision on the corrected outputs. No extra receipts, test case maps, repeat timing study, release suite or new review infrastructure is part of this ledger.
 
 
 ## A3 focused verification history (2026-11-30, `f68f12a`)
@@ -78,3 +78,14 @@ Fourteen obligation IDs are tracked: six original (`TOOL-01`, `YADG-01`, `SELF-0
 - Discrimination evidence (A2 generation output for the modified fixture): intermediate case, `ReportDefinitionCollectionBuilder report = new(` wrapped; compact case, `return new(` wrapped. Under A3 both are inline.
 - Not run, by instruction: experimental repository regeneration, diagnostic builds of either experiment, branch changes to either experiment, broad aggregate validation, release qualification, packaging and benchmarks.
 - Still deferred or pending: CORR-07 (owner authorization), REVIEW-01 (owner decision), DOC-01 (completion note deferred until the owner decides).
+
+## A4 — current obligations (2026-12-02)
+
+| ID | Current status | Material outcome / evidence |
+|---|---|---|
+| A4-01 | pending | Canonical independent control-flow and multiline statement boundaries, compact allowed groups and protected clauses/trivia. |
+| A4-02 | pending | Canonical property and multiline member boundaries, compact field groups, protected attachment and first-run final physical layout integration without a second full layout pass. |
+| A4-03 | pending | Leading Boolean/pattern logical operators, semantic operand threshold, precedence/nesting/parenthesis and existing-break handling, expression-body/catch-filter interaction, source safety and idempotence. |
+| A4-04 | pending | Focused discriminating verification, affected specifications, current ledger and PR #60 review evidence; no unauthorized experiment or release. |
+
+A4 is a deliberate new product preference, not a claim that the previous implementation violated its then-current contract. A3 evidence remains historical. PR #60 at f84ba7e, base c3ece69, 121/126 files changed, 466.3 s normalize, diagnostic build 0 errors/12 warnings (reported). Owner reviewed favorably and requested further blank lines and leading operators. No final owner acceptance or new YADG generation claimed. All 18 IDs retained.

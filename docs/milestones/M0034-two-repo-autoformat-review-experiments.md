@@ -1,7 +1,7 @@
 # Milestone — M0034: Two-Repository Autoformat Review Experiments
 
 **ID:** M0034  
-**State:** A3 implemented on PR #51 — single authoritative custom readability pass; focused Autoformat verification 57/57; AWAITING HUMAN REVIEW of the A3 implementation. CORR-07 deferred pending owner review; REVIEW-01 pending; DOC-01 partial. M0034 is not closed and is not self-approved.  
+**State:** A4 ready — owner-authorized final-layout newline and logical-operator correction; prior A3 integrated, PR #60 reviewed; corrected regeneration deferred; M0034 not closed.
 **Type:** investigation with bounded product correction  
 **Planning base:** workbench `main` at `33f438a3c4507ea5ad86ac12bb587adacc682273`  
 **Methodology:** pinned Agentic Project Guides **1.1.1** in `.guide/system/` and project `docs/PROJECT-GUIDANCE.md`  
@@ -212,3 +212,71 @@ Use existing fast string-in/string-out checks for the independently callable mod
 ### Execution sequencing and review
 
 The A2 final generations at Workbench PR #49 `2f82400` and YADG PR #26 `a880cab` remain historical evidence for CLI `66eb444`, not A3 validation. **Do not run either full repository experiment or diagnostic target build in this correction round; do not modify their branches or generated source.** CORR-07 remains pending for the corrected A3 revision, with the completed A2 regeneration evidence preserved. After review of the focused implementation, the owner will decide whether/when to authorize further regeneration under the existing A2 route; this defers, not silently waives, the obligation. Stop at implementation review with CORR-07 deferred, REVIEW-01 pending and DOC-01 partial. Do not claim milestone COMPLETE or that only owner approval remains while implementation or required evidence is outstanding. Keep all 14 obligation IDs with one current status per ID.
+
+
+## A4 — Final-layout visual boundaries and leading logical operators (2026-12-02; ready)
+
+**Accepted planning baseline:** workbench main `f97868a05be622b79cff510ca4891c348b4a6148`, including merged correction PRs #55–#57 and #59. **Review evidence:** [workbench experiment PR #60](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/60), raw head `f84ba7e228802ad4f22c9f86ed7fe41e91fa44fc`, produced from correction revision c3ece69; reported 121/126 files changed, normalize 466.3 s, diagnostic build 0 errors/12 warnings. Owner reviewed the output positively and requested further newline and logical wrapping rules on 2026-12-02. This is not unconditional acceptance of all earlier target outputs. PR #58 is earlier evidence; #49 and YADG #26 remain historical. A4 supersedes conflicting A2/A3 readability rules, verification and execution sequencing only. Historical contracts and IDs remain traceable.
+
+### Binding layout decisions (A4-01, A4-02, A4-03)
+
+Update the existing fixed readability policy (no new configurable options or rule IDs). One blank line means exactly two physical line terminators between adjacent code lines, excluding attached comments/attributes and indentation.
+
+**Statement boundaries:** within each sibling statement list (blocks, switch sections, and consecutive top-level global statements), require one blank line when either statement is an independent structured control-flow statement (existing IsFlow kinds, plus foreach-variable, checked/unsafe and fixed/block statements where applicable), when exactly one is a declaration (existing local declaration transition), or when either occupies multiple physical code lines in the final wrapped layout. Treat local functions as independent declarations with boundaries on both sides. A declaration using statement syntax (using declaration) remains a declaration, not a using control-flow statement. Terminal simple statements (return/throw/break/continue) are not structured control-flow solely because of their keyword; retain existing declaration/flow transitions and existing user blank boundaries. Ordinary adjacent single-line declarations and ordinary adjacent single-line actions may remain compact; do not infer groups based on declared types, receiver, names or semantic purpose. Do not insert blank lines between a control statement and its embedded body, or between linked clauses (else, else if, catch, finally, do/while), within an expression, between a receiver and member access, or inside a for header. Do not add a blank immediately inside opening/closing braces merely because a neighbor is multiline.
+
+**Member boundaries:** within each sibling member list of a type, namespace or compilation unit, always separate properties (including expression-bodied and auto-properties), indexers, methods, constructors, operators, delegates, events with accessor bodies and nested/top-level types from their adjacent members by one blank line. Also separate any multiline member from adjacent members. Consecutive single-line fields/constants and field-like events may remain compact. Enum values, accessor lists and separated argument/parameter/initializer lists are not sibling member lists for this rule. Use the actual declaration span, not leading documentation/attributes alone, to decide multiline status; attributes and docs remain attached, with the separating line before them. Do not insert blank lines at file-scoped namespace, using, attribute or directive boundaries indiscriminately.
+
+**Final physical layout:** existing A3 sequence remains binding: Modernize → batched SDK style → batched SDK whitespace → one final custom layout operation → retained-comment stabilization → final notices. Current CSharpLayoutEngine.Planner.PlanMembers/PlanStatements decide Blanks before the walk, whereas deferred argument/conditional/logical wrapping is decided during Walker.Run. SourceNewline/IsMultilineContent alone cannot tell whether a previously single-line declaration becomes multiline. Compute blank boundaries from actual resulting layout, within the same final operation: separate the existing wrapping/indentation calculation from a bounded syntax-aware whitespace-boundary substep on the laid-out tree (or equivalently track finalized spans and finalize their boundary trivia after the walk). Do not invoke the full layout planner twice, add SDK passes, iterate to convergence, or add a new public phase. No repeated parsing per statement/member; use a single line map and sibling traversal. A newly wrapped statement/member must gain its boundary on the first invocation. Preserve exact token order/text, indentation of existing continuation lines, LF/CRLF, comments, directives, disabled text, raw strings and retain behavior; count physical newlines within the declaration/statement code span (including multiline literal content), not leading/trailing trivia. Preserve existing optional blank boundaries, compact excess whitespace-only blank lines to one as before. Preserve leading/trailing comment attachment; skip ambiguous/protected directive or retain boundaries, including either adjacent retained construct, rather than moving comments across a boundary. Do not let a blank edit override an owned line break or duplicate a newline. Existing source selection, mutation, diagnostics and phase reporting unchanged.
+
+**Leading logical operators (A4-03):** apply to Roslyn BinaryExpressionSyntax logical &&/|| and BinaryPatternSyntax and/or; no semantic model, no token regex, no changes to bitwise operators, unary !/not, equality, arithmetic or pattern syntax. A same-level maximal chain of identical operators has N operands (N-1 operators); wrap when N >= 3, physical flat extent exceeds the existing 120-column soft target at the final anchor, or the chain already has logical-boundary line breaks / an operand requiring multiline layout. Additionally, an expression containing at least three logical leaf operands across mixed &&/|| (or mixed and/or), counting recursively through parenthesized logical groups but not through unrelated calls/lambdas/conditional operands, must wrap its outermost logical level even if that level has only two operands. Do not automatically force every short two-operand nested group multiline. Count logical leaves, not arbitrary comparison tokens. Align all operators of a wrapped chain on the same continuation column (first operand's anchor-line indentation + four spaces), break immediately before the operator and use one space after it. Use syntax tree precedence and explicit parentheses, flatten only the same-kind left-associative presentation chain without crossing parentheses or different-kind nodes; preserve original syntax, parentheses and evaluation order exactly. Remove an existing whitespace-only break after the owned operator when moving it before; never leave an operator alone or manufacture a blank line within the expression. Existing trailing-operator multiline input is canonicalized to leading style on the first run; retain wrapped shape on repeat. When a higher-precedence unparenthesized operand needs wrapping, its operator column is one continuation level deeper than the parent chain. When a parenthesized logical operand itself needs wrapping, keep its opening parenthesis on its owning line (e.g. `|| (`), place the first inner operand one level deeper than that line, align inner operators with that first inner operand, and put the closing parenthesis at the owning line's indentation. A short two-operand group remains inline if it fits and has no existing break; a nested three-operand chain, overlong group or existing multiline group wraps recursively. For a root logical group inside ordinary condition delimiters (if/while/when etc.) preserve the existing enclosing condition delimiter layout; do not introduce a blanket rule for wrapping every condition's parentheses. For a wrapped catch filter, use the existing catch header plus a vertical when condition: opening parenthesis after when, first condition line +4, logical continuations +8, close aligned with catch header. Use same principle for pattern alternatives. Expression-bodied members whose expression wraps break after =>; extend PlanArrow's wrap prediction to the semantic operand threshold and pattern-containing expressions so first run already has the correct shape. Protected trivia and readability.long-line retains continue to prevent unsafe reflow. Existing final long-line notices are counted once from final text.
+
+Canonical examples (spaces are normative at the shown anchor; no extra parentheses are inserted):
+```csharp
+bool result = a
+    || (b && c)
+    || d;
+
+bool mixed = a
+    || b && c
+    || d;
+
+bool deep = a
+    || (
+        b
+        && c
+        && d
+    )
+    || e;
+
+bool nested = a
+    || (
+        b
+        && (
+            c
+            || d
+            || e
+        )
+    )
+    || f;
+
+bool Test() =>
+    a
+        || b
+        || c;
+```
+For an unparenthesized higher-precedence operand that must wrap, use e.g. `a` followed by `    || b` followed by `        && c` and `        && d`, followed by `    || e` at the outer level. For a root mixed expression `a || b && c`, wrap only the outer OR (three leaves; keep b && c compact). A lone short `a && b` remains inline. Pattern `error is IOException or JsonException or UnauthorizedAccessException` uses leading or lines, preserving the `is` and pattern tokens. Existing `a ||\nb ||\nc` becomes leading-operator layout, not double breaks. These examples express layout only and need not be complete compiling programs.
+
+### Verification and bounded scope (A4-04)
+
+Executor: established Windows 11 / PowerShell / SDK 11 environment, TUnit and existing authoritative wrapper `eng/autoformat/validate.ps1 -Class <class> [-Method <method>]` checked in source; prior successful PR #60 diagnostic build and #56/#59 corrections are documented evidence, not fresh execution by planner. No external prerequisite beyond established repository tools. Confirm clean accepted baseline and existing SDK availability, no new software/CI. If main advances, reconcile the exact amendment and material conflicts with planning before implementation.
+
+Use cheap string-in/string-out checks in existing CanonicalizerTests / CorrectionContractTests with independent exact expected output. Select a few high-information combined fixtures: (1) consecutive independent guards/if/try/foreach and attached clauses; adjacent compact declarations/actions stay grouped; multiline local declaration and action that wrap only in final layout receive first-run boundaries, and attached comments/retains remain protected; (2) field/constant group, newly wrapped initializer, consecutive properties, decorated property and method/type boundary; (3) short two-operand versus three-operand logical chain, mixed implicit/explicit precedence, short nested group versus long or three-operand inner group, pre-existing trailing breaks, logical patterns and catch filter, expression-bodied threshold. Assert exact whitespace, original token sequence (layout-only entrypoint), syntax parse validity for valid input, first-run expected output, byte-identical repeat and LF/CRLF invariance (construct explicit line endings in fixtures; do not rely on checkout raw-literal newline). Update existing trailing-operator assertion `LongLogicalChainBreaksAfterOperatorsOneLevelDeeperThanItsAnchor` to new contract and update genuinely superseded compact-property/multiline-boundary assertions; don't loosen unrelated assertions. Keep distinct comment/directive/retain negative examples. Test actual phase composition via existing seam only if needed for changed interaction. Reuse existing real SDK fixture evidence where unaffected; if a real SDK phase would materially alter the newly wrapped shape on repeat, extend the existing single committed fixture with one representative logical/boundary case and run it once through existing wrapper, not a new suite or separate SDK test per rule. No complete workbench, release qualification, stress, repeated target normalization or performance study.
+
+A4 is a focused product correction only. Do not regenerate either target repository, modify existing experimental PRs, or merge raw formatter output in this round; await separate owner authorization for the next experiment. Do not use PR #60 as source baseline. Keep existing M0034 review obligations pending; record PR #60 as actual post-A3 self-host evidence, not a YADG regeneration or acceptance of all prior results. At completion report focused evidence, actual limitations and updated operative READABILITY/REWRITES as needed. Record all 18 IDs; new A4 IDs below. Stop for owner review after A4 implementation (outstanding experimental regeneration and final M0034 review remain deferred/pending, not silently waived). No new milestone, guide change, unrelated refactoring, M0037 migration or release.
+
+### A4 acceptance obligations
+
+- **A4-01:** Canonical independent control-flow and multiline statement boundaries, compact allowed groups and protected clauses/trivia.
+- **A4-02:** Canonical property and multiline member boundaries, compact field groups, protected attachment and first-run final physical layout integration without a second full layout pass.
+- **A4-03:** Leading Boolean/pattern logical operators, semantic operand threshold, precedence/nesting/parenthesis and existing-break handling, expression-body/catch-filter interaction, source safety and idempotence.
+- **A4-04:** Focused discriminating verification, affected specifications, current ledger and PR #60 review evidence; no unauthorized experiment or release.
