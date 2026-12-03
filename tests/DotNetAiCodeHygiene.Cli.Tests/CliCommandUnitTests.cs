@@ -207,6 +207,28 @@ public sealed class CliCommandUnitTests
         return new CommandOutcome(exitCode, standardOutput.ToString(), standardError.ToString());
     }
 
+    // Single reservation (MET-03): the root wrapper reserves the destination once; the skill subcommand adds no second reservation.
+    [Test]
+    public async Task SkillShowWithMetricsWritesOneRecordThroughTheRootWrapper()
+    {
+        string repo = NewRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "hygiene-metrics-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "skill", "show", "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsTrue();
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
+            await Assert.That(document.RootElement.GetProperty("operation").GetString()).IsEqualTo("skill.show");
+        }
+        finally
+        {
+            if (File.Exists(destination)) { File.Delete(destination); }
+            Delete(repo);
+        }
+    }
+
     private static string NewRepository() => ControlledDependencies.CreateRepository("cli-unit");
 
     private static void Delete(string path)

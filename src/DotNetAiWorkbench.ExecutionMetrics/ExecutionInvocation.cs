@@ -217,6 +217,9 @@ public sealed class ExecutionScope : IDisposable
         }
     }
 
+    /// <summary>Adds an invocation-level workload total through the owning invocation; the owner adds it exactly once.</summary>
+    public void AddWorkload(string name, long amount) => invocation?.AddWorkload(name, amount);
+
     /// <summary>Adds a nonnegative counter for this span (for example a file or project count).</summary>
     public void AddCount(string name, long amount)
     {

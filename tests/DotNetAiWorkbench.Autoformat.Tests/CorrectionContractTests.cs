@@ -791,6 +791,28 @@ public sealed class CorrectionContractTests
         }
     }
 
+    // Excluded target (AUTO-01): a selected file that the project removes from compilation is never handed to any SDK phase or rewritten.
+    [Test]
+    public async Task ExplicitFileRemovedFromCompilationIsNeverFormatted()
+    {
+        string root = CreateRepository();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"Skip.cs\" /></ItemGroup></Project>");
+            string skipped = Path.Combine(root, "Skip.cs");
+            await File.WriteAllTextAsync(skipped, "class Skip { }\n");
+            var phaseFiles = new List<string>();
+            var engine = new RewriteEngine(root, (_, _, files, _, _, _) => { phaseFiles.AddRange(files); return (0, string.Empty); });
+
+            try { engine.Rewrite("normalize", [skipped]); }
+            catch (ProductException) { }
+
+            await Assert.That(phaseFiles.Any(path => Path.GetFileName(path).Equals("Skip.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
+            await Assert.That(File.ReadAllText(skipped)).IsEqualTo("class Skip { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
     // Removed target (AUTO-01): an explicit path that no longer exists is rejected before any phase runs.
     [Test]
     public async Task RemovedExplicitTargetIsRejectedBeforeAnyPhase()
@@ -830,6 +852,8 @@ public sealed class CorrectionContractTests
             await Assert.That(Reads("sourceSnapshot")).IsEqualTo(1);
             await Assert.That(Reads("modernize")).IsEqualTo(0);
             await Assert.That(Reads("finalPass")).IsEqualTo(1);
+            // Invocation-owned selected-file total is added exactly once for the rewrite.
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(1);
         }
         finally { DeleteTree(root); }
     }

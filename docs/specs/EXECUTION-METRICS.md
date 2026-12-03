@@ -90,8 +90,8 @@ The record contains no raw command lines, arguments, repository paths, file cont
 - Timing is single-run on the measuring host and is not a regression gate.
 - Disk activity is unavailable on this platform; `sdkVersion` may be null.
 - The record describes what was observed, not the causes of slowness.
-- Metrics currently cover Autoformat phases and Git/`dotnet` child processes, and the root command span for Hygiene and AgentTrace. Hygiene internal adapters (repository, MSBuild and detached-launch seams) and AgentTrace store operations are not yet instrumented individually (M0037 MET-04 outstanding); their work is attributed to the root span's exclusive time.
-- The "explicitly named output file or store path" destination rule is enforced for AgentTrace `--out` and the working directory; configured store database and lock paths are not yet checked (M0037 MET-04 outstanding).
+- Metrics cover Autoformat phases and Git/`dotnet` child processes; Hygiene's real adapters (repository facts, MSBuild evaluation, `dotnet` commands, detached start); and AgentTrace store open, lock, append and read. Each adapter span sits under the root command span, so the root's exclusive time is what no child covers.
+- A destination is refused before the product acts when it already exists, lies inside the working directory or repository (including `.git`), equals an explicit product output file, lies inside the configured AgentTrace store (the JSONL directory, or the SQLite database's `-wal`, `-shm` and `-journal` files and its lock directory), has a missing parent, or sits below a symbolic link or junction.
 
 ## How agents request metrics
 

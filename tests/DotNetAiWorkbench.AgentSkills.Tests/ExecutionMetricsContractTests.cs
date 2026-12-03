@@ -185,6 +185,62 @@ public sealed class ExecutionMetricsContractTests
         finally { Delete(dir); }
     }
 
+    // Missing versus zero (MET-02): an unavailable counter is null and unavailable; a measured zero delta is measured zero.
+    [Test]
+    public async Task UnavailableCountersAreMissingWhileAMeasuredZeroDeltaStaysZero()
+    {
+        long[] ticks = [0];
+        var clock = new ExecutionClock(() => ticks[0], 1000);
+        ResourceSample sample = ResourceSample.Empty with { ProcessCpuMs = 5, AllocatedBytes = 100 };
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, clock, new ResourceProbe(() => sample));
+        ExecutionScope measured = invocation.Root.Child("measured", measureResources: true);
+        measured.Finish(ExecutionOutcome.Complete);
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+        ResourceObservation cpu = record.ResourceObservations.Single(observation => observation.SpanId == measured.Id && observation.Metric == "cpuMs");
+        await Assert.That(cpu.Status).IsEqualTo("measured");
+        await Assert.That(cpu.Value).IsEqualTo(0);
+        ResourceObservation gc = record.ResourceObservations.Single(observation => observation.SpanId == measured.Id && observation.Metric == "gen2Collections");
+        await Assert.That(gc.Status).IsEqualTo("unavailable");
+        await Assert.That(gc.Value).IsNull();
+    }
+
+    [Test]
+    public async Task UnavailableProbeReportsEveryCounterAsMissingNeverAsZero()
+    {
+        long[] ticks = [0];
+        var clock = new ExecutionClock(() => ticks[0], 1000);
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, clock, ResourceProbe.Unavailable);
+        ExecutionScope span = invocation.Root.Child("work", measureResources: true);
+        span.Finish(ExecutionOutcome.Complete);
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+        ResourceObservation[] observations = record.ResourceObservations.Where(observation => observation.SpanId == span.Id).ToArray();
+        await Assert.That(observations.Length).IsGreaterThan(0);
+        await Assert.That(observations.All(observation => observation.Value is null && observation.Status == "unavailable")).IsTrue();
+    }
+
+    // Retained-handle fallback (MET-02): a counter that decreases between entry and exit is unavailable, not negative.
+    [Test]
+    public async Task DecreasingCounterFallsBackToUnavailableInsteadOfANegativeDelta()
+    {
+        long[] ticks = [0];
+        var clock = new ExecutionClock(() => ticks[0], 1000);
+        ResourceSample entry = ResourceSample.Empty with { ProcessCpuMs = 5, AllocatedBytes = 100 };
+        ResourceSample exit = ResourceSample.Empty with { ProcessCpuMs = 5, AllocatedBytes = 50 };
+        int captures = 0;
+        // Root entry and child entry read `entry`; every later capture reads `exit`.
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, clock, new ResourceProbe(() => captures++ < 2 ? entry : exit));
+        ExecutionScope span = invocation.Root.Child("work", measureResources: true);
+        span.Finish(ExecutionOutcome.Complete);
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+        ResourceObservation allocated = record.ResourceObservations.Single(observation => observation.SpanId == span.Id && observation.Metric == "allocatedBytes");
+        await Assert.That(allocated.Status).IsEqualTo("unavailable");
+        await Assert.That(allocated.Value).IsNull();
+        await Assert.That(allocated.Reason).IsEqualTo("counterUnavailable");
+    }
+
     private static string? RejectionOf(string destination, string[] forbiddenDirectories, string[] forbiddenFiles)
     {
         try

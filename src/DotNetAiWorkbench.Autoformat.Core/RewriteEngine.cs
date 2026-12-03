@@ -102,6 +102,8 @@ public sealed class RewriteEngine
             : ["canonicalize.csharp", .. CSharpCanonicalizer.Rules, "format.csharp.sdk.whitespace", .. ApprovedDiagnostics.Select(id => "sdk." + id)];
 
         rewriteSpan.AddCount("eligibleFiles", eligible.Length);
+        // Invocation-level selected-file total, owned here and added exactly once per rewrite.
+        rewriteSpan.AddWorkload("selectedFiles", eligible.Length);
         if (eligible.Length == 0)
         {
             return new(command, 0, 0, 0, [], [], selectedRules, []);
