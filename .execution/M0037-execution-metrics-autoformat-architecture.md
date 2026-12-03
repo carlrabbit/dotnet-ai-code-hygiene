@@ -4,7 +4,7 @@
 
 **Milestone:** `docs/milestones/M0037-execution-metrics-autoformat-architecture.md`
 **Planning base:** `d10f24acd2177212848a8c58259734ee8aa76dd3`
-**State:** ready; implementation pending (1.2.0 executor-oriented design reconciliation; all 12 obligations retained)
+**State:** implementing; A1 bounded continuation prepared after PR #66 draft (all 12 obligations retained; reconcile actual progress on implementation branch)
 
 | ID | Current status | Material outcome / evidence |
 |---|---|---|
@@ -22,3 +22,7 @@
 | DOC-01 | pending | Reconcile operative architecture, specs, engineering, CLI help/skills and ledger, and record bounded experiment decisions and remaining limitations. |
 
 Keep one current status per ID and retain evidence/limitations in completion notes. Baseline and redesigned performance measurements are investigative, not hard timing gates. No M0034 review or release acceptance implied.
+
+## A1 checkpoint handoff
+
+PR #66 head `b20c92064c48a6abc2d22aafc907ea1ea2e22ed6` reports partial implementation and YADG comparison, with local-only evidence. No row promoted to done by planner on that report alone. Recover evidence, reconcile each row, and resume under A1 in the primary milestone. Baseline artifact checkpoint `e3e5ee93af57fd00672c226286d5ebd0783e00be`. Outstanding correctness, Workbench comparison, bounded acquisition trial, authoritative focused verification and documentation. No genuine blocker established by current draft report.
