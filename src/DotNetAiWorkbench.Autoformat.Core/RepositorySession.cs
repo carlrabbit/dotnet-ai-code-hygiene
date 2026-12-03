@@ -158,8 +158,9 @@ internal sealed class RepositorySession : IDisposable
                         {
                             XDocument projectDocument = XDocument.Load(projectPath);
                             if (!SdkProjectDetection.IsSdkStyle(projectDocument)) { continue; }
-                            Project opened = Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult();
-                            Project project = Workspace.CurrentSolution.GetProject(opened.Id)!;
+                            // Reuse the project if it is already in the workspace: one evaluation per project per command.
+                            Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(projectPath), StringComparison.OrdinalIgnoreCase));
+                            Project project = existing ?? Workspace.CurrentSolution.GetProject(Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult().Id)!;
                             Document? document = project.Documents.FirstOrDefault(candidate => candidate.FilePath is not null
                                 && Path.GetFullPath(candidate.FilePath).Equals(target, StringComparison.OrdinalIgnoreCase));
                             if (document is not null)
