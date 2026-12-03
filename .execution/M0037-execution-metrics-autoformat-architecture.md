@@ -27,11 +27,11 @@ Keep one current status per ID and retain evidence/limitations in completion not
 
 ## Next action (exact)
 
-1. MET-04: instrument Hygiene composition adapters and AgentTrace store operations at owning boundaries, passing the invocation root from `Handle` into `TraceService`.
-2. VAL-01: add the discriminating metrics tests (exclusive time, concurrency, failure closure, destination rejection, disabled parity) and the git-label regression test; run `eng/agentskills/validate.ps1` and `eng/agenttrace/validate.ps1` with class selectors.
-3. AUTO-01/02/04/05: add the listed fixture tests and run the Autoformat validator with class selectors.
-4. DOC-01: update ARCHITECTURE.md, ENGINEERING.md, REWRITES.md, README and CLI help/skill text for `--metrics`.
-5. Update PR #66 description and mark each ID's final status here.
+1. MET-03/VAL-01: add the destination-rejection and writer-failure tests, the Hygiene skill single-reservation contrast, and the AgentTrace secret-sentinel test; add the AgentTrace configured store and lock path destination checks.
+2. AUTO-01/02/05: add the linked/reparse contrast fixture tests, the exactly-one-owner-per-phase test and the file-read count assertion; run the Autoformat validator with class selectors.
+3. AUTO-04: add the partial style-failure test.
+4. DOC-01: verify CLI help and the embedded skill text for `--metrics`.
+5. Update PR #66 and mark each ID's final status here.
 
 ## A1 checkpoint handoff
 
