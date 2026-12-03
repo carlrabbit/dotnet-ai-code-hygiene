@@ -1,20 +1,36 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 using DotNetAiWorkbench.AgentTrace;
 
 var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.");
 var version = new Option<bool>("--version") { Description = "Show AgentTrace version." };
 root.Options.Add(version);
 root.SetAction(parse => parse.GetValue(version) ? ShowVersion() : 0);
+var metrics = new MetricsCommandOptions("agenttrace", ProductVersion());
+metrics.AddTo(root);
 
 Option<string> Session() => new("--session") { Required = true, Description = "Caller-selected session key." };
 Option<string?> Actor() => new("--actor") { Description = "Optional caller-selected actor key." };
-Option<string?> Repo() => new("--repo") { Description = "Repository root; defaults to the current Git worktree." };
+Option<string?> Repo() => ProtectedOptions.Repo;
 Option<string?> Optional(string name, string description) => new(name) { Description = description };
 Option<string> Required(string name, string description) => new(name) { Required = true, Description = description };
-void Handle(Command command, Func<ParseResult, Task<int>> action) => command.SetAction(parse => Catch(() => action(parse)));
+DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? activeScope = null;
+TraceService Service(string? repo) => new TraceService(repo, activeScope);
+void Handle(Command command, Func<ParseResult, Task<int>> action) => command.SetAction(parse => metrics.ExecuteAsync(
+    parse,
+    OperationName(parse),
+    () => ForbiddenDirectories(parse),
+    () => ForbiddenFiles(parse),
+    invocation =>
+    {
+        activeScope = invocation.Root;
+        return Catch(() => action(parse));
+    },
+    Console.Error));
 void AddLifecycle(string name, string description)
 {
     var command = new Command(name, description);
@@ -23,12 +39,12 @@ void AddLifecycle(string name, string description)
     if (name == "mark")
     {
         var note = Required("--note", "Marker note."); command.Options.Add(note);
-        Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note)!)));
+        Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note)!)));
     }
     else
     {
         var note = Optional("--note", "Optional lifecycle annotation."); command.Options.Add(note);
-        Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note))));
+        Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note))));
     }
 
     root.Subcommands.Add(command);
@@ -48,7 +64,7 @@ var commandStart = new Command("start", "Append the exact command text and its d
     var label = Optional("--label", "Optional safe disambiguating label, repeated on the matching end.");
     var sensitive = new Option<bool>("--sensitive") { Description = "Store only the unkeyed SHA-256 fingerprint and sensitivity flag; --label is optional." };
     commandStart.Options.Add(session); commandStart.Options.Add(actor); commandStart.Options.Add(repo); commandStart.Options.Add(text); commandStart.Options.Add(label); commandStart.Options.Add(sensitive);
-    Handle(commandStart, p => Record(() => new TraceService(p.GetValue(repo)).RecordCommandStart(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive))));
+    Handle(commandStart, p => Record(() => Service(p.GetValue(repo)).RecordCommandStart(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive))));
 }
 var commandEnd = new Command("end", "Append a command result and correlate by exact text fingerprint, actor and optional label.");
 {
@@ -59,7 +75,7 @@ var commandEnd = new Command("end", "Append a command result and correlate by ex
     var exitCode = new Option<int?>("--exit-code") { Description = "Reported command exit code." };
     var status = Optional("--status", "Reported completion status, such as complete, failed, interrupted, or incomplete.");
     commandEnd.Options.Add(session); commandEnd.Options.Add(actor); commandEnd.Options.Add(repo); commandEnd.Options.Add(text); commandEnd.Options.Add(label); commandEnd.Options.Add(sensitive); commandEnd.Options.Add(exitCode); commandEnd.Options.Add(status);
-    Handle(commandEnd, p => Record(() => new TraceService(p.GetValue(repo)).RecordCommandEnd(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive), p.GetValue(exitCode), p.GetValue(status))));
+    Handle(commandEnd, p => Record(() => Service(p.GetValue(repo)).RecordCommandEnd(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive), p.GetValue(exitCode), p.GetValue(status))));
 }
 commandGroup.Subcommands.Add(commandStart); commandGroup.Subcommands.Add(commandEnd); root.Subcommands.Add(commandGroup);
 
@@ -76,7 +92,7 @@ foreach (string edge in new[] { "start", "end" })
         command.Options.Add(status);
     }
 
-    Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordOperation(p.GetValue(session)!, p.GetValue(actor), edge, p.GetValue(kind)!, p.GetValue(name)!, p.GetValue(label), edge == "end" ? p.GetValue(status) : null)));
+    Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordOperation(p.GetValue(session)!, p.GetValue(actor), edge, p.GetValue(kind)!, p.GetValue(name)!, p.GetValue(label), edge == "end" ? p.GetValue(status) : null)));
     operationGroup.Subcommands.Add(command);
 }
 root.Subcommands.Add(operationGroup);
@@ -84,7 +100,7 @@ root.Subcommands.Add(operationGroup);
 var sessions = new Command("sessions", "Discover session keys in the selected store.");
 var sessionsRepo = Repo(); var sessionsFormat = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text or json." };
 sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
-Handle(sessions, p => Task.FromResult(WriteSessions(new TraceService(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
+Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
 foreach (string mode in new[] { "report", "export" })
@@ -93,16 +109,66 @@ foreach (string mode in new[] { "report", "export" })
     var session = Session(); var repo = Repo();
     var format = new Option<string>("--format") { DefaultValueFactory = _ => mode == "report" ? "text" : "json", Description = mode == "report" ? "text or markdown." : "json or jsonl." };
     var output = Optional("--out", "Write to a file instead of stdout.");
+    ProtectedOptions.Output = output;
     read.Options.Add(session); read.Options.Add(repo); read.Options.Add(format); read.Options.Add(output);
-    Handle(read, p => Task.FromResult(Render(mode, new TraceService(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
+    Handle(read, p => Task.FromResult(Render(mode, Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
     root.Subcommands.Add(read);
 }
 
-root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace")));
+root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace"), metrics));
 return await root.Parse(args).InvokeAsync();
 
-static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
+static int ShowVersion() { Console.WriteLine(ProductVersion()); return 0; }
+static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+// The report must never land in the repository whose store is written (including .agenttrace and .git), nor in the
+// explicit --out target. Without --repo the invocation directory is the conservative boundary.
+// The metrics destination is refused before the action when it would land in the repository, the configured store or its lock.
+static string[] ForbiddenDirectories(ParseResult parse) => TraceProtection(parse).Directories;
+static string[] ForbiddenFiles(ParseResult parse) => TraceProtection(parse).Files;
+
+// Protected locations for --metrics, from the resolved trace repository (no store is opened or created here): the working
+// directory, the resolved repository root, the configured store and lock, and the explicit --out file.
+static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
+{
+    string cwd = Environment.CurrentDirectory;
+    string? repo = parse.GetValue(ProtectedOptions.Repo);
+    var directories = new List<string> { Path.GetFullPath(cwd) };
+    var files = new List<string>();
+    try
+    {
+        ResolvedTrace resolved = TraceRepository.Resolve(repo);
+        directories.Add(resolved.Root);
+        (string[] storeDirectories, string[] storeFiles) = TraceRepository.ProtectedStoragePaths(resolved);
+        directories.AddRange(storeDirectories);
+        files.AddRange(storeFiles);
+    }
+    catch (TraceException)
+    {
+        // Unresolvable configuration: protect the actual worktree and any explicit repository; the command reports the real error.
+        string? worktree = DotNetAiWorkbench.ExecutionMetrics.ExecutionReportDestination.WorktreeRootOf(cwd);
+        if (worktree is not null) { directories.Add(worktree); }
+        if (!string.IsNullOrWhiteSpace(repo)) { directories.Add(Path.GetFullPath(repo)); }
+    }
+
+    if (ProtectedOptions.Output is not null && parse.GetValue(ProtectedOptions.Output) is string output) { files.Add(Path.GetFullPath(output, cwd)); }
+    return (directories.ToArray(), files.ToArray());
+}
+static string? StringOption(ParseResult parse, string name) => parse.CommandResult.Command.Options.FirstOrDefault(option => option.Name == name) is Option<string?> typed ? parse.GetValue(typed) : null;
+static string OperationName(ParseResult parse)
+{
+    var names = new List<string>();
+    CommandResult? current = parse.CommandResult;
+    while (current is not null && current.Parent is not null)
+    {
+        names.Insert(0, current.Command.Name);
+        current = current.Parent as CommandResult;
+    }
+
+    return names.Count == 0 ? "root" : string.Join('.', names);
+}
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
+
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)
 {

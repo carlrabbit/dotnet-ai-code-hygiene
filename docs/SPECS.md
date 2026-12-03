@@ -159,6 +159,10 @@ Existing exit meanings remain:
 4 unavailable required environment/dependency
 ```
 
+## Execution metrics
+
+Opt-in local `--metrics <path>` records for the Autoformat, Hygiene and AgentTrace CLIs: schema, destination rules, units and limitations are in [specs/EXECUTION-METRICS.md](specs/EXECUTION-METRICS.md).
+
 ## Boundaries
 
 M0011 does not add:

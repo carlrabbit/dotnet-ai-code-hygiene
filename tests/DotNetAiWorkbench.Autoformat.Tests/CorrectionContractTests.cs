@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace DotNetAiWorkbench.Autoformat.Tests;
@@ -621,6 +622,492 @@ public sealed class CorrectionContractTests
             await Assert.That(result.Notices.Count(notice => notice.StartsWith("Long.cs: ", StringComparison.Ordinal))).IsEqualTo(1);
         }
         finally { DeleteTree(root); }
+    }
+
+    // Restore safety (AUTO-04/05): a restore that edits a selected source file stops before any formatter runs and is not overwritten.
+    [Test]
+    public async Task RestoreThatChangesSourceStopsBeforeAnyFormatterAndIsNotOverwritten()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                workspace => { File.WriteAllText(file, "class Changed { }\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Changed { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: restore that changes tracked configuration (.editorconfig) stops before any formatter and preserves the change.
+    [Test]
+    public async Task RestoreChangingTrackedEditorConfigStopsBeforeAnyPhaseAndPreservesIt()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string editorConfig = Path.Combine(root, ".editorconfig"), file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(editorConfig, "root = true\n");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(editorConfig, "root = false\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains(".editorconfig");
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(editorConfig)).IsEqualTo("root = false\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: restore that changes an unselected tracked source file is also caught, and the change is preserved.
+    [Test]
+    public async Task RestoreChangingUnselectedTrackedSourceStopsBeforeAnyPhase()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs"), other = Path.Combine(root, "Other.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await File.WriteAllTextAsync(other, "class Other { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(other, "class OtherChanged { }\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(other)).IsEqualTo("class OtherChanged { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: a pre-existing authorized edit to a selected file is not a restore change and does not block formatting.
+    [Test]
+    public async Task PreExistingAuthorizedEditIsNotTreatedAsARestoreChange()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            await File.WriteAllTextAsync(file, "class Sample { int authorized; }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => (0, string.Empty));
+
+            engine.Rewrite("normalize", [file]);
+
+            await Assert.That(phaseCalls).IsGreaterThan(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Restore ordering (AUTO-04): every restore root runs once before any SDK phase, and SDK phases then run with --no-restore.
+    [Test]
+    public async Task RestoreRunsBeforeAnyPhaseAndPhasesSkipRestore()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            var events = new List<string>();
+            var engine = new RewriteEngine(
+                root,
+                (_, phase, _, _, noRestore, _) => { events.Add($"phase:{phase}:noRestore={noRestore}"); return (0, string.Empty); },
+                workspace => { events.Add("restore"); return (0, string.Empty); });
+
+            engine.Rewrite("normalize", [file]);
+
+            await Assert.That(events.FirstOrDefault()).IsEqualTo("restore");
+            await Assert.That(events.Where(entry => entry.StartsWith("phase:", StringComparison.Ordinal)).All(entry => entry.EndsWith("noRestore=True", StringComparison.Ordinal))).IsTrue();
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Failed restore (AUTO-04): the run stops before any phase and leaves the source untouched.
+    [Test]
+    public async Task FailedRestoreStopsBeforeAnyPhaseAndLeavesSourceUntouched()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => (1, "restore failed"));
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Partial failure (AUTO-04): a style mutation before a failing whitespace phase stays inspectable and is named, never reverted.
+    [Test]
+    public async Task PartialStyleFailureLeavesTheMutationInspectableAndNamesTheFile()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Fixture.cs");
+            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            var engine = new RewriteEngine(root, (_, phase, _, _, _, _) =>
+            {
+                if (phase == "style") { File.WriteAllText(file, "class StyleMutated { }\n"); return (0, string.Empty); }
+                return (1, "whitespace failed");
+            });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("whitespace");
+            await Assert.That(error.Message).Contains("Fixture.cs");
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class StyleMutated { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // One owner per phase (AUTO-02): with two projects under one root, each selected file is in exactly one batch per SDK phase.
+    [Test]
+    public async Task EachSelectedFileHasExactlyOneOwnerBatchInEverySdkPhase()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string nested = Path.Combine(root, "Second");
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            string second = Path.Combine(nested, "Second.cs");
+            File.WriteAllText(second, "class Second {}\n");
+            string first = Path.Combine(root, "Fixture.cs");
+            var calls = new List<(string Phase, string[] Files)>();
+            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) => { calls.Add((phase, files)); return (0, string.Empty); });
+
+            engine.Rewrite("normalize", [first, second]);
+
+            foreach (string phase in new[] { "style", "whitespace" })
+            {
+                string[] owned = calls.Where(call => call.Phase == phase).SelectMany(call => call.Files).Select(Path.GetFullPath).ToArray();
+                await Assert.That(owned.Count(path => path.Equals(Path.GetFullPath(first), StringComparison.OrdinalIgnoreCase))).IsEqualTo(1);
+                await Assert.That(owned.Count(path => path.Equals(Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase))).IsEqualTo(1);
+            }
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04 (fail closed): with an established checkpoint, a failed tracked-state inspection throws; it is never an empty change list.
+    [Test]
+    public async Task FailedTrackedStateInspectionIsAnErrorWhenACheckpointExistsAndEmptyWithoutOne()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Sample.cs"), "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            await File.WriteAllTextAsync(Path.Combine(root, ".git", "index"), "corrupt index");
+
+            Exception? error = null;
+            try { RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: true); }
+            catch (Exception caught) { error = caught; }
+            await Assert.That(error is EnvironmentException).IsTrue();
+
+            // A controlled fixture without a checkpoint has no tracked state to compare; that boundary stays explicit.
+            IReadOnlyDictionary<string, string> withoutCheckpoint = RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: false);
+            await Assert.That(withoutCheckpoint.Count).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: a restore that leaves the index unreadable stops before any phase; the modified source is preserved.
+    [Test]
+    public async Task RestoreThatCorruptsTheIndexStopsBeforeAnyPhaseAndPreservesSources()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(Path.Combine(root, ".git", "index"), "corrupt index"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-01: automatic discovery never inventories a junction or symbolic link, so an outside source is never read or formatted.
+    [Test]
+    public async Task AutomaticDiscoveryNeverInventoriesALinkedSourceOutsideTheRepository()
+    {
+        string root = CreateRepository();
+        string outside = Path.Combine(Path.GetTempPath(), "autoformat-outside-" + Guid.NewGuid().ToString("N"));
+        string link = Path.Combine(root, "Linked");
+        try
+        {
+            Directory.CreateDirectory(outside);
+            await File.WriteAllTextAsync(Path.Combine(outside, "Escaped.cs"), "class Escaped { }\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "Inside.cs"), "class Inside { }\n");
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            {
+                await mklink.WaitForExitAsync();
+                await Assert.That(mklink.ExitCode).IsEqualTo(0);
+            }
+
+            using var session = new RepositorySession(root);
+            string[] targets = session.ResolveTargets([]);
+
+            await Assert.That(targets.Any(target => target.EndsWith("Escaped.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
+            await Assert.That(targets.Any(target => target.EndsWith("Inside.cs", StringComparison.OrdinalIgnoreCase))).IsTrue();
+        }
+        finally
+        {
+            DeleteTree(root);
+            if (Directory.Exists(outside)) { Directory.Delete(outside, recursive: true); }
+        }
+    }
+
+    // AUTO-01: an explicit repository-relative file is owned by its nearest SDK project, even when invoked from a nested working
+    // directory. The root project also globs the nested source, so an index-only choice would wrongly pick the shorter root path.
+    [Test]
+    [NotInParallel]
+    public async Task ExplicitRelativeFileIsOwnedByItsNearestProjectRegardlessOfWorkingDirectory()
+    {
+        string root = CreateRepository();
+        string nested = Path.Combine(root, "src", "Nested");
+        try
+        {
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "Nested.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(nested, "Probe.cs"), "class Probe { }\n");
+            string relative = "src/Nested/Probe.cs";
+            string? savedDirectory = Environment.CurrentDirectory;
+            Environment.CurrentDirectory = nested;
+            try
+            {
+                using var session = new RepositorySession(root);
+                string[] targets = session.ResolveTargets([relative]);
+                var assigned = session.AssignTargets(targets, [relative]);
+
+                string owner = assigned[targets[0]].Project.FilePath!;
+                await Assert.That(Path.GetFullPath(owner)).IsEqualTo(Path.GetFullPath(Path.Combine(nested, "Nested.csproj")));
+            }
+            finally { Environment.CurrentDirectory = savedDirectory!; }
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-01: one command-scoped inventory serves target selection and project acquisition; repeated use never walks again.
+    [Test]
+    public async Task RepositoryInventoryIsWalkedOnceAndReusedByTargetsAndProjects()
+    {
+        string root = CreateRepository();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var session = new RepositorySession(root, invocation.Root);
+
+            string[] first = session.ResolveTargets([]);
+            string[] second = session.ResolveTargets([]);
+            session.AssignTargets(first, []);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+            await Assert.That(first.Length).IsGreaterThan(0);
+            await Assert.That(second).IsEquivalentTo(first);
+            await Assert.That(record.Spans.Count(span => span.Name == "repositoryInventory")).IsEqualTo(1);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Reparse safety (AUTO-01): an explicit target reached through a junction is rejected before any read or phase.
+    [Test]
+    public async Task ExplicitTargetThroughAJunctionIsRejectedBeforeAnyReadOrPhase()
+    {
+        string root = CreateRepository();
+        string outside = Path.Combine(Path.GetTempPath(), "autoformat-outside-" + Guid.NewGuid().ToString("N"));
+        string link = Path.Combine(root, "Linked");
+        try
+        {
+            Directory.CreateDirectory(outside);
+            string outsideFile = Path.Combine(outside, "Escaped.cs");
+            await File.WriteAllTextAsync(outsideFile, "class Escaped { }\n");
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            {
+                await mklink.WaitForExitAsync();
+                await Assert.That(mklink.ExitCode).IsEqualTo(0);
+            }
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(link, "Escaped.cs")]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("symbolic link or junction");
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(outsideFile)).IsEqualTo("class Escaped { }\n");
+        }
+        finally
+        {
+            if (Directory.Exists(link)) { Directory.Delete(link, recursive: false); }
+            DeleteTree(root);
+            DeleteTree(outside);
+        }
+    }
+
+    // Excluded target (AUTO-01): a selected file that the project removes from compilation is never handed to any SDK phase or rewritten.
+    [Test]
+    public async Task ExplicitFileRemovedFromCompilationIsNeverFormatted()
+    {
+        string root = CreateRepository();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"Skip.cs\" /></ItemGroup></Project>");
+            string skipped = Path.Combine(root, "Skip.cs");
+            await File.WriteAllTextAsync(skipped, "class Skip { }\n");
+            var phaseFiles = new List<string>();
+            var engine = new RewriteEngine(root, (_, _, files, _, _, _) => { phaseFiles.AddRange(files); return (0, string.Empty); });
+
+            try { engine.Rewrite("normalize", [skipped]); }
+            catch (ProductException) { }
+
+            await Assert.That(phaseFiles.Any(path => Path.GetFileName(path).Equals("Skip.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
+            await Assert.That(File.ReadAllText(skipped)).IsEqualTo("class Skip { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Removed target (AUTO-01): an explicit path that no longer exists is rejected before any phase runs.
+    [Test]
+    public async Task RemovedExplicitTargetIsRejectedBeforeAnyPhase()
+    {
+        string root = CreateRepository();
+        try
+        {
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(root, "Removed.cs")]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Read count (AUTO-05): snapshot and final pass each read a file exactly once; modernization reuses the snapshot bytes.
+    [Test]
+    public async Task SourceBytesAreReadOnceInTheSnapshotAndOnceInTheFinalPass()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Fixture.cs");
+            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), invocation.Root);
+
+            engine.Rewrite("normalize", [file], noRestore: true);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+            long Reads(string name) => record.Spans.Where(span => span.Name == name).Sum(span => span.Counters.GetValueOrDefault("fileReads"));
+            await Assert.That(Reads("sourceSnapshot")).IsEqualTo(1);
+            await Assert.That(Reads("modernize")).IsEqualTo(0);
+            await Assert.That(Reads("finalPass")).IsEqualTo(1);
+            // Invocation-owned selected-file total is added exactly once for the rewrite.
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(1);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Rewrite outcomes (MET-01): a successful zero-target rewrite completes its span; a failed phase records failure, never success.
+    [Test]
+    public async Task ZeroTargetRewriteCompletesItsSpanAndAFailedPhaseRecordsFailure()
+    {
+        string empty = Path.Combine(Path.GetTempPath(), "autoformat-empty-" + Guid.NewGuid().ToString("N"));
+        string failing = CreateRepository();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(empty, ".git"));
+            File.WriteAllText(Path.Combine(empty, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            ExecutionInvocation zero = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            new RewriteEngine(empty, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), zero.Root).Rewrite("normalize", []);
+            ExecutionRecord zeroRecord = zero.Complete(ExecutionOutcome.Complete, 0);
+            await Assert.That(zeroRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("complete");
+
+            ExecutionInvocation failed = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            var engine = new RewriteEngine(failing, (_, phase, _, _, _, _) => phase == "whitespace" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty), failed.Root);
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(failing, "Fixture.cs")], noRestore: true); }
+            catch (Exception caught) { error = caught; }
+            ExecutionRecord failedRecord = failed.Complete(ExecutionOutcome.Failed, 2);
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(failedRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("failed");
+        }
+        finally
+        {
+            DeleteTree(empty);
+            DeleteTree(failing);
+        }
     }
 
     private static async Task<string> CreateGitRepositoryAsync()

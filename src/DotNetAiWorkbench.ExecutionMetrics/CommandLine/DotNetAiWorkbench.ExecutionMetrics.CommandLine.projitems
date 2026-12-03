@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Shared System.CommandLine glue for the opt-in metrics option. Each workbench CLI imports this file,
+  so the glue is compiled into that executable while the execution-metrics library stays free of System.CommandLine.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MSBuildAllProjects>$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)MetricsCommandLine.cs" />
+  </ItemGroup>
+</Project>

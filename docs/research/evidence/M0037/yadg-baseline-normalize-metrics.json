@@ -1,0 +1,980 @@
+{
+  "schemaVersion": 1,
+  "invocationId": "4902646758ea435d85e286fcbb166d06",
+  "correlationId": null,
+  "tool": "dotnet-autoformat",
+  "operation": "normalize",
+  "toolVersion": "0.13.0-preview.0",
+  "startedUtc": "2026-12-03T06:34:07.885Z",
+  "elapsedMs": 122355.813,
+  "outcome": "complete",
+  "exitCode": 0,
+  "environment": {
+    "operatingSystem": "Microsoft Windows 10.0.26300",
+    "architecture": "X64",
+    "runtime": ".NET 11.0.0-rc.3.26522.148",
+    "logicalProcessors": 8,
+    "sdkVersion": null
+  },
+  "spans": [
+    {
+      "id": 1,
+      "parentId": null,
+      "name": "invocation",
+      "startOffsetMs": 0,
+      "elapsedMs": 122355.813,
+      "exclusiveElapsedMs": 90.605,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": false,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 2,
+      "parentId": 1,
+      "name": "policy.validate",
+      "startOffsetMs": 19.345,
+      "elapsedMs": 21336.249,
+      "exclusiveElapsedMs": 335.445,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 3,
+      "parentId": 2,
+      "name": "projectAcquisition",
+      "startOffsetMs": 111.467,
+      "elapsedMs": 21000.804,
+      "exclusiveElapsedMs": 21000.804,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "projectsEvaluated": 13
+      },
+      "metadata": {}
+    },
+    {
+      "id": 4,
+      "parentId": 1,
+      "name": "rewrite.normalize",
+      "startOffsetMs": 21363.923,
+      "elapsedMs": 100928.958,
+      "exclusiveElapsedMs": 10,
+      "outcome": "incomplete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "eligibleFiles": 43,
+        "changedFiles": 39
+      },
+      "metadata": {}
+    },
+    {
+      "id": 5,
+      "parentId": 4,
+      "name": "discovery",
+      "startOffsetMs": 21363.93,
+      "elapsedMs": 29.602,
+      "exclusiveElapsedMs": 29.602,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "targets": 43
+      },
+      "metadata": {}
+    },
+    {
+      "id": 6,
+      "parentId": 4,
+      "name": "assignment",
+      "startOffsetMs": 21393.54,
+      "elapsedMs": 20132.968,
+      "exclusiveElapsedMs": 20132.968,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "assigned": 43
+      },
+      "metadata": {}
+    },
+    {
+      "id": 7,
+      "parentId": 4,
+      "name": "projectAcquisition",
+      "startOffsetMs": 21394.222,
+      "elapsedMs": 20115.982,
+      "exclusiveElapsedMs": 20115.982,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "projectsEvaluated": 13
+      },
+      "metadata": {}
+    },
+    {
+      "id": 8,
+      "parentId": 4,
+      "name": "sourceSnapshot",
+      "startOffsetMs": 41527.739,
+      "elapsedMs": 6.58,
+      "exclusiveElapsedMs": 6.58,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "fileReads": 43,
+        "sourceBytesRead": 826188
+      },
+      "metadata": {}
+    },
+    {
+      "id": 9,
+      "parentId": 4,
+      "name": "checkpoint",
+      "startOffsetMs": 41534.333,
+      "elapsedMs": 322.465,
+      "exclusiveElapsedMs": 3.003,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 10,
+      "parentId": 9,
+      "name": "git.status",
+      "startOffsetMs": 41536.068,
+      "elapsedMs": 188.829,
+      "exclusiveElapsedMs": 188.829,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 11,
+      "parentId": 9,
+      "name": "git.rev_parse",
+      "startOffsetMs": 41725.611,
+      "elapsedMs": 67.127,
+      "exclusiveElapsedMs": 67.127,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 12,
+      "parentId": 9,
+      "name": "git.diff",
+      "startOffsetMs": 41793.011,
+      "elapsedMs": 63.507,
+      "exclusiveElapsedMs": 63.507,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 13,
+      "parentId": 4,
+      "name": "modernize",
+      "startOffsetMs": 41857.776,
+      "elapsedMs": 3579.814,
+      "exclusiveElapsedMs": 3579.814,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "fileReads": 43,
+        "sourceBytesRead": 826188,
+        "fileWrites": 35,
+        "bytesWritten": 811036
+      },
+      "metadata": {}
+    },
+    {
+      "id": 14,
+      "parentId": 4,
+      "name": "batchPlan",
+      "startOffsetMs": 45437.65,
+      "elapsedMs": 693.681,
+      "exclusiveElapsedMs": 9.459,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "batches": 1
+      },
+      "metadata": {}
+    },
+    {
+      "id": 15,
+      "parentId": 14,
+      "name": "dotnet.sln",
+      "startOffsetMs": 45445.873,
+      "elapsedMs": 684.222,
+      "exclusiveElapsedMs": 684.222,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 16,
+      "parentId": 4,
+      "name": "format.style",
+      "startOffsetMs": 46134.547,
+      "elapsedMs": 54507.02,
+      "exclusiveElapsedMs": 0.381,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": false,
+      "counters": {
+        "batchFiles": 43,
+        "diagnosticIds": 8
+      },
+      "metadata": {}
+    },
+    {
+      "id": 17,
+      "parentId": 16,
+      "name": "dotnet.format.style",
+      "startOffsetMs": 46134.677,
+      "elapsedMs": 54506.638,
+      "exclusiveElapsedMs": 54506.638,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 18,
+      "parentId": 4,
+      "name": "format.whitespace",
+      "startOffsetMs": 100642.77,
+      "elapsedMs": 12839.306,
+      "exclusiveElapsedMs": 0.4,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": false,
+      "counters": {
+        "batchFiles": 43,
+        "diagnosticIds": 0
+      },
+      "metadata": {}
+    },
+    {
+      "id": 19,
+      "parentId": 18,
+      "name": "dotnet.format.whitespace",
+      "startOffsetMs": 100642.844,
+      "elapsedMs": 12838.906,
+      "exclusiveElapsedMs": 12838.906,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 20,
+      "parentId": 4,
+      "name": "finalLayout",
+      "startOffsetMs": 113482.123,
+      "elapsedMs": 8639.95,
+      "exclusiveElapsedMs": 8639.95,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "fileReads": 43,
+        "sourceBytesRead": 891259,
+        "fileWrites": 38,
+        "bytesWritten": 1039022
+      },
+      "metadata": {}
+    },
+    {
+      "id": 21,
+      "parentId": 4,
+      "name": "retainedComments",
+      "startOffsetMs": 122122.088,
+      "elapsedMs": 0.371,
+      "exclusiveElapsedMs": 0.371,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 22,
+      "parentId": 4,
+      "name": "finalize",
+      "startOffsetMs": 122122.574,
+      "elapsedMs": 167.202,
+      "exclusiveElapsedMs": 42.693,
+      "outcome": "complete",
+      "exitCode": null,
+      "processLaunch": false,
+      "counters": {
+        "fileReads": 43,
+        "sourceBytesRead": 1042471,
+        "changedFiles": 39
+      },
+      "metadata": {}
+    },
+    {
+      "id": 23,
+      "parentId": 22,
+      "name": "git.rev_parse",
+      "startOffsetMs": 122164.755,
+      "elapsedMs": 59.036,
+      "exclusiveElapsedMs": 59.036,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    },
+    {
+      "id": 24,
+      "parentId": 22,
+      "name": "git.diff",
+      "startOffsetMs": 122223.998,
+      "elapsedMs": 65.473,
+      "exclusiveElapsedMs": 65.473,
+      "outcome": "complete",
+      "exitCode": 0,
+      "processLaunch": true,
+      "counters": {},
+      "metadata": {}
+    }
+  ],
+  "resourceObservations": [
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 62.5,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 7788,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 0,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 74100,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 61,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 10,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 0,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 31.25,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 4018,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 41,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 4296,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 17,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 11,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 1,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 15.625,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 5697,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 0,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 8452,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 25,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 12,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 0,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 890.625,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 3084,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 312,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 105736,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 18,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 15,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 20,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 1156.25,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 5072,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 1056,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 191898,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 22,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 17,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 3,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 734.375,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 2632,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 2280,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 121060,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 16,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 19,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 4,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 46.875,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 4018,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 41,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 4296,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 17,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 23,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 1,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 31.25,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "peakWorkingSetBytes",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "counterUnavailable"
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "processIoReadBytes",
+      "unit": "bytes",
+      "value": 5697,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "processIoWriteBytes",
+      "unit": "bytes",
+      "value": 0,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "processIoOtherBytes",
+      "unit": "bytes",
+      "value": 8452,
+      "status": "measured",
+      "reason": "explicitProcessIoNotDiskThroughput"
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "processIoReadOperations",
+      "unit": "count",
+      "value": 25,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 24,
+      "scope": "directChild",
+      "metric": "processIoWriteOperations",
+      "unit": "count",
+      "value": 0,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "cpuMs",
+      "unit": "ms",
+      "value": 25390.625,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "allocatedBytes",
+      "unit": "bytes",
+      "value": 646036496,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "gen0Collections",
+      "unit": "count",
+      "value": 115,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "gen1Collections",
+      "unit": "count",
+      "value": 35,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "gen2Collections",
+      "unit": "count",
+      "value": 8,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "workingSetEndBytes",
+      "unit": "bytes",
+      "value": 168697856,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "host",
+      "metric": "availablePhysicalEndBytes",
+      "unit": "bytes",
+      "value": 5500182528,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "host",
+      "metric": "cpuBusyFraction",
+      "unit": "fraction",
+      "value": 0.4494572158365262,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "host",
+      "metric": "diskActivity",
+      "unit": "bytes",
+      "value": null,
+      "status": "unavailable",
+      "reason": "hostDiskCountersNotImplemented"
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "processLifetimePeakWorkingSetBytes",
+      "unit": "bytes",
+      "value": 168697856,
+      "status": "measured",
+      "reason": null
+    },
+    {
+      "spanId": 1,
+      "scope": "currentProcess",
+      "metric": "averageOccupiedCores",
+      "unit": "cores",
+      "value": 0.20751466054171044,
+      "status": "measured",
+      "reason": null
+    }
+  ],
+  "workload": {
+    "counters": {
+      "externalProcessStarts": 8
+    },
+    "maxConcurrentChildLaunches": 1
+  }
+}

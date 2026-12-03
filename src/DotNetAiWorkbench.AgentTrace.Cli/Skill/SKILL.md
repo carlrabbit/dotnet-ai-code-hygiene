@@ -43,4 +43,4 @@ Durations are differences between separate UTC timestamps. They include the gap 
 
 ## Storage
 
-Without configuration, events append to JSONL under `.agenttrace/sessions/` in the repository. A root `.agenttrace.json` can select JSONL or SQLite, for example `{"schemaVersion":1,"storage":{"provider":"sqlite","path":"C:/AgentTrace/traces.db"}}`. Changing stores does not migrate earlier events. Pass `--repo <path>` when the current directory is not inside a Git repository. Never edit trace files by hand; use the CLI.
+Without configuration, events append to JSONL under `.agenttrace/sessions/` in the repository. A root `.agenttrace.json` can select JSONL or SQLite, for example `{"schemaVersion":1,"storage":{"provider":"sqlite","path":"C:/AgentTrace/traces.db"}}`. Changing stores does not migrate earlier events. To measure a command, pass `--metrics <new-file>` outside the trace store; the record contains timings and counts, never note or command text, and the configured store and its lock are refused as destinations. Pass `--repo <path>` when the current directory is not inside a Git repository. Never edit trace files by hand; use the CLI.

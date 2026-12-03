@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Internal shared opt-in execution metrics for Workbench tools (not a distributed package).</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- System.CommandLine glue is compiled into each CLI through the shared projitems, never into this library. -->
+    <Compile Remove="CommandLine/**" />
+  </ItemGroup>
+</Project>

@@ -12,9 +12,34 @@ internal interface ITraceStore
     public string LockDirectory { get; }
 }
 
+/// <summary>Resolved, not yet opened, trace repository facts: the repository root, the configured provider and the full store path.</summary>
+internal sealed record ResolvedTrace(string Root, string Provider, string StorePath);
+
 internal static class TraceRepository
 {
-    public static (string Root, ITraceStore Store) Open(string? explicitRoot)
+    public static (string Root, ITraceStore Store) Open(string? explicitRoot) => Open(Resolve(explicitRoot));
+
+    /// <summary>Opens the resolved store. Creation happens here only, after any destination check has run.</summary>
+    public static (string Root, ITraceStore Store) Open(ResolvedTrace resolved)
+    {
+        string root = resolved.Root, provider = resolved.Provider, fullPath = resolved.StorePath;
+        try
+        {
+            ITraceStore store = provider == "sqlite" ? new SqliteTraceStore(fullPath) : new JsonlTraceStore(fullPath);
+            return (root, store);
+        }
+        catch (TraceException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new TraceException($"Could not open configured {provider} trace store at '{fullPath}': {ex.Message}");
+        }
+    }
+
+    /// <summary>Pure resolution of the repository root, configured provider and full store path. Opens and creates nothing.</summary>
+    public static ResolvedTrace Resolve(string? explicitRoot)
     {
         string root = ResolveRoot(explicitRoot);
         string configFile = Path.Combine(root, ".agenttrace.json");
@@ -57,19 +82,20 @@ internal static class TraceRepository
         }
 
         string fullPath = Path.IsPathRooted(configuredPath) ? Path.GetFullPath(configuredPath) : Path.GetFullPath(Path.Combine(root, configuredPath));
-        try
-        {
-            ITraceStore store = provider == "sqlite" ? new SqliteTraceStore(fullPath) : new JsonlTraceStore(fullPath);
-            return (root, store);
-        }
-        catch (TraceException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new TraceException($"Could not open configured {provider} trace store at '{fullPath}': {ex.Message}");
-        }
+        return new ResolvedTrace(root, provider, fullPath);
+    }
+
+    /// <summary>
+    /// Locations the configured store and its lock use. Read before any store is constructed, so an opt-in metrics
+    /// destination inside them is refused first. Unreadable configuration protects the repository root only; Open reports it.
+    /// </summary>
+    internal static (string[] Directories, string[] Files) ProtectedStoragePaths(ResolvedTrace resolved)
+    {
+        string full = resolved.StorePath;
+        // JSONL: the store directory (its .locks directory included). SQLite: the database, its sidecars and its lock directory.
+        return resolved.Provider == "sqlite"
+            ? ([full + ".locks"], [full, full + "-wal", full + "-shm", full + "-journal"])
+            : ([full], []);
     }
 
     private static string ResolveRoot(string? explicitRoot)
