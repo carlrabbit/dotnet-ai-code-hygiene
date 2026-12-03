@@ -12,13 +12,18 @@ internal sealed class RepositorySession : IDisposable
     private readonly Lazy<MSBuildWorkspace> workspace;
     private readonly Lazy<Project[]> projects;
     private readonly Lazy<Dictionary<string, (Project Project, Document Document)[]>> ownerIndex;
+    private readonly Lazy<RepositoryInventory> inventory;
     private readonly ExecutionScope scope;
+
+    /// <summary>The single pruned walk of the repository: C# candidates and SDK project candidates, both sorted ordinally.</summary>
+    private sealed record RepositoryInventory(string[] Sources, string[] ProjectFiles);
 
     internal RepositorySession(string root, ExecutionScope? scope = null)
     {
         Root = Path.GetFullPath(root);
         this.scope = scope ?? ExecutionInvocation.Disabled.Root;
         workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
+        inventory = new Lazy<RepositoryInventory>(BuildInventory, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
         ownerIndex = new Lazy<Dictionary<string, (Project Project, Document Document)[]>>(BuildOwnerIndex, LazyThreadSafetyMode.ExecutionAndPublication);
     }
@@ -40,8 +45,8 @@ internal sealed class RepositorySession : IDisposable
     internal IReadOnlyList<Project> Projects => projects.Value;
 
     /// <summary>
-    /// Resolves C# source targets. With no paths, one pruned walk of the repository is performed: .git, bin and obj
-    /// are never descended into, and reparse points are not traversed.
+    /// Resolves C# source targets from the command-scoped inventory, which is walked at most once per command. With no
+    /// paths, every inventoried source is a target; a directory target selects the inventoried sources beneath it.
     /// </summary>
     internal string[] ResolveTargets(string[] paths)
     {
@@ -49,7 +54,7 @@ internal sealed class RepositorySession : IDisposable
 
         if (paths.Length == 0)
         {
-            files = EnumerateSources(Root);
+            files = inventory.Value.Sources;
         }
         else
         {
@@ -81,7 +86,7 @@ internal sealed class RepositorySession : IDisposable
                 }
                 else if (Directory.Exists(full))
                 {
-                    chosen.AddRange(EnumerateSources(full));
+                    chosen.AddRange(InventorySourcesBeneath(full));
                 }
                 else
                 {
@@ -98,22 +103,37 @@ internal sealed class RepositorySession : IDisposable
         return resolved;
     }
 
-    /// <summary>Pruned, deterministic enumeration of .cs candidates below one directory; excluded and reparse directories are skipped before descent.</summary>
-    private IEnumerable<string> EnumerateSources(string start)
+    private IEnumerable<string> InventorySourcesBeneath(string directory)
     {
+        string prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return inventory.Value.Sources.Where(source => source.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The one pruned walk of the repository for this command. .git, bin and obj are never descended into, reparse points
+    /// are not traversed, and traversal volume is recorded as workload so repeated discovery is observable.
+    /// </summary>
+    private RepositoryInventory BuildInventory()
+    {
+        using ExecutionScope walk = scope.Child("repositoryInventory");
+        var sources = new List<string>();
+        var projectFiles = new List<string>();
         var pending = new Stack<string>();
-        pending.Push(start);
-        long directories = 0;
+        pending.Push(Root);
+        long directories = 0, files = 0;
         while (pending.Count > 0)
         {
             string directory = pending.Pop();
             directories++;
-            foreach (string file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
             {
-                yield return file;
+                files++;
+                string extension = Path.GetExtension(file);
+                if (extension.Equals(".cs", StringComparison.OrdinalIgnoreCase)) { sources.Add(file); }
+                else if (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) { projectFiles.Add(file); }
             }
 
-            foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
             {
                 string name = Path.GetFileName(child);
                 if (name is ".git" or "bin" or "obj") { continue; }
@@ -121,7 +141,13 @@ internal sealed class RepositorySession : IDisposable
                 pending.Push(child);
             }
         }
-        scope.AddCount("directoriesVisited", directories);
+
+        walk.AddWorkload("directoriesTraversed", directories);
+        walk.AddWorkload("filesEnumerated", files);
+        walk.AddCount("sourceCandidates", sources.Count);
+        walk.AddCount("projectCandidates", projectFiles.Count);
+        walk.Finish(ExecutionOutcome.Complete);
+        return new RepositoryInventory(sources.Order(StringComparer.Ordinal).ToArray(), projectFiles.Order(StringComparer.Ordinal).ToArray());
     }
 
     private static bool GeneratedSource(string path)
@@ -259,40 +285,25 @@ internal sealed class RepositorySession : IDisposable
     {
         using ExecutionScope acquisition = scope.Child("projectAcquisition");
         var loadedProjects = new List<Project>();
-        var pending = new Stack<string>(); pending.Push(Root);
 
-        while (pending.Count > 0)
+        foreach (string path in inventory.Value.ProjectFiles)
         {
-            string directory = pending.Pop();
-
-            foreach (string path in Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            try
             {
-                try
-                {
-                    XDocument document = XDocument.Load(path);
+                XDocument document = XDocument.Load(path);
 
-                    if (!SdkProjectDetection.IsSdkStyle(document))
-                    {
-                        continue;
-                    }
-
-                    Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
-                    Project loaded = existing ?? Workspace.OpenProjectAsync(path).GetAwaiter().GetResult();
-                    loadedProjects.Add(Workspace.CurrentSolution.GetProject(loaded.Id)!);
-                }
-                catch (Exception e) when (e is not OperationCanceledException)
+                if (!SdkProjectDetection.IsSdkStyle(document))
                 {
-                    throw new ProductException($"Unable to evaluate SDK-style project '{Relative(path)}': {e.Message}");
+                    continue;
                 }
+
+                Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
+                Project loaded = existing ?? Workspace.OpenProjectAsync(path).GetAwaiter().GetResult();
+                loadedProjects.Add(Workspace.CurrentSolution.GetProject(loaded.Id)!);
             }
-            foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                FileAttributes attributes = File.GetAttributes(child);
-
-                if ((attributes & FileAttributes.ReparsePoint) == 0 && !Excluded(child) && WithinRoot(child))
-                {
-                    pending.Push(child);
-                }
+                throw new ProductException($"Unable to evaluate SDK-style project '{Relative(path)}': {e.Message}");
             }
         }
 

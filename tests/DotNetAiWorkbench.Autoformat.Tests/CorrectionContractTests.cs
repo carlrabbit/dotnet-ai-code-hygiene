@@ -838,6 +838,29 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // AUTO-01: one command-scoped inventory serves target selection and project acquisition; repeated use never walks again.
+    [Test]
+    public async Task RepositoryInventoryIsWalkedOnceAndReusedByTargetsAndProjects()
+    {
+        string root = CreateRepository();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var session = new RepositorySession(root, invocation.Root);
+
+            string[] first = session.ResolveTargets([]);
+            string[] second = session.ResolveTargets([]);
+            session.AssignTargets(first, []);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+            await Assert.That(first.Length).IsGreaterThan(0);
+            await Assert.That(second).IsEquivalentTo(first);
+            await Assert.That(record.Spans.Count(span => span.Name == "repositoryInventory")).IsEqualTo(1);
+        }
+        finally { DeleteTree(root); }
+    }
+
     // Reparse safety (AUTO-01): an explicit target reached through a junction is rejected before any read or phase.
     [Test]
     public async Task ExplicitTargetThroughAJunctionIsRejectedBeforeAnyReadOrPhase()
