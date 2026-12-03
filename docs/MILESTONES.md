@@ -273,3 +273,12 @@ Establish project-local Unit/Interop/Gate/Release/Stress ownership; separate Hyg
 
 Primary milestone: `docs/milestones/M0036-hygiene-test-architecture.md`.
 Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.
+
+## M0038 — Local-first Workbench Deployment and Removal of Self-updating
+**State:** ready (planning; implementation outstanding)
+**Mode:** AI-executed; ordinary PR review
+
+Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. Preserve optional explicit NuGet distribution. No machine-specific paths in public source, no real installation mutation in milestone validation. M0037 and M0034 reconciliation remain independent.
+
+Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
+Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.
