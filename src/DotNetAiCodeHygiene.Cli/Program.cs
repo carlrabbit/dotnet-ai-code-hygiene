@@ -51,7 +51,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         return await metrics.ExecuteAsync(
             parsed,
             OperationName(parsed),
-            () => [invocation.WorkingDirectory],
+            () => ForbiddenDirectories(parsed),
             () => [],
             metricsInvocation =>
             {
@@ -59,6 +59,20 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
                 return InvokeMappedAsync(parsed);
             },
             Error);
+    }
+
+    /// <summary>Directories a metrics report must never be written into: the actual working directory and any explicit skill sync target.</summary>
+    private string[] ForbiddenDirectories(ParseResult parsed)
+    {
+        var forbidden = new List<string> { invocation.WorkingDirectory };
+        for (int i = 0; i + 1 < parsed.Tokens.Count; i++)
+        {
+            if (parsed.Tokens[i].Value == "--target")
+            {
+                forbidden.Add(Path.GetFullPath(parsed.Tokens[i + 1].Value, invocation.WorkingDirectory));
+            }
+        }
+        return forbidden.ToArray();
     }
 
     private async Task<int> InvokeMappedAsync(ParseResult parsed)
@@ -224,7 +238,8 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             return 0;
         }));
         review.Subcommands.Add(accept); review.Subcommands.Add(decide); review.Subcommands.Add(expand); review.Subcommands.Add(handoff); root.Subcommands.Add(review);
-        root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics));
+        root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null));
+        // Skill actions are measured by the root wrapper in RunAsync; passing metrics here would reserve the same report twice.
         return root;
     }
     internal int Run(Func<int> action)

@@ -53,7 +53,7 @@ public sealed class ExecutionInvocation
         startedUtc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
         Root = new ExecutionScope(this, null, nextId++, "invocation", measureResources: enabled);
         allScopes.Add(Root);
-        if (enabled) { Root.CaptureStart(); }
+        if (enabled) { Root.SetEntrySample(probe.Capture()); }
     }
 
     /// <summary>Inert invocation: every scope method is a cheap no-op and no record is produced.</summary>
@@ -196,18 +196,23 @@ public sealed class ExecutionScope : IDisposable
     internal Dictionary<string, string> Metadata => metadata;
     internal ResourceSample? EntrySample => entrySample;
 
+    /// <summary>Stores the entry sample taken by the owner outside the recorder gate.</summary>
+    internal void SetEntrySample(ResourceSample? sample) => entrySample = sample;
+
     /// <summary>Creates an explicit child span. Overlapping children are allowed; the returned scope must be finished.</summary>
     public ExecutionScope Child(string name, bool measureResources = false, bool isProcessLaunch = false)
     {
         if (invocation is null || !invocation.Enabled) { return Inert; }
         ExecutionInvocation.ValidateCounterName(name);
+        // Best-effort resource probes run outside the gate so they never serialize other recorder operations.
+        ResourceSample? entry = measureResources ? invocation.Probe.Capture() : null;
         lock (invocation.Gate)
         {
             if (finished) { return Inert; }
             var scope = new ExecutionScope(invocation, this, invocation.AllocateId(), name, measureResources, isProcessLaunch);
             children.Add(scope);
             invocation.Scopes.Add(scope);
-            if (measureResources) { scope.CaptureStart(); }
+            scope.entrySample = entry;
             return scope;
         }
     }
@@ -239,10 +244,24 @@ public sealed class ExecutionScope : IDisposable
     public void Finish(ExecutionOutcome outcome, int? exitCode = null)
     {
         if (invocation is null || !invocation.Enabled) { return; }
+        var closed = new List<ExecutionScope>();
         lock (invocation.Gate)
         {
             if (finished) { return; }
-            CloseLocked(outcome, exitCode, invocation.Clock.Now());
+            CloseLocked(outcome, exitCode, invocation.Clock.Now(), closed);
+        }
+
+        // Exit probe outside the gate; one sample serves every span closed by this call (they end at the same instant).
+        if (closed.Any(scope => scope.measureResources))
+        {
+            ResourceSample exit = invocation.Probe.Capture();
+            lock (invocation.Gate)
+            {
+                foreach (ExecutionScope scope in closed.Where(scope => scope.measureResources))
+                {
+                    invocation.Observations.AddRange(ResourceObservation.ForSpan(scope, invocation.Probe, scope.entrySample, exit));
+                }
+            }
         }
     }
 
@@ -252,14 +271,15 @@ public sealed class ExecutionScope : IDisposable
 
     internal double ElapsedMsForObservation => invocation is null ? 0 : invocation.Clock.ToMilliseconds(Math.Max(0, endTick - startTick));
 
-    private void CloseLocked(ExecutionOutcome outcome, int? exitCode, long end)
+    /// <summary>Marks this span and its open children finished under the gate; resource observations are taken afterwards by the caller.</summary>
+    private void CloseLocked(ExecutionOutcome outcome, int? exitCode, long end, List<ExecutionScope> closed)
     {
         // Children still open when this span ends are closed as incomplete at the same instant.
         foreach (ExecutionScope child in children)
         {
             if (!child.finished)
             {
-                child.CloseLocked(ExecutionOutcome.Incomplete, null, end);
+                child.CloseLocked(ExecutionOutcome.Incomplete, null, end, closed);
             }
         }
 
@@ -267,18 +287,7 @@ public sealed class ExecutionScope : IDisposable
         endTick = Math.Max(end, startTick);
         Outcome = outcome;
         ExitCodeValue = exitCode;
-        if (measureResources && invocation is not null)
-        {
-            invocation.Observations.AddRange(ResourceObservation.ForSpan(this, invocation.Probe, entrySample, invocation.Probe.Capture()));
-        }
-    }
-
-    internal void CaptureStart()
-    {
-        if (measureResources && invocation is not null)
-        {
-            entrySample = invocation.Probe.Capture();
-        }
+        closed.Add(this);
     }
 }
 

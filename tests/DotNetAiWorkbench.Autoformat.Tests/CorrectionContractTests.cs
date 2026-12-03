@@ -623,6 +623,32 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // Restore safety (AUTO-04/05): a restore that edits a selected source file stops before any formatter runs and is not overwritten.
+    [Test]
+    public async Task RestoreThatChangesSourceStopsBeforeAnyFormatterAndIsNotOverwritten()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                workspace => { File.WriteAllText(file, "class Changed { }\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Changed { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
     private static async Task<string> CreateGitRepositoryAsync()
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));

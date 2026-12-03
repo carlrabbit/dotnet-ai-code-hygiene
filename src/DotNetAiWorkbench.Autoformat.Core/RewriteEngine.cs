@@ -136,6 +136,7 @@ public sealed class RewriteEngine
         if (!noRestore)
         {
             RestoreRoots(rewriteSpan, batches.Select(batch => batch.Workspace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), head, index);
+            VerifyRestoreLeftSourcesUnchanged(rewriteSpan, eligible, bytes, head, index);
         }
 
         string reportDirectory = Path.Combine(Path.GetTempPath(), "autoformat-dotnet-format-" + Guid.NewGuid().ToString("N"));
@@ -271,6 +272,38 @@ public sealed class RewriteEngine
     {
         using var reader = new StreamReader(new MemoryStream(content), detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
+    }
+
+    /// <summary>
+    /// Confirms restore only touched generated restore state: HEAD, the cached index and every selected source file still
+    /// match the pre-restore checkpoint. A mismatch stops before any formatter runs, so a stale snapshot never overwrites it.
+    /// </summary>
+    private void VerifyRestoreLeftSourcesUnchanged(ExecutionScope parent, string[] eligible, Dictionary<string, byte[]> bytes, string head, string index)
+    {
+        using ExecutionScope verify = parent.Child("restoreVerify");
+        if (head.Length > 0)
+        {
+            string currentHead = TryGit(verify, root, "rev-parse", "--verify", "HEAD").Trim();
+            string currentIndex = head.Length == 0 ? "" : Git(verify, root, "diff", "--cached", "--binary");
+            if (currentHead != head || currentIndex != index)
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException("dotnet restore changed Git HEAD or the index; no formatting was applied. Inspect the worktree and rerun.");
+            }
+        }
+
+        foreach (string path in eligible)
+        {
+            byte[] current = File.ReadAllBytes(path);
+            if (!current.AsSpan().SequenceEqual(bytes[path]))
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException($"dotnet restore changed source file '{Path.GetRelativePath(root, path).Replace('\\', '/')}'; no formatting was applied and the worktree is left for inspection.");
+            }
+        }
+
+        verify.AddCount("sourcesVerified", eligible.Length);
+        verify.Finish(ExecutionOutcome.Complete);
     }
 
     /// <summary>Restores each distinct root once, sequentially, before any custom or SDK mutation. Failure stops the run.</summary>
