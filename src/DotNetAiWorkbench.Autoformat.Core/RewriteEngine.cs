@@ -161,8 +161,17 @@ public sealed class RewriteEngine
 
         if (!noRestore)
         {
+            IReadOnlyDictionary<string, string> trackedBeforeRestore;
+            using (ExecutionScope baseline = rewriteSpan.Child("restoreBaseline"))
+            {
+                trackedBeforeRestore = TrackedChangeFingerprints(baseline, root);
+                baseline.AddCount("trackedChangesBefore", trackedBeforeRestore.Count);
+                baseline.Finish(ExecutionOutcome.Complete);
+            }
+
             RestoreRoots(rewriteSpan, batches.Select(batch => batch.Workspace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), head, index);
             VerifyRestoreLeftSourcesUnchanged(rewriteSpan, eligible, bytes, head, index);
+            VerifyRestoreChangedNoUnexpectedTrackedFiles(rewriteSpan, trackedBeforeRestore);
         }
 
         string reportDirectory = Path.Combine(Path.GetTempPath(), "autoformat-dotnet-format-" + Guid.NewGuid().ToString("N"));
@@ -330,6 +339,50 @@ public sealed class RewriteEngine
 
         verify.AddCount("sourcesVerified", eligible.Length);
         verify.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// Compares every tracked path that is modified or deleted (including .editorconfig, project files and unselected
+    /// sources) with its pre-restore fingerprint. Pre-existing authorized edits match their own fingerprint and pass;
+    /// any new change, changed content or reverted edit stops the run before a formatter is invoked and leaves the
+    /// worktree in place for inspection. Untracked, ignored restore output is not a tracked change and is ignored here.
+    /// </summary>
+    private void VerifyRestoreChangedNoUnexpectedTrackedFiles(ExecutionScope parent, IReadOnlyDictionary<string, string> before)
+    {
+        using ExecutionScope verify = parent.Child("restoreTrackedVerify");
+        IReadOnlyDictionary<string, string> after = TrackedChangeFingerprints(verify, root);
+        string[] unexpected = after
+            .Where(entry => !before.TryGetValue(entry.Key, out string? previous) || previous != entry.Value)
+            .Select(entry => entry.Key)
+            .Concat(before.Keys.Where(key => !after.ContainsKey(key)))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        verify.AddCount("trackedChangesAfter", after.Count);
+        if (unexpected.Length > 0)
+        {
+            verify.Finish(ExecutionOutcome.Failed);
+            string list = string.Join(", ", unexpected.Take(10).Select(path => "'" + path + "'"));
+            throw new ProductException($"dotnet restore changed tracked files ({list}{(unexpected.Length > 10 ? ", and more" : "")}); no formatting was applied and the worktree is left for inspection.");
+        }
+
+        verify.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>Fingerprints every modified or deleted tracked path (content hash, or a deletion marker), relative to the root.</summary>
+    private static Dictionary<string, string> TrackedChangeFingerprints(ExecutionScope parent, string workingDirectory)
+    {
+        // Outside a Git repository there is no tracked state to compare; the fingerprint is then empty before and after.
+        string listing = TryGit(parent, workingDirectory, "ls-files", "-z", "-m", "-d");
+        var fingerprints = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string relative in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string full = Path.Combine(workingDirectory, relative);
+            fingerprints[relative] = File.Exists(full)
+                ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(full)))
+                : "<deleted>";
+        }
+
+        return fingerprints;
     }
 
     /// <summary>Restores each distinct root once, sequentially, before any custom or SDK mutation. Failure stops the run.</summary>

@@ -650,6 +650,90 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // AUTO-04: restore that changes tracked configuration (.editorconfig) stops before any formatter and preserves the change.
+    [Test]
+    public async Task RestoreChangingTrackedEditorConfigStopsBeforeAnyPhaseAndPreservesIt()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string editorConfig = Path.Combine(root, ".editorconfig"), file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(editorConfig, "root = true\n");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(editorConfig, "root = false\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains(".editorconfig");
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(editorConfig)).IsEqualTo("root = false\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: restore that changes an unselected tracked source file is also caught, and the change is preserved.
+    [Test]
+    public async Task RestoreChangingUnselectedTrackedSourceStopsBeforeAnyPhase()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs"), other = Path.Combine(root, "Other.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await File.WriteAllTextAsync(other, "class Other { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(other, "class OtherChanged { }\n"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(other)).IsEqualTo("class OtherChanged { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: a pre-existing authorized edit to a selected file is not a restore change and does not block formatting.
+    [Test]
+    public async Task PreExistingAuthorizedEditIsNotTreatedAsARestoreChange()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            await File.WriteAllTextAsync(file, "class Sample { int authorized; }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => (0, string.Empty));
+
+            engine.Rewrite("normalize", [file]);
+
+            await Assert.That(phaseCalls).IsGreaterThan(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
     // Restore ordering (AUTO-04): every restore root runs once before any SDK phase, and SDK phases then run with --no-restore.
     [Test]
     public async Task RestoreRunsBeforeAnyPhaseAndPhasesSkipRestore()
