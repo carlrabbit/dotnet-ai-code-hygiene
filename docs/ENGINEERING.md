@@ -332,7 +332,9 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 ## M0037 execution metrics and Autoformat architecture validation
 
 - Metrics recorder contracts (exclusive time under overlap, incomplete closure of open children, the hyphenated-label regression, disabled parity): `tests/DotNetAiWorkbench.AgentSkills.Tests/ExecutionMetricsContractTests.cs`; run with `eng/agentskills/validate.ps1`.
-- Autoformat orchestration: `CorrectionContractTests` covers the restore-mutation stop, restore ordering with `--no-restore` phases and the failed-restore stop; run with `eng/autoformat/validate.ps1 -Class CorrectionContractTests`.
+- Autoformat orchestration: `CorrectionContractTests` covers the restore-mutation stop, restore ordering with `--no-restore` phases, the failed-restore stop, fail-closed tracked-state inspection when a checkpoint exists, reparse-point exclusion from discovery (junction to an outside directory) and nested explicit-file ownership; run with `eng/autoformat/validate.ps1 -Class CorrectionContractTests`.
+- Process lifetimes: `ExecutionMetricsContractTests` includes a real child process whose output drains after exit; run with `eng/agentskills/validate.ps1 -Class ExecutionMetricsContractTests`.
+- Hygiene production launch observation: `ExternalCommandObservationTests` covers observed Git exits (success and nonzero), production wiring, and controlled runners never appearing as launches; run with `eng/hygiene/validate.ps1 -Project Core -Class ExternalCommandObservationTests`.
 - Hygiene and AgentTrace command paths with metrics: `eng/hygiene/validate.ps1 -Category Unit` and `eng/agenttrace/validate.ps1`.
 - The authoritative `eng/*/validate.ps1` scripts are the evidence source; do not substitute raw `dotnet test` commands.
 - Performance measurements (`docs/research/M0037-execution-metrics-results.md`) are investigative and are not validation gates.

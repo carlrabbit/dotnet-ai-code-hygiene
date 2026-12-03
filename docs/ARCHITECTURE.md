@@ -223,7 +223,7 @@ RewriteEngine
 Mutating operations use a clean Git checkpoint and leave an inspectable worktree on failure:
 
 ```text
-resolve eligible targets (one pruned discovery, one owner index)
+resolve eligible targets (one pruned discovery that skips reparse points, one owner index)
 -> snapshot HEAD/index and selected sources
 -> plan solution/project batches
 -> explicit dotnet restore per distinct root (unless --no-restore; failure stops before mutation)
@@ -233,7 +233,7 @@ resolve eligible targets (one pruned discovery, one owner index)
 -> verify HEAD/index; report observed edits or incomplete state
 ```
 
-Restore ownership: Autoformat performs the restore itself, once per root, before any mutation. SDK phases then run with `--no-restore`, so the restore boundary is explicit and observable. If restore edits a selected source or changes HEAD/index, the run stops before any formatter runs and leaves the worktree for inspection; the pre-restore snapshot is never written over such a change.
+Restore ownership: Autoformat performs the restore itself, once per root, before any mutation. SDK phases then run with `--no-restore`, so the restore boundary is explicit and observable. If restore edits a selected source or changes HEAD/index, the run stops before any formatter runs and leaves the worktree for inspection; the pre-restore snapshot is never written over such a change. When a HEAD checkpoint exists, failure to read HEAD or the index stops the run; it is never treated as an empty tracked state.
 
 Execution metrics (`--metrics <path>`) are an opt-in local record over this flow. See [specs/EXECUTION-METRICS.md](specs/EXECUTION-METRICS.md). Metrics never change stdout or the exit code.
 

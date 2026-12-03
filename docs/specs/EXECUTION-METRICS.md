@@ -52,7 +52,9 @@ The record is camelCase, indented JSON.
 | `workload` | object | `counters` (invocation-level totals: `processStartAttempts`, `processStarts`, `processStartFailures`, `processCompletions`, and command workloads such as `selectedFiles`, `directoriesTraversed` and `filesEnumerated`) and `maxConcurrentChildLaunches`. |
 | `resourceObservations` | array | Best-effort resource observations (see below). |
 
-Span fields: `id`, `parentId` (null for the root), `name`, `startOffsetMs`, `elapsedMs`, `exclusiveElapsedMs`, `outcome`, `exitCode`, `processLaunch`, `counters` (non-negative integers), `metadata` (whitelisted labels only).
+Span fields: `id`, `parentId` (null for the root), `name`, `startOffsetMs`, `elapsedMs`, `exclusiveElapsedMs`, `outcome`, `exitCode`, `processLaunch`, `lifetimeStartOffsetMs`, `lifetimeMs`, `counters` (non-negative integers), `metadata` (whitelisted labels only).
+
+- `lifetimeStartOffsetMs` and `lifetimeMs` are set only on a process span whose child process started successfully. They are the process start offset from the root and the interval from start to exit; both are null otherwise, including for failed launches and non-process spans. `lifetimeMs` ends at exit, before output is drained, so it can be shorter than the span's `elapsedMs`.
 
 - Units: time in milliseconds (fractional), bytes for memory and I/O, `count` for counts, `cores` for average occupied cores, `fraction` for busy fraction.
 - `elapsedMs` is the span's own wall time. `exclusiveElapsedMs` is the parent time minus the union of its clipped child intervals, so overlapping children are not double counted.
@@ -94,10 +96,10 @@ The record contains no raw command lines, arguments, repository paths, file cont
 
 - Timing is single-run on the measuring host and is not a regression gate.
 - Disk activity is unavailable on this platform; `sdkVersion` may be null.
-- Hygiene external processes are not individually observed: only its adapter spans are recorded.
+- Hygiene's production Git, MSBuild and `dotnet` launches are each observed as a process span with its actual exit code. Controlled runners supplied to Hygiene by tests are used as given and never appear as launches.
 - Process-tree totals are not accounted; only direct children are observed where their handles allow.
 - The record describes what was observed, not the causes of slowness.
-- Metrics cover Autoformat phases and Git/`dotnet` child processes; Hygiene's real adapters (repository facts, MSBuild evaluation, `dotnet` commands, detached start); and AgentTrace store open, lock, append and read. Each adapter span sits under the root command span, so the root's exclusive time is what no child covers.
+- Metrics cover Autoformat phases and its Git/`dotnet` child processes; Hygiene's production Git, MSBuild and `dotnet` child processes (spans `git.<subcommand>`, `dotnet.msbuild` and `dotnet.command`) and its detached-helper start (`detached.start`, a non-process span); and AgentTrace store open, lock, append and read. Process and adapter spans sit under the root command span, so the root's exclusive time is what no child covers.
 - A destination is refused before the product acts when it already exists, lies inside the working directory, the resolved worktree root, the repository or `.git`, equals an explicit product output file, lies inside the configured AgentTrace store (the JSONL directory, or the SQLite database's `-wal`, `-shm` and `-journal` files and its lock directory), lies inside an explicit audit report directory, audit run, skill target or handoff file, has a missing parent, or sits below a symbolic link or junction.
 
 ## How agents request metrics
