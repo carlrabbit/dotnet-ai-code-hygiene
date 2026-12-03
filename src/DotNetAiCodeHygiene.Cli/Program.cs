@@ -38,6 +38,11 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
 
     private readonly MetricsCommandOptions metrics = new("dotnet-hygiene", ProductVersion());
     private ExecutionScope? metricsScope;
+    // Known output-bearing options, captured at composition so protection reads their parsed values, never raw tokens.
+    private Option<string?>? auditReportDirectoryOption;
+    private Option<string?>? auditRunOption;
+    private Option<string?>? handoffFileOption;
+    private Option<string>? skillTargetOption;
     private HygieneDependencies Deps() => invocation.Dependencies with { Metrics = metricsScope };
 
     private HygieneEngine Engine() => new(invocation.WorkingDirectory, null, null, Deps());
@@ -51,8 +56,8 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         return await metrics.ExecuteAsync(
             parsed,
             OperationName(parsed),
-            () => ForbiddenDirectories(parsed),
-            () => [],
+            () => ProtectedOutputs(parsed).Directories,
+            () => ProtectedOutputs(parsed).Files,
             metricsInvocation =>
             {
                 metricsScope = metricsInvocation.Root;
@@ -61,18 +66,28 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             Error);
     }
 
-    /// <summary>Directories a metrics report must never be written into: the actual working directory and any explicit skill sync target.</summary>
-    private string[] ForbiddenDirectories(ParseResult parsed)
+    /// <summary>
+    /// Protected locations for --metrics, from the parsed values of this invocation's known output options: the working
+    /// directory, its actual Git worktree root, audit report and run directories, the skill target root, and the review handoff file.
+    /// </summary>
+    private (string[] Directories, string[] Files) ProtectedOutputs(ParseResult parsed)
     {
-        var forbidden = new List<string> { invocation.WorkingDirectory };
-        for (int i = 0; i + 1 < parsed.Tokens.Count; i++)
-        {
-            if (parsed.Tokens[i].Value == "--target")
-            {
-                forbidden.Add(Path.GetFullPath(parsed.Tokens[i + 1].Value, invocation.WorkingDirectory));
-            }
-        }
-        return forbidden.ToArray();
+        string cwd = invocation.WorkingDirectory;
+        var directories = new List<string> { Path.GetFullPath(cwd) };
+        string? worktree = ExecutionReportDestination.WorktreeRootOf(cwd);
+        if (worktree is not null) { directories.Add(worktree); }
+        AddDirectory(directories, parsed, auditReportDirectoryOption, cwd);
+        AddDirectory(directories, parsed, auditRunOption, cwd);
+        if (skillTargetOption is not null && parsed.GetValue(skillTargetOption) is string target) { directories.Add(Path.GetFullPath(target, cwd)); }
+
+        var files = new List<string>();
+        if (handoffFileOption is not null && parsed.GetValue(handoffFileOption) is string handoff) { files.Add(Path.GetFullPath(handoff, cwd)); }
+        return (directories.ToArray(), files.ToArray());
+    }
+
+    private static void AddDirectory(List<string> directories, ParseResult parsed, Option<string?>? option, string cwd)
+    {
+        if (option is not null && parsed.GetValue(option) is string value && value.Length > 0) { directories.Add(Path.GetFullPath(value, cwd)); }
     }
 
     private async Task<int> InvokeMappedAsync(ParseResult parsed)
@@ -114,13 +129,15 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         var denyAudit = new Option<bool>("--deny-explicit-task") { Description = "Decline the exhaustive audit authorization question without scanning." };
         var auditDirectory = new Option<string?>("--report-dir") { Description = "Local destination for this audit report." };
         root.Options.Add(yoloAll); root.Options.Add(attestAudit); root.Options.Add(denyAudit); root.Options.Add(auditDirectory);
+        auditReportDirectoryOption = auditDirectory;
         root.SetAction(parse => Run(() => parse.GetValue(yoloAll)
             ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? "text")
             : parse.GetValue(attestAudit) || parse.GetValue(denyAudit) || parse.GetValue(auditDirectory) is not null
                 ? throw new ArgumentException("--attest-explicit-task, --deny-explicit-task, and --report-dir require --yolo-all.")
                 : RunAutonomous(parse.GetValue(output) ?? "text")));
         var audit = new Command("audit", "Continue report-only collection for an exhaustive read-only audit.");
-        var auditRun = new Option<string>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
+        var auditRun = new Option<string?>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
+        auditRunOption = auditRun;
         var auditNext = new Command("next", "Emit the next bounded semantic assessment work order."); auditNext.Options.Add(auditRun); auditNext.Options.Add(output);
         auditNext.SetAction(parse => Run(() =>
         {
@@ -222,6 +239,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         expand.Arguments.Add(expandHandle); expand.Options.Add(expandOffset); expand.Options.Add(output);
         expand.SetAction(parse => Run(() => RenderReview(Engine().ExpandReview(parse.GetValue(expandHandle)!, parse.GetValue(expandOffset)), parse.GetValue(output) ?? "text")));
         var handoffHandle = new Argument<string>("batch-handle"); var handoffFile = new Option<string?>("--file");
+        handoffFileOption = handoffFile;
         var handoffOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output." };
         var handoff = new Command("handoff", "Create a durable, transport-neutral frontier-review request.");
         handoff.Arguments.Add(handoffHandle); handoff.Options.Add(handoffFile); handoff.Options.Add(handoffOffset); handoff.Options.Add(output);
@@ -238,7 +256,10 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             return 0;
         }));
         review.Subcommands.Add(accept); review.Subcommands.Add(decide); review.Subcommands.Add(expand); review.Subcommands.Add(handoff); root.Subcommands.Add(review);
-        root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null));
+        // The root wrapper owns the single metrics reservation for skill commands too, so the group receives no wrapper of its own.
+        AgentSkillCommandGroup skills = AgentSkillCommand.CreateGroup(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null);
+        skillTargetOption = skills.TargetOption;
+        root.Subcommands.Add(skills.Command);
         // Skill actions are measured by the root wrapper in RunAsync; passing metrics here would reserve the same report twice.
         return root;
     }

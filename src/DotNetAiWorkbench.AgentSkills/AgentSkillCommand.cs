@@ -1,7 +1,11 @@
 using System.CommandLine;
+using DotNetAiWorkbench.ExecutionMetrics;
 using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 namespace DotNetAiWorkbench.AgentSkills;
+
+/// <summary>The <c>skill</c> command group and its known <c>--target</c> option.</summary>
+public sealed record AgentSkillCommandGroup(Command Command, Option<string> TargetOption);
 
 /// <summary>Builds the shared <c>skill show</c> and <c>skill sync --target</c> command group for one tool.</summary>
 public static class AgentSkillCommand
@@ -10,7 +14,10 @@ public static class AgentSkillCommand
     /// <param name="skill">The tool-owned skill.</param>
     /// <param name="metrics">Optional opt-in metrics wrapper; when null the commands run exactly as before.</param>
     /// <returns>The command group, ready to add to the tool's root command.</returns>
-    public static Command Create(AgentSkillDefinition skill, MetricsCommandOptions? metrics = null)
+    public static Command Create(AgentSkillDefinition skill, MetricsCommandOptions? metrics = null) => CreateGroup(skill, metrics).Command;
+
+    /// <summary>Creates the group together with its known <c>--target</c> option, so a host can protect the skill root by value.</summary>
+    public static AgentSkillCommandGroup CreateGroup(AgentSkillDefinition skill, MetricsCommandOptions? metrics = null)
     {
         var group = new Command("skill", "Show or synchronize this tool's self-contained Agent Skill. These actions do not run the tool's own operations.");
 
@@ -36,14 +43,24 @@ public static class AgentSkillCommand
             : metrics.Execute(
                 parse,
                 "skill.sync",
-                () => [Environment.CurrentDirectory, Path.GetFullPath(parse.GetValue(target) ?? Environment.CurrentDirectory)],
+                () => SkillProtectedDirectories(parse.GetValue(target)),
                 () => [],
                 _ => Run(() => Sync(skill, parse.GetValue(target) ?? "", parse.GetValue(force))),
                 Console.Error));
 
         group.Subcommands.Add(show);
         group.Subcommands.Add(sync);
-        return group;
+        return new AgentSkillCommandGroup(group, target);
+    }
+
+    /// <summary>The working directory, its actual worktree root when present, and the explicit skill target root.</summary>
+    private static string[] SkillProtectedDirectories(string? targetRoot)
+    {
+        var directories = new List<string> { Environment.CurrentDirectory };
+        string? worktree = ExecutionReportDestination.WorktreeRootOf(Environment.CurrentDirectory);
+        if (worktree is not null) { directories.Add(worktree); }
+        if (!string.IsNullOrWhiteSpace(targetRoot)) { directories.Add(Path.GetFullPath(targetRoot)); }
+        return directories.ToArray();
     }
 
     private static int Show(AgentSkillDefinition skill)

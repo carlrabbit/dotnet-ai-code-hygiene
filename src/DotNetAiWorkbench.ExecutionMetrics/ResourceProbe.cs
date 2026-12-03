@@ -17,7 +17,11 @@ public sealed record ResourceSample(
     long? HostKernelTicks,
     long? HostUserTicks,
     long? AvailablePhysicalBytes,
-    long? TotalPhysicalBytes)
+    long? TotalPhysicalBytes,
+    long? IoReadBytes = null,
+    long? IoWriteBytes = null,
+    long? IoReadOperations = null,
+    long? IoWriteOperations = null)
 {
     public static ResourceSample Empty { get; } = new(null, null, null, null, null, null, null, null, null, null, null, null);
 }
@@ -44,6 +48,7 @@ public sealed class ResourceProbe
         double? cpu = null;
         long? working = null;
         long? peak = null;
+        IoCounters? io = null;
         try
         {
             using Process current = Process.GetCurrentProcess();
@@ -51,6 +56,7 @@ public sealed class ResourceProbe
             cpu = current.TotalProcessorTime.TotalMilliseconds;
             working = current.WorkingSet64;
             peak = current.PeakWorkingSet64;
+            if (OperatingSystem.IsWindows()) { io = ReadProcessIo(current.Handle); }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -71,7 +77,11 @@ public sealed class ResourceProbe
             kernel,
             user,
             available,
-            total);
+            total,
+            io is null ? null : (long)io.Value.ReadTransferCount,
+            io is null ? null : (long)io.Value.WriteTransferCount,
+            io is null ? null : (long)io.Value.ReadOperationCount,
+            io is null ? null : (long)io.Value.WriteOperationCount);
     }
 
     [SupportedOSPlatform("windows")]
@@ -175,8 +185,14 @@ public sealed record ResourceObservation(int? SpanId, string Scope, string Metri
             Delta(id, "currentProcess", "gen0Collections", "count", start.Gen0Collections, exit.Gen0Collections),
             Delta(id, "currentProcess", "gen1Collections", "count", start.Gen1Collections, exit.Gen1Collections),
             Delta(id, "currentProcess", "gen2Collections", "count", start.Gen2Collections, exit.Gen2Collections),
+            Point(id, "currentProcess", "workingSetStartBytes", "bytes", entry?.WorkingSetBytes),
             Point(id, "currentProcess", "workingSetEndBytes", "bytes", exit.WorkingSetBytes),
             Point(id, "host", "availablePhysicalEndBytes", "bytes", exit.AvailablePhysicalBytes),
+            // Process I/O is explicit process-level I/O (including non-disk I/O), never physical disk throughput.
+            Delta(id, "currentProcess", "processIoReadBytes", "bytes", start.IoReadBytes, exit.IoReadBytes, "explicitProcessIoNotDiskThroughput"),
+            Delta(id, "currentProcess", "processIoWriteBytes", "bytes", start.IoWriteBytes, exit.IoWriteBytes, "explicitProcessIoNotDiskThroughput"),
+            Delta(id, "currentProcess", "processIoReadOperations", "count", start.IoReadOperations, exit.IoReadOperations, null),
+            Delta(id, "currentProcess", "processIoWriteOperations", "count", start.IoWriteOperations, exit.IoWriteOperations, null),
         };
 
         results.Add(HostBusy(id, start, exit));
@@ -186,6 +202,9 @@ public sealed record ResourceObservation(int? SpanId, string Scope, string Metri
             // Process lifetime peak is not a phase peak and never stands for allocated memory.
             results.Add(Point(id, "currentProcess", "processLifetimePeakWorkingSetBytes", "bytes", exit.PeakWorkingSetBytes));
             results.Add(OccupiedCores(id, start, exit, span));
+            // Explicit limitation: the record measures this process only; child trees and persistent servers are not accounted.
+            results.Add(new ResourceObservation(id, "processTree", "cpuMs", "ms", null, "unavailable", "directChildrenOnlyNotTreeAccounted"));
+            results.Add(new ResourceObservation(id, "processTree", "workingSetBytes", "bytes", null, "unavailable", "directChildrenOnlyNotTreeAccounted"));
         }
 
         return results;
@@ -207,6 +226,15 @@ public sealed record ResourceObservation(int? SpanId, string Scope, string Metri
             return new(id, scope, metric, unit, null, "unavailable", "counterUnavailable");
         }
         return new(id, scope, metric, unit, after.Value - before.Value, "measured", null);
+    }
+
+    private static ResourceObservation Delta(int id, string scope, string metric, string unit, long? before, long? after, string? reason)
+    {
+        if (before is null || after is null || after.Value < before.Value)
+        {
+            return new(id, scope, metric, unit, null, "unavailable", "counterUnavailable");
+        }
+        return new(id, scope, metric, unit, after.Value - before.Value, "measured", reason);
     }
 
     private static ResourceObservation Point(int id, string scope, string metric, string unit, long? value) =>

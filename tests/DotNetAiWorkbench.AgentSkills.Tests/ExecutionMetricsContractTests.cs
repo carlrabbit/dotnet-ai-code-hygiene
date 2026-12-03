@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DotNetAiWorkbench.ExecutionMetrics;
 
@@ -239,6 +240,78 @@ public sealed class ExecutionMetricsContractTests
         await Assert.That(allocated.Status).IsEqualTo("unavailable");
         await Assert.That(allocated.Value).IsNull();
         await Assert.That(allocated.Reason).IsEqualTo("counterUnavailable");
+    }
+
+    // Subprocess accounting (MET-02): only successfully started child lifetimes count toward concurrency.
+    [Test]
+    public async Task OverlappingSuccessfulChildLifetimesReachConcurrencyTwoAndAFailedLaunchDoesNotCount()
+    {
+        long[] ticks = [0];
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, new ExecutionClock(() => ticks[0], 1000), ResourceProbe.Unavailable);
+        invocation.RecordChildLifetime(10, 60);
+        invocation.RecordChildLifetime(40, 80);
+        // A failed launch spans the same interval but never reaches a lifetime record.
+        ExecutionScope failed = invocation.Root.Child("git.status", isProcessLaunch: true);
+        ticks[0] = 90;
+        failed.Finish(ExecutionOutcome.Failed, 128);
+        ticks[0] = 100;
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+        await Assert.That(record.Workload.MaxConcurrentChildLaunches).IsEqualTo(2);
+        await Assert.That(record.Spans.Single(span => span.Name == "git.status").Outcome).IsEqualTo("failed");
+    }
+
+    [Test]
+    public async Task AdjacentChildLifetimesNeverOverlapAndReachConcurrencyOne()
+    {
+        long[] ticks = [0];
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, new ExecutionClock(() => ticks[0], 1000), ResourceProbe.Unavailable);
+        invocation.RecordChildLifetime(0, 10);
+        invocation.RecordChildLifetime(10, 20);
+        ticks[0] = 20;
+
+        await Assert.That(invocation.Complete(ExecutionOutcome.Complete, 0).Workload.MaxConcurrentChildLaunches).IsEqualTo(1);
+    }
+
+    // Truthful closure (MET-01): disposal without an explicit finish is incomplete, never success.
+    [Test]
+    public async Task DisposalWithoutAnExplicitFinishRecordsIncompleteNotSuccess()
+    {
+        long[] ticks = [0];
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "operation", "1.0", null, new ExecutionClock(() => ticks[0], 1000), ResourceProbe.Unavailable);
+        ExecutionScope scope = invocation.Root.Child("unfinished");
+        ticks[0] = 5;
+        scope.Dispose();
+        ticks[0] = 10;
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+        await Assert.That(record.Spans.Single(span => span.Name == "unfinished").Outcome).IsEqualTo("incomplete");
+    }
+
+    // Destination protection (MET-03): a destination below a symbolic link or junction is refused, not guessed.
+    [Test]
+    public async Task DestinationBelowAJunctionIsRejectedAsAmbiguous()
+    {
+        string dir = NewDirectory();
+        string real = Path.Combine(dir, "real");
+        string link = Path.Combine(dir, "link");
+        try
+        {
+            Directory.CreateDirectory(real);
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, real]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            {
+                await mklink.WaitForExitAsync();
+                await Assert.That(mklink.ExitCode).IsEqualTo(0);
+            }
+
+            await Assert.That(RejectionOf(Path.Combine(link, "metrics.json"), [], [])).IsNotNull();
+            await Assert.That(File.Exists(Path.Combine(real, "metrics.json"))).IsFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(link)) { Directory.Delete(link, recursive: false); }
+            Delete(dir);
+        }
     }
 
     private static string? RejectionOf(string destination, string[] forbiddenDirectories, string[] forbiddenFiles)

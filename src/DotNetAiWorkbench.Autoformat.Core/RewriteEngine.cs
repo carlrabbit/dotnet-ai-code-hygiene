@@ -71,6 +71,22 @@ public sealed class RewriteEngine
     {
         if (command is not ("format" or "normalize")) { throw new ArgumentException("Unknown rewrite command."); }
         using ExecutionScope rewriteSpan = scope.Child("rewrite." + command);
+        // The span finishes explicitly: Complete only after the product result exists (including the zero-target return), Failed on any exception.
+        try
+        {
+            RewriteResult result = RewriteWithinSpan(command, paths, noRestore, rewriteSpan);
+            rewriteSpan.Finish(ExecutionOutcome.Complete);
+            return result;
+        }
+        catch (Exception)
+        {
+            rewriteSpan.Finish(ExecutionOutcome.Failed);
+            throw;
+        }
+    }
+
+    private RewriteResult RewriteWithinSpan(string command, string[] paths, bool noRestore, ExecutionScope rewriteSpan)
+    {
         using var session = new RepositorySession(root, rewriteSpan);
 
         if (requireCleanCheckpoint)

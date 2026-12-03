@@ -36,6 +36,7 @@ public sealed class ExecutionInvocation
     private readonly ResourceProbe probe;
     private readonly List<ExecutionScope> allScopes = [];
     private readonly List<ResourceObservation> resourceObservations = [];
+    private readonly List<(long Start, long End)> childLifetimes = [];
     private readonly Dictionary<string, long> workload = new(StringComparer.Ordinal);
     private readonly string startedUtc;
     private int nextId = 1;
@@ -83,8 +84,21 @@ public sealed class ExecutionInvocation
     internal string StartedUtc => startedUtc;
     internal int AllocateId() => nextId++;
 
-    /// <summary>Counts a real external process start attempt; logical controlled-runner calls are never counted here.</summary>
-    public void CountProcessStart() => AddWorkload("externalProcessStarts", 1);
+    /// <summary>
+    /// Records one observed child-process lifetime: from a successful start to the observed exit, excluding failed starts,
+    /// detached launches and post-exit stream draining. Used for maximum concurrency. Invalid intervals are ignored: metrics
+    /// fail closed and never affect the product.
+    /// </summary>
+    public void RecordChildLifetime(long startTick, long endTick)
+    {
+        if (!Enabled || endTick <= startTick) { return; }
+        lock (gate) { childLifetimes.Add((startTick, endTick)); }
+    }
+
+    internal List<(long Start, long End)> ChildLifetimesSnapshot()
+    {
+        lock (gate) { return [.. childLifetimes]; }
+    }
 
     /// <summary>Adds an invocation-level workload total, accumulated exactly once by its owner.</summary>
     public void AddWorkload(string name, long amount)

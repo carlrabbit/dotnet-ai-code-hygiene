@@ -46,9 +46,18 @@ internal sealed record HygieneDependencies(
     private T Measured<T>(string name, Func<T> body)
     {
         if (Metrics is null) { return body(); }
-        using var span = Metrics.Child(name, isProcessLaunch: name is "dotnet.command" or "detached.start");
-        T result = body();
-        span.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Complete);
-        return result;
+        // Adapter spans are not observed child lifetimes; process lifetimes are recorded only by the observed process boundary.
+        using var span = Metrics.Child(name);
+        try
+        {
+            T result = body();
+            span.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Complete);
+            return result;
+        }
+        catch (Exception)
+        {
+            span.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Failed);
+            throw;
+        }
     }
 }

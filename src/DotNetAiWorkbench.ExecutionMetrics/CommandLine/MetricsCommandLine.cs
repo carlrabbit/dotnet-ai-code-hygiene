@@ -93,7 +93,19 @@ public sealed class MetricsCommandOptions
             return 2;
         }
 
-        ExecutionInvocation invocation = ExecutionInvocation.Begin(Tool, operation, ToolVersion, correlation);
+        ExecutionInvocation invocation;
+        try
+        {
+            invocation = ExecutionInvocation.Begin(Tool, operation, ToolVersion, correlation);
+        }
+        catch (Exception)
+        {
+            // Initialization failed before the product ran: release the reservation this invocation made and stop.
+            reserved.Abandon();
+            error.WriteLine("metrics could not be initialized; the command was not run.");
+            return 2;
+        }
+
         int? exit = null;
         try
         {
@@ -102,28 +114,38 @@ public sealed class MetricsCommandOptions
         }
         finally
         {
+            // Never throws: metrics finalization cannot replace the product's exit code or the exception it is propagating.
             Finish(invocation, reserved, exit, error);
         }
     }
 
+    /// <summary>
+    /// Finalizes the record and writes it with the summary. Every failure here is confined to a metrics notice on stderr,
+    /// so the product's already established exit code or exception is never masked.
+    /// </summary>
     private static void Finish(ExecutionInvocation invocation, ReservedReport reserved, int? exit, TextWriter error)
     {
-        ExecutionOutcome outcome = exit == 0 ? ExecutionOutcome.Complete : ExecutionOutcome.Failed;
-        ExecutionRecord record = invocation.Complete(outcome, exit);
         try
         {
+            ExecutionOutcome outcome = exit == 0 ? ExecutionOutcome.Complete : ExecutionOutcome.Failed;
+            ExecutionRecord record = invocation.Complete(outcome, exit);
             reserved.Write(record);
             error.Write(ExecutionSummary.Render(record));
             error.WriteLine("metrics report: " + reserved.FullPath);
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
-            // The product action has already completed. Report the metrics failure without changing its exit or output.
-            error.WriteLine("metrics: the execution record could not be written; the command result is unchanged.");
+            WriteFailureNotice(error);
         }
         finally
         {
-            reserved.Dispose();
+            try { reserved.Dispose(); } catch (Exception) { }
         }
+    }
+
+    private static void WriteFailureNotice(TextWriter error)
+    {
+        try { error.WriteLine("metrics: the execution record could not be written; the command result is unchanged."); }
+        catch (Exception) { }
     }
 }

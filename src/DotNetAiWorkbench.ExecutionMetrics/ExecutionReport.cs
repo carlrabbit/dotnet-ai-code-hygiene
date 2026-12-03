@@ -76,14 +76,20 @@ public static class ExecutionReportDestination
             throw new ExecutionReportException("--metrics destination directory must already exist.");
         }
 
-        ValidateNoReparseAncestors(parent);
+        ValidateNoReparseAncestors(parent, "--metrics destination must not be below a symbolic link or reparse point.");
+
+        // A protected path reached through a link cannot be compared safely; refuse rather than guess its real location.
+        foreach (string forbidden in forbiddenDirectories.Concat(forbiddenFiles))
+        {
+            ValidateNoReparseAncestors(Path.GetFullPath(forbidden), "--metrics cannot be checked safely: a protected output or store path is below a symbolic link or reparse point.");
+        }
 
         foreach (string forbidden in forbiddenDirectories)
         {
             string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(forbidden));
             if (full.Equals(root, PathComparison) || full.StartsWith(root + Path.DirectorySeparatorChar, PathComparison))
             {
-                throw new ExecutionReportException("--metrics destination must be outside the target repository or working directory.");
+                throw new ExecutionReportException("--metrics destination must be outside the target repository, working directory and product output directories.");
             }
         }
 
@@ -91,7 +97,7 @@ public static class ExecutionReportDestination
         {
             if (full.Equals(Path.GetFullPath(output), PathComparison))
             {
-                throw new ExecutionReportException("--metrics destination must differ from the command's explicit output path.");
+                throw new ExecutionReportException("--metrics destination must differ from the command's explicit output or store path.");
             }
         }
 
@@ -110,14 +116,33 @@ public static class ExecutionReportDestination
         }
     }
 
-    private static void ValidateNoReparseAncestors(string directory)
+    /// <summary>
+    /// The nearest enclosing Git worktree root (a directory or file named .git) of a directory, or null outside any worktree.
+    /// Used to protect the actual repository, not merely the invocation directory.
+    /// </summary>
+    public static string? WorktreeRootOf(string directory)
     {
-        for (string? current = directory; current is not null; current = Path.GetDirectoryName(current))
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        for (DirectoryInfo? current = new(Path.GetFullPath(directory)); current is not null; current = current.Parent)
         {
-            FileAttributes attributes = File.GetAttributes(current);
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            if (Directory.Exists(Path.Combine(current.FullName, ".git")) || File.Exists(Path.Combine(current.FullName, ".git")))
             {
-                throw new ExecutionReportException("--metrics destination must not be below a symbolic link or reparse point.");
+                return current.FullName;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Refuses a path whose existing components include a symbolic link or reparse point. Missing components are skipped.</summary>
+    private static void ValidateNoReparseAncestors(string path, string message)
+    {
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (!Path.Exists(current)) { continue; }
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new ExecutionReportException(message);
             }
         }
     }
@@ -175,30 +200,35 @@ public static class ObservedProcess
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
 
+        // The span is the inclusive command execution; the lifetime interval below is the child's own observed lifetime.
         ExecutionScope span = parent.Child(spanName, measureResources: false, isProcessLaunch: true);
-        invocation.CountProcessStart();
+        invocation.AddWorkload("processStartAttempts", 1);
         Process process;
         try
         {
             process = Process.Start(start) ?? throw new InvalidOperationException("The process could not be started.");
         }
-        catch (Win32Exception)
-        {
-            span.Finish(ExecutionOutcome.Failed);
-            throw;
-        }
         catch (Exception)
         {
+            // A failed start has no child lifetime and never contributes to concurrency.
+            invocation.AddWorkload("processStartFailures", 1);
             span.Finish(ExecutionOutcome.Failed);
             throw;
         }
 
+        long lifetimeStart = invocation.Clock.Now();
+        invocation.AddWorkload("processStarts", 1);
         using (process)
         {
             IntPtr handle = SafeHandleOrZero(process);
+            // Drain both streams concurrently while the child runs, so a full pipe cannot block it.
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
             process.WaitForExit();
+            long lifetimeEnd = invocation.Clock.Now();
+            invocation.RecordChildLifetime(lifetimeStart, lifetimeEnd);
+            invocation.AddWorkload("processCompletions", 1);
+            // Post-exit stream draining happens after the lifetime ends and is part of the span only.
             Task.WaitAll(stdout, stderr);
             int exit = process.ExitCode;
             if (invocation.Enabled) { ObserveChild(invocation, span, process, handle); }

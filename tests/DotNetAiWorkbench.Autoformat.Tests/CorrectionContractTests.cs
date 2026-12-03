@@ -858,6 +858,38 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // Rewrite outcomes (MET-01): a successful zero-target rewrite completes its span; a failed phase records failure, never success.
+    [Test]
+    public async Task ZeroTargetRewriteCompletesItsSpanAndAFailedPhaseRecordsFailure()
+    {
+        string empty = Path.Combine(Path.GetTempPath(), "autoformat-empty-" + Guid.NewGuid().ToString("N"));
+        string failing = CreateRepository();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(empty, ".git"));
+            File.WriteAllText(Path.Combine(empty, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            ExecutionInvocation zero = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            new RewriteEngine(empty, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), zero.Root).Rewrite("normalize", []);
+            ExecutionRecord zeroRecord = zero.Complete(ExecutionOutcome.Complete, 0);
+            await Assert.That(zeroRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("complete");
+
+            ExecutionInvocation failed = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            var engine = new RewriteEngine(failing, (_, phase, _, _, _, _) => phase == "whitespace" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty), failed.Root);
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(failing, "Fixture.cs")], noRestore: true); }
+            catch (Exception caught) { error = caught; }
+            ExecutionRecord failedRecord = failed.Complete(ExecutionOutcome.Failed, 2);
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(failedRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("failed");
+        }
+        finally
+        {
+            DeleteTree(empty);
+            DeleteTree(failing);
+        }
+    }
+
     private static async Task<string> CreateGitRepositoryAsync()
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));

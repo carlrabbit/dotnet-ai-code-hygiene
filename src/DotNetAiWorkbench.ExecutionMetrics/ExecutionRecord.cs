@@ -74,7 +74,7 @@ internal static class ExecutionRecordBuilder
         }
 
         var workload = new Dictionary<string, long>(invocation.WorkloadSnapshot(), StringComparer.Ordinal);
-        int maxConcurrent = MaxConcurrentLaunches(invocation.Scopes);
+        int maxConcurrent = MaxConcurrentLaunches(invocation.ChildLifetimesSnapshot());
         return new ExecutionRecord(
             ExecutionInvocation.SchemaVersion,
             invocation.InvocationId,
@@ -130,15 +130,18 @@ internal static class ExecutionRecordBuilder
         return (end - start) - covered;
     }
 
-    /// <summary>Maximum observed concurrency of process-launch spans; ends are ordered before starts at equal ticks.</summary>
-    internal static int MaxConcurrentLaunches(IEnumerable<ExecutionScope> scopes)
+    /// <summary>
+    /// Maximum concurrently active observed child lifetimes. Only successfully started children contribute; failed
+    /// starts, detached launches and stream draining after exit are never intervals here. Ends sort before starts at equal ticks.
+    /// </summary>
+    internal static int MaxConcurrentLaunches(IEnumerable<(long Start, long End)> lifetimes)
     {
         var events = new List<(long Tick, int Delta)>();
-        foreach (ExecutionScope scope in scopes)
+        foreach ((long start, long end) in lifetimes)
         {
-            if (!scope.IsProcessLaunch || !scope.IsFinished || scope.EndTick <= scope.StartTick) { continue; }
-            events.Add((scope.StartTick, 1));
-            events.Add((scope.EndTick, -1));
+            if (end <= start) { continue; }
+            events.Add((start, 1));
+            events.Add((end, -1));
         }
 
         int active = 0;

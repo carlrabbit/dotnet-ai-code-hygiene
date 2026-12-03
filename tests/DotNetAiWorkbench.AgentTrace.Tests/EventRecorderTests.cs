@@ -392,6 +392,40 @@ public sealed class EventRecorderTests
         finally { if (File.Exists(destination)) { File.Delete(destination); } }
     }
 
+    // MET-03: without --repo, a nested working directory resolves the real repository root, so a metrics destination inside that repository is refused.
+    [Test]
+    public async Task MetricsDestinationInsideTheRepositoryIsRefusedFromANestedDirectoryWithoutRepo()
+    {
+        using var repo = new TemporaryRepository();
+        string nested = Path.Combine(repo.Path, "src");
+        string testsDirectory = Path.Combine(repo.Path, "tests");
+        string destination = Path.Combine(testsDirectory, "metrics.json");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(testsDirectory);
+
+        ProcessResult result = await repo.CliFrom(nested, "mark", "--session", "nested", "--note", "nested-guard", "--metrics", destination);
+
+        await Assert.That(result.ExitCode).IsNotEqualTo(0);
+        await Assert.That(File.Exists(destination)).IsFalse();
+    }
+
+    // MET-03: an explicit export output file must not be the same file as the metrics destination.
+    [Test]
+    public async Task ExportOutputCollidingWithMetricsDestinationIsRefused()
+    {
+        using var repo = new TemporaryRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "agenttrace-collision-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            await repo.Cli("mark", "--session", "collide", "--note", "seed");
+            ProcessResult result = await repo.Cli("export", "--session", "collide", "--out", destination, "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsFalse();
+        }
+        finally { if (File.Exists(destination)) { File.Delete(destination); } }
+    }
+
     [Test]
     public async Task ModelProjectionUsesExactFingerprintAndKeepsUnmatchedEnd()
     {
@@ -435,9 +469,14 @@ internal sealed class TemporaryRepository : IDisposable
 
     public Task<ProcessResult> Cli(params string[] args) => RunAsync("dotnet", [_cli, .. args, "--repo", Path]);
 
-    private async Task<ProcessResult> RunAsync(string executable, string[] args)
+    /// <summary>Runs the CLI from a given working directory without --repo, so repository discovery is exercised.</summary>
+    public Task<ProcessResult> CliFrom(string workingDirectory, params string[] args) => RunAsync("dotnet", [_cli, .. args], workingDirectory);
+
+    private Task<ProcessResult> RunAsync(string executable, string[] args) => RunAsync(executable, args, Path);
+
+    private async Task<ProcessResult> RunAsync(string executable, string[] args, string workingDirectory)
     {
-        var info = new ProcessStartInfo(executable) { WorkingDirectory = Path, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in args)
         {
             info.ArgumentList.Add(argument);

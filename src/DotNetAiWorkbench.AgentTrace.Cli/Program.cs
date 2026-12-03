@@ -15,7 +15,7 @@ metrics.AddTo(root);
 
 Option<string> Session() => new("--session") { Required = true, Description = "Caller-selected session key." };
 Option<string?> Actor() => new("--actor") { Description = "Optional caller-selected actor key." };
-Option<string?> Repo() => new("--repo") { Description = "Repository root; defaults to the current Git worktree." };
+Option<string?> Repo() => ProtectedOptions.Repo;
 Option<string?> Optional(string name, string description) => new(name) { Description = description };
 Option<string> Required(string name, string description) => new(name) { Required = true, Description = description };
 DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? activeScope = null;
@@ -109,6 +109,7 @@ foreach (string mode in new[] { "report", "export" })
     var session = Session(); var repo = Repo();
     var format = new Option<string>("--format") { DefaultValueFactory = _ => mode == "report" ? "text" : "json", Description = mode == "report" ? "text or markdown." : "json or jsonl." };
     var output = Optional("--out", "Write to a file instead of stdout.");
+    ProtectedOptions.Output = output;
     read.Options.Add(session); read.Options.Add(repo); read.Options.Add(format); read.Options.Add(output);
     Handle(read, p => Task.FromResult(Render(mode, Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
     root.Subcommands.Add(read);
@@ -123,15 +124,35 @@ static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttri
 // The report must never land in the repository whose store is written (including .agenttrace and .git), nor in the
 // explicit --out target. Without --repo the invocation directory is the conservative boundary.
 // The metrics destination is refused before the action when it would land in the repository, the configured store or its lock.
-static string[] ForbiddenDirectories(ParseResult parse)
+static string[] ForbiddenDirectories(ParseResult parse) => TraceProtection(parse).Directories;
+static string[] ForbiddenFiles(ParseResult parse) => TraceProtection(parse).Files;
+
+// Protected locations for --metrics, from the resolved trace repository (no store is opened or created here): the working
+// directory, the resolved repository root, the configured store and lock, and the explicit --out file.
+static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
 {
-    (string[] storeDirectories, _) = TraceRepository.ProtectedStoragePaths(StringOption(parse, "--repo"));
-    return [Path.GetFullPath(StringOption(parse, "--repo") ?? Environment.CurrentDirectory), .. storeDirectories];
-}
-static string[] ForbiddenFiles(ParseResult parse)
-{
-    (_, string[] storeFiles) = TraceRepository.ProtectedStoragePaths(StringOption(parse, "--repo"));
-    return [.. (StringOption(parse, "--out") is string output ? [Path.GetFullPath(output)] : Array.Empty<string>()), .. storeFiles];
+    string cwd = Environment.CurrentDirectory;
+    string? repo = parse.GetValue(ProtectedOptions.Repo);
+    var directories = new List<string> { Path.GetFullPath(cwd) };
+    var files = new List<string>();
+    try
+    {
+        ResolvedTrace resolved = TraceRepository.Resolve(repo);
+        directories.Add(resolved.Root);
+        (string[] storeDirectories, string[] storeFiles) = TraceRepository.ProtectedStoragePaths(resolved);
+        directories.AddRange(storeDirectories);
+        files.AddRange(storeFiles);
+    }
+    catch (TraceException)
+    {
+        // Unresolvable configuration: protect the actual worktree and any explicit repository; the command reports the real error.
+        string? worktree = DotNetAiWorkbench.ExecutionMetrics.ExecutionReportDestination.WorktreeRootOf(cwd);
+        if (worktree is not null) { directories.Add(worktree); }
+        if (!string.IsNullOrWhiteSpace(repo)) { directories.Add(Path.GetFullPath(repo)); }
+    }
+
+    if (ProtectedOptions.Output is not null && parse.GetValue(ProtectedOptions.Output) is string output) { files.Add(Path.GetFullPath(output, cwd)); }
+    return (directories.ToArray(), files.ToArray());
 }
 static string? StringOption(ParseResult parse, string name) => parse.CommandResult.Command.Options.FirstOrDefault(option => option.Name == name) is Option<string?> typed ? parse.GetValue(typed) : null;
 static string OperationName(ParseResult parse)
@@ -147,6 +168,7 @@ static string OperationName(ParseResult parse)
     return names.Count == 0 ? "root" : string.Join('.', names);
 }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
+
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)
 {
