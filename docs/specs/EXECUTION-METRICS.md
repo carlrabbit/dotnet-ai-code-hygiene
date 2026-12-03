@@ -19,13 +19,14 @@ dotnet-hygiene check --metrics C:\measure\check.json
 dotnet-agenttrace <command> --metrics C:\measure\trace.json
 ```
 
-Optional correlation: `--correlation-id <id>` (printable ASCII, at most 128 characters). It is valid only together with `--metrics`; without it the command exits 2.
+Optional correlation: `--metrics-correlation <id>` (printable ASCII, at most 128 characters). It is valid only together with `--metrics`; without it the command exits 2 with `--metrics-correlation requires --metrics.`
 
 Destination rules (checked before the product action runs):
 
 - The report path must not exist; it is reserved exclusively (`FileMode.CreateNew`) before the action starts.
-- The parent directory must exist and must not be, or be under, a reparse point.
-- The report must not be inside the working directory of the command, any explicit target directory, the repository, the worktree or `.git`, or any explicitly named output file or store path for that command.
+- The parent directory must exist. Any reparse point in the destination's ancestry is rejected as ambiguous, and a protected path below a reparse point is rejected the same way.
+- The report must not lie inside the command's working directory, the resolved Git worktree root (not the invocation directory when the command runs from a subdirectory), any explicit target directory, `.git`, the repository, the configured AgentTrace store, an explicit audit report directory or audit run, a skill target, or a handoff file. It must not equal an explicitly named output file.
+- Protected paths are taken from the parsed option values of the invocation, so a destination is checked against what the command will actually use.
 - If a destination is rejected, the command exits 2 without running the action.
 
 A stderr summary is printed after the action completes. It contains only the metric names, values and the report path.
@@ -48,19 +49,23 @@ The record is camelCase, indented JSON.
 | `exitCode` | integer | Exit code actually returned by the command. |
 | `environment` | object | `operatingSystem`, `architecture`, `runtime`, `logicalProcessors`, `sdkVersion` (null when not determined). |
 | `spans` | array | Hierarchical spans (see below). |
-| `workload` | object | `counters` (invocation-level totals, e.g. `externalProcessStarts`) and `maxConcurrentChildLaunches`. |
+| `workload` | object | `counters` (invocation-level totals: `processStartAttempts`, `processStarts`, `processStartFailures`, `processCompletions`, and command workloads such as `selectedFiles`, `directoriesTraversed` and `filesEnumerated`) and `maxConcurrentChildLaunches`. |
 | `resourceObservations` | array | Best-effort resource observations (see below). |
 
 Span fields: `id`, `parentId` (null for the root), `name`, `startOffsetMs`, `elapsedMs`, `exclusiveElapsedMs`, `outcome`, `exitCode`, `processLaunch`, `counters` (non-negative integers), `metadata` (whitelisted labels only).
 
 - Units: time in milliseconds (fractional), bytes for memory and I/O, `count` for counts, `cores` for average occupied cores, `fraction` for busy fraction.
 - `elapsedMs` is the span's own wall time. `exclusiveElapsedMs` is the parent time minus the union of its clipped child intervals, so overlapping children are not double counted.
-- `maxConcurrentChildLaunches` is the maximum number of external child processes alive at once. A launch interval starts only after the process has started successfully and ends after its output streams are drained; failed launches are excluded.
+- `maxConcurrentChildLaunches` is the maximum number of external child processes alive at once, computed from actual process lifetimes. A lifetime starts when a process has started successfully and ends when it exits. Failed starts are counted as attempts and failures, never as lifetimes. A detached launch that is not waited for has no lifetime and is not counted. Output-stream draining after exit is excluded from concurrency. Adjacent lifetimes that only touch (`[0,10]` and `[10,20]`) do not overlap, and the command span keeps its own inclusive timing.
+- Process counts are recorded separately: `processStartAttempts`, `processStarts`, `processStartFailures` and `processCompletions`.
 
-Resource observation fields: `spanId`, `scope` (`directChild` or `currentProcess`/`host`), `metric`, `unit`, `value`, `status` (`measured`, `partial` or `unavailable`) and `reason` (null when measured).
+Resource observation fields: `spanId`, `scope` (`currentProcess`, `directChild`, `host` or `processTree`), `metric`, `unit`, `value`, `status` (`measured`, `partial` or `unavailable`) and `reason` (null when measured).
 
 - A missing value is `unavailable` with a reason code. A measured zero is `measured` with value 0. The two are never conflated.
-- Current-process CPU, allocation, GC collection counts, working set, host available memory and host CPU busy fraction are sampled at span boundaries where measurable. Disk activity is reported `unavailable` on this platform.
+- Current-process CPU, allocation, GC collection counts, host available memory and host CPU busy fraction are sampled at span boundaries where measurable. Current-process working set is observed at entry and at exit.
+- Current-process I/O read and write bytes and operation counts are recorded as deltas where the platform supports them (Windows). They are explicit process I/O, which can include non-disk I/O; they are not physical disk throughput.
+- Host disk activity is `unavailable` with reason `hostDiskCountersNotImplemented`.
+- Process-tree CPU and working set are `unavailable` with reason `directChildrenOnlyNotTreeAccounted`. Only direct children are observed, and descendants are not accounted for. No background sampler and no full process-tree accounting exist.
 - Resource sampling is best effort and must not change command behaviour.
 
 ## Privacy whitelist
@@ -81,7 +86,7 @@ The record contains no raw command lines, arguments, repository paths, file cont
     { "id": 1, "parentId": null, "name": "invocation", "elapsedMs": 89656.9, "exclusiveElapsedMs": 28.4, "outcome": "complete", "exitCode": 0, "processLaunch": false, "counters": {}, "metadata": {} },
     { "id": 2, "parentId": 1, "name": "policy.validate", "elapsedMs": 19501.4, "outcome": "complete", "processLaunch": false, "counters": {}, "metadata": {} }
   ],
-  "workload": { "counters": { "externalProcessStarts": 9 }, "maxConcurrentChildLaunches": 1 }
+  "workload": { "counters": { "processStartAttempts": 9, "processStarts": 9, "processCompletions": 9 }, "maxConcurrentChildLaunches": 1 }
 }
 ```
 
@@ -89,9 +94,11 @@ The record contains no raw command lines, arguments, repository paths, file cont
 
 - Timing is single-run on the measuring host and is not a regression gate.
 - Disk activity is unavailable on this platform; `sdkVersion` may be null.
+- Hygiene external processes are not individually observed: only its adapter spans are recorded.
+- Process-tree totals are not accounted; only direct children are observed where their handles allow.
 - The record describes what was observed, not the causes of slowness.
 - Metrics cover Autoformat phases and Git/`dotnet` child processes; Hygiene's real adapters (repository facts, MSBuild evaluation, `dotnet` commands, detached start); and AgentTrace store open, lock, append and read. Each adapter span sits under the root command span, so the root's exclusive time is what no child covers.
-- A destination is refused before the product acts when it already exists, lies inside the working directory or repository (including `.git`), equals an explicit product output file, lies inside the configured AgentTrace store (the JSONL directory, or the SQLite database's `-wal`, `-shm` and `-journal` files and its lock directory), has a missing parent, or sits below a symbolic link or junction.
+- A destination is refused before the product acts when it already exists, lies inside the working directory, the resolved worktree root, the repository or `.git`, equals an explicit product output file, lies inside the configured AgentTrace store (the JSONL directory, or the SQLite database's `-wal`, `-shm` and `-journal` files and its lock directory), lies inside an explicit audit report directory, audit run, skill target or handoff file, has a missing parent, or sits below a symbolic link or junction.
 
 ## How agents request metrics
 
