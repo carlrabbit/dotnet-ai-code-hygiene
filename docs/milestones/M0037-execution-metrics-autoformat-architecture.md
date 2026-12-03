@@ -4,7 +4,7 @@
 **State:** ready
 **Mode:** AI-executed; ordinary implementation review, no formal human acceptance gate
 **Base:** workbench main `d10f24acd2177212848a8c58259734ee8aa76dd3`
-**Methodology:** pinned Agentic Project Guides 1.1.1; project-local planning/engineering authority
+**Methodology:** pinned Agentic Project Guides 1.2.0 (planner-owned upgrade in this planning PR); project-local planning/engineering authority
 **Executor:** established Windows 11 / PowerShell / SDK 11 development environment; repository-local SDK selection for targets.
 
 ## Goal
@@ -71,6 +71,10 @@ Authorized disposable targets only: workbench main `d10f24acd2177212848a8c582597
 - **VAL-01:** Focused deterministic and representative real-boundary verification across affected tools, without broad test migration or release.
 - **PERF-01:** Comparable instrumented before/after execution records on both authorized disposable repository baselines, with path/resource analysis.
 - **DOC-01:** Reconcile operative architecture, specs, engineering, CLI help/skills and ledger, and record bounded experiment decisions and remaining limitations.
+
+## Executor-oriented readiness reconciliation (guide 1.2.0)
+
+Environmental feasibility: documented Windows 11 / PowerShell / SDK 11 and YADG SDK 10 from M0034 and M0036; checked repository command definitions and dependency boundaries, not live executor availability. The profile does not name a concrete baseline model; do not infer a stronger model from environment access. The existing AI-executed baseline has demonstrated CLI/Roslyn/SDK integration and controlled tests in M0034–M0036. Implementation feasibility: the binding metric lifecycle, overlap oracle, privacy and destination rules, indexed ownership and batch seed, real evaluation comparison and fallback, and restore ordering define the difficult design decisions; local APIs and mechanics remain executor-owned. Verification feasibility: existing test wrappers and representative real SDK fixture provide the executable route; actual SDK availability is a routine preflight, unsupported narrow acquisition and OS resource counters have prescribed fallback/unavailable outcomes. No formal new review gate. No registered planning extensions apply; existing project guidance and skills remain authoritative, no new session-entry or exit commands are implied. The planner owns this guide migration, not the implementer. Existing 12 material obligations remain unchanged.
 
 ## Completion and authority
 
