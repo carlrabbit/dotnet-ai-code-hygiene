@@ -64,6 +64,12 @@ internal sealed class RepositorySession : IDisposable
                     throw new ProductException("Target is outside the repository.");
                 }
 
+                // A lexical path inside the root can still reach outside it through a symbolic link or junction; reject before any read.
+                if (ReachesThroughReparsePoint(full))
+                {
+                    throw new ProductException($"Target is or is below a symbolic link or junction and is not followed: {raw}");
+                }
+
                 if (File.Exists(full))
                 {
                     if (!full.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
@@ -228,6 +234,17 @@ internal sealed class RepositorySession : IDisposable
     internal bool WithinRoot(string path) => Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
         || Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     private bool Excluded(string path) => Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(x => x is ".git" or "bin" or "obj");
+
+    /// <summary>True when the path, or any directory between it and the repository root, is a reparse point.</summary>
+    private bool ReachesThroughReparsePoint(string path)
+    {
+        for (string? current = Path.GetFullPath(path); current is not null && current.Length > Root.Length; current = Path.GetDirectoryName(current))
+        {
+            if (!Path.Exists(current)) { continue; }
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) { return true; }
+        }
+        return false;
+    }
 
     private MSBuildWorkspace CreateWorkspace()
     {

@@ -52,6 +52,14 @@ public sealed class RewriteEngine
         this.restoreRunner = restoreRunner;
     }
 
+    /// <summary>Controlled seam with a recording scope, so per-phase reads and writes can be asserted from the record.</summary>
+    public RewriteEngine(string? cwd, Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)> phaseRunner, Func<string, (int ExitCode, string Output)>? restoreRunner, ExecutionScope scope)
+        : this(cwd, phaseRunner, restoreRunner)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        this.scope = scope;
+    }
+
     public string Root => root;
 
     /// <summary>

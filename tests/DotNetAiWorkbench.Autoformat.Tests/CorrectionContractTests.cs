@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace DotNetAiWorkbench.Autoformat.Tests;
@@ -694,6 +695,141 @@ public sealed class CorrectionContractTests
             await Assert.That(error).IsNotNull();
             await Assert.That(phaseCalls).IsEqualTo(0);
             await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Partial failure (AUTO-04): a style mutation before a failing whitespace phase stays inspectable and is named, never reverted.
+    [Test]
+    public async Task PartialStyleFailureLeavesTheMutationInspectableAndNamesTheFile()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Fixture.cs");
+            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            var engine = new RewriteEngine(root, (_, phase, _, _, _, _) =>
+            {
+                if (phase == "style") { File.WriteAllText(file, "class StyleMutated { }\n"); return (0, string.Empty); }
+                return (1, "whitespace failed");
+            });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("whitespace");
+            await Assert.That(error.Message).Contains("Fixture.cs");
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class StyleMutated { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // One owner per phase (AUTO-02): with two projects under one root, each selected file is in exactly one batch per SDK phase.
+    [Test]
+    public async Task EachSelectedFileHasExactlyOneOwnerBatchInEverySdkPhase()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string nested = Path.Combine(root, "Second");
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            string second = Path.Combine(nested, "Second.cs");
+            File.WriteAllText(second, "class Second {}\n");
+            string first = Path.Combine(root, "Fixture.cs");
+            var calls = new List<(string Phase, string[] Files)>();
+            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) => { calls.Add((phase, files)); return (0, string.Empty); });
+
+            engine.Rewrite("normalize", [first, second]);
+
+            foreach (string phase in new[] { "style", "whitespace" })
+            {
+                string[] owned = calls.Where(call => call.Phase == phase).SelectMany(call => call.Files).Select(Path.GetFullPath).ToArray();
+                await Assert.That(owned.Count(path => path.Equals(Path.GetFullPath(first), StringComparison.OrdinalIgnoreCase))).IsEqualTo(1);
+                await Assert.That(owned.Count(path => path.Equals(Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase))).IsEqualTo(1);
+            }
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Reparse safety (AUTO-01): an explicit target reached through a junction is rejected before any read or phase.
+    [Test]
+    public async Task ExplicitTargetThroughAJunctionIsRejectedBeforeAnyReadOrPhase()
+    {
+        string root = CreateRepository();
+        string outside = Path.Combine(Path.GetTempPath(), "autoformat-outside-" + Guid.NewGuid().ToString("N"));
+        string link = Path.Combine(root, "Linked");
+        try
+        {
+            Directory.CreateDirectory(outside);
+            string outsideFile = Path.Combine(outside, "Escaped.cs");
+            await File.WriteAllTextAsync(outsideFile, "class Escaped { }\n");
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            {
+                await mklink.WaitForExitAsync();
+                await Assert.That(mklink.ExitCode).IsEqualTo(0);
+            }
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(link, "Escaped.cs")]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("symbolic link or junction");
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(outsideFile)).IsEqualTo("class Escaped { }\n");
+        }
+        finally
+        {
+            if (Directory.Exists(link)) { Directory.Delete(link, recursive: false); }
+            DeleteTree(root);
+            DeleteTree(outside);
+        }
+    }
+
+    // Removed target (AUTO-01): an explicit path that no longer exists is rejected before any phase runs.
+    [Test]
+    public async Task RemovedExplicitTargetIsRejectedBeforeAnyPhase()
+    {
+        string root = CreateRepository();
+        try
+        {
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [Path.Combine(root, "Removed.cs")]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Read count (AUTO-05): snapshot and final pass each read a file exactly once; modernization reuses the snapshot bytes.
+    [Test]
+    public async Task SourceBytesAreReadOnceInTheSnapshotAndOnceInTheFinalPass()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Fixture.cs");
+            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), invocation.Root);
+
+            engine.Rewrite("normalize", [file], noRestore: true);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+            long Reads(string name) => record.Spans.Where(span => span.Name == name).Sum(span => span.Counters.GetValueOrDefault("fileReads"));
+            await Assert.That(Reads("sourceSnapshot")).IsEqualTo(1);
+            await Assert.That(Reads("modernize")).IsEqualTo(0);
+            await Assert.That(Reads("finalPass")).IsEqualTo(1);
         }
         finally { DeleteTree(root); }
     }
