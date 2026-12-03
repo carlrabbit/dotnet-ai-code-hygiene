@@ -122,8 +122,17 @@ static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttri
 
 // The report must never land in the repository whose store is written (including .agenttrace and .git), nor in the
 // explicit --out target. Without --repo the invocation directory is the conservative boundary.
-static string[] ForbiddenDirectories(ParseResult parse) => [Path.GetFullPath(StringOption(parse, "--repo") ?? Environment.CurrentDirectory)];
-static string[] ForbiddenFiles(ParseResult parse) => StringOption(parse, "--out") is string output ? [Path.GetFullPath(output)] : [];
+// The metrics destination is refused before the action when it would land in the repository, the configured store or its lock.
+static string[] ForbiddenDirectories(ParseResult parse)
+{
+    (string[] storeDirectories, _) = TraceRepository.ProtectedStoragePaths(StringOption(parse, "--repo"));
+    return [Path.GetFullPath(StringOption(parse, "--repo") ?? Environment.CurrentDirectory), .. storeDirectories];
+}
+static string[] ForbiddenFiles(ParseResult parse)
+{
+    (_, string[] storeFiles) = TraceRepository.ProtectedStoragePaths(StringOption(parse, "--repo"));
+    return [.. (StringOption(parse, "--out") is string output ? [Path.GetFullPath(output)] : Array.Empty<string>()), .. storeFiles];
+}
 static string? StringOption(ParseResult parse, string name) => parse.CommandResult.Command.Options.FirstOrDefault(option => option.Name == name) is Option<string?> typed ? parse.GetValue(typed) : null;
 static string OperationName(ParseResult parse)
 {

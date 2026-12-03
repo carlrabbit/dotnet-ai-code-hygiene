@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DotNetAiWorkbench.ExecutionMetrics;
 
 namespace DotNetAiWorkbench.AgentSkills.Tests;
@@ -74,5 +75,138 @@ public sealed class ExecutionMetricsContractTests
         child.Finish(ExecutionOutcome.Complete);
 
         await Assert.That(ExecutionInvocation.Disabled.Root.IsFinished).IsFalse();
+    }
+
+    // Destination contract (MET-03): every rejection happens before the product acts, and the rejected path is never created.
+    [Test]
+    public async Task ExistingDestinationIsRejectedWithoutChangingIt()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            string existing = Path.Combine(dir, "metrics.json");
+            await File.WriteAllTextAsync(existing, "keep");
+
+            await Assert.That(RejectionOf(existing, [], [])).IsNotNull();
+            await Assert.That(await File.ReadAllTextAsync(existing)).IsEqualTo("keep");
+        }
+        finally { Delete(dir); }
+    }
+
+    [Test]
+    public async Task DestinationInsideAForbiddenDirectoryIsRejected()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            await Assert.That(RejectionOf(Path.Combine(dir, "metrics.json"), [dir], [])).IsNotNull();
+            await Assert.That(File.Exists(Path.Combine(dir, "metrics.json"))).IsFalse();
+        }
+        finally { Delete(dir); }
+    }
+
+    [Test]
+    public async Task DestinationInsideDotGitIsRejectedAsPartOfTheWorktree()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            string git = Path.Combine(dir, ".git");
+            Directory.CreateDirectory(git);
+
+            await Assert.That(RejectionOf(Path.Combine(git, "metrics.json"), [dir], [])).IsNotNull();
+            await Assert.That(File.Exists(Path.Combine(git, "metrics.json"))).IsFalse();
+        }
+        finally { Delete(dir); }
+    }
+
+    [Test]
+    public async Task DestinationEqualToAnExplicitProductOutputIsRejected()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            string output = Path.Combine(dir, "out.json");
+
+            await Assert.That(RejectionOf(output, [], [output])).IsNotNull();
+            await Assert.That(File.Exists(output)).IsFalse();
+        }
+        finally { Delete(dir); }
+    }
+
+    [Test]
+    public async Task DestinationWithAMissingParentDirectoryIsRejected()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            await Assert.That(RejectionOf(Path.Combine(dir, "missing", "metrics.json"), [], [])).IsNotNull();
+        }
+        finally { Delete(dir); }
+    }
+
+    // Writer failure: a record written to a closed reservation raises an error rather than reporting success.
+    [Test]
+    public async Task WritingToAClosedReservationRaisesInsteadOfReportingSuccess()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            ReservedReport reserved = ExecutionReportDestination.Reserve(Path.Combine(dir, "metrics.json"), [], []);
+            ExecutionRecord record = Begin(out _, out _).Complete(ExecutionOutcome.Complete, 0);
+            reserved.Dispose();
+
+            Exception? error = null;
+            try { reserved.Write(record); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+        }
+        finally { Delete(dir); }
+    }
+
+    // Success: one reserved new file receives exactly one UTF-8 JSON record that carries no per-file detail.
+    [Test]
+    public async Task ReservedNewFileReceivesOneJsonRecord()
+    {
+        string dir = NewDirectory();
+        try
+        {
+            string path = Path.Combine(dir, "metrics.json");
+            using (ReservedReport reserved = ExecutionReportDestination.Reserve(path, [], []))
+            {
+                reserved.Write(Begin(out _, out _).Complete(ExecutionOutcome.Complete, 0));
+            }
+
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
+            await Assert.That(document.RootElement.GetProperty("schemaVersion").GetInt32()).IsEqualTo(ExecutionInvocation.SchemaVersion);
+            await Assert.That(document.RootElement.GetProperty("tool").GetString()).IsEqualTo("test");
+        }
+        finally { Delete(dir); }
+    }
+
+    private static string? RejectionOf(string destination, string[] forbiddenDirectories, string[] forbiddenFiles)
+    {
+        try
+        {
+            ExecutionReportDestination.Reserve(destination, forbiddenDirectories, forbiddenFiles).Dispose();
+            return null;
+        }
+        catch (ExecutionReportException error)
+        {
+            return error.Message;
+        }
+    }
+
+    private static string NewDirectory()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "metrics-destination-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void Delete(string dir)
+    {
+        if (Directory.Exists(dir)) { Directory.Delete(dir, recursive: true); }
     }
 }

@@ -72,6 +72,43 @@ internal static class TraceRepository
         }
     }
 
+    /// <summary>
+    /// Locations the configured store and its lock use. Read before any store is constructed, so an opt-in metrics
+    /// destination inside them is refused first. Unreadable configuration protects the repository root only; Open reports it.
+    /// </summary>
+    internal static (string[] Directories, string[] Files) ProtectedStoragePaths(string? explicitRoot)
+    {
+        string root;
+        try { root = ResolveRoot(explicitRoot); }
+        catch (TraceException) { return ([], []); }
+
+        string provider = "jsonl", configuredPath = Path.Combine(".agenttrace", "sessions");
+        string configFile = Path.Combine(root, ".agenttrace.json");
+        if (File.Exists(configFile))
+        {
+            try
+            {
+                TraceConfig? config = JsonSerializer.Deserialize<TraceConfig>(File.ReadAllText(configFile), TraceJson.Options);
+                if (config?.Storage is null || config.Storage.Provider is not ("sqlite" or "jsonl") || string.IsNullOrWhiteSpace(config.Storage.Path))
+                {
+                    return ([root], []);
+                }
+
+                provider = config.Storage.Provider;
+                configuredPath = config.Storage.Path;
+            }
+            catch (Exception)
+            {
+                return ([root], []);
+            }
+        }
+
+        string full = Path.IsPathRooted(configuredPath) ? Path.GetFullPath(configuredPath) : Path.GetFullPath(Path.Combine(root, configuredPath));
+        return provider == "sqlite"
+            ? ([full + ".locks"], [full, full + "-wal", full + "-shm", full + "-journal"])
+            : ([full], []);
+    }
+
     private static string ResolveRoot(string? explicitRoot)
     {
         if (!string.IsNullOrWhiteSpace(explicitRoot))
