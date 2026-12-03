@@ -10,7 +10,9 @@
   </ItemGroup>
   <!-- The mechanism is compiled here directly for deterministic unit tests of sync ownership and safety. -->
   <Import Project="..\..\src\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
+  <Import Project="..\..\src\DotNetAiWorkbench.ExecutionMetrics\CommandLine\DotNetAiWorkbench.ExecutionMetrics.CommandLine.projitems" Label="Shared" />
   <ItemGroup>
+    <ProjectReference Include="..\..\src\DotNetAiWorkbench.ExecutionMetrics\DotNetAiWorkbench.ExecutionMetrics.csproj" />
     <!-- Built so the CLI process tests can run each executable; no compile-time reference is taken. -->
     <ProjectReference Include="..\..\src\DotNetAiWorkbench.Autoformat.Cli\DotNetAiWorkbench.Autoformat.Cli.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\DotNetAiCodeHygiene.Cli\DotNetAiCodeHygiene.Cli.csproj" ReferenceOutputAssembly="false" />

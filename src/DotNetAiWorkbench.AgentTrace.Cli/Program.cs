@@ -1,20 +1,30 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 using DotNetAiWorkbench.AgentTrace;
 
 var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.");
 var version = new Option<bool>("--version") { Description = "Show AgentTrace version." };
 root.Options.Add(version);
 root.SetAction(parse => parse.GetValue(version) ? ShowVersion() : 0);
+var metrics = new MetricsCommandOptions("agenttrace", ProductVersion());
+metrics.AddTo(root);
 
 Option<string> Session() => new("--session") { Required = true, Description = "Caller-selected session key." };
 Option<string?> Actor() => new("--actor") { Description = "Optional caller-selected actor key." };
 Option<string?> Repo() => new("--repo") { Description = "Repository root; defaults to the current Git worktree." };
 Option<string?> Optional(string name, string description) => new(name) { Description = description };
 Option<string> Required(string name, string description) => new(name) { Required = true, Description = description };
-void Handle(Command command, Func<ParseResult, Task<int>> action) => command.SetAction(parse => Catch(() => action(parse)));
+void Handle(Command command, Func<ParseResult, Task<int>> action) => command.SetAction(parse => metrics.ExecuteAsync(
+    parse,
+    OperationName(parse),
+    () => ForbiddenDirectories(parse),
+    () => ForbiddenFiles(parse),
+    _ => Catch(() => action(parse)),
+    Console.Error));
 void AddLifecycle(string name, string description)
 {
     var command = new Command(name, description);
@@ -98,10 +108,29 @@ foreach (string mode in new[] { "report", "export" })
     root.Subcommands.Add(read);
 }
 
-root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace")));
+root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace"), metrics));
 return await root.Parse(args).InvokeAsync();
 
-static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
+static int ShowVersion() { Console.WriteLine(ProductVersion()); return 0; }
+static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+// The report must never land in the repository whose store is written (including .agenttrace and .git), nor in the
+// explicit --out target. Without --repo the invocation directory is the conservative boundary.
+static string[] ForbiddenDirectories(ParseResult parse) => [Path.GetFullPath(StringOption(parse, "--repo") ?? Environment.CurrentDirectory)];
+static string[] ForbiddenFiles(ParseResult parse) => StringOption(parse, "--out") is string output ? [Path.GetFullPath(output)] : [];
+static string? StringOption(ParseResult parse, string name) => parse.CommandResult.Command.Options.FirstOrDefault(option => option.Name == name) is Option<string?> typed ? parse.GetValue(typed) : null;
+static string OperationName(ParseResult parse)
+{
+    var names = new List<string>();
+    CommandResult? current = parse.CommandResult;
+    while (current is not null && current.Parent is not null)
+    {
+        names.Insert(0, current.Command.Name);
+        current = current.Parent as CommandResult;
+    }
+
+    return names.Count == 0 ? "root" : string.Join('.', names);
+}
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)

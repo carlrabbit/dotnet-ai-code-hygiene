@@ -1,3 +1,4 @@
+using DotNetAiWorkbench.ExecutionMetrics;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
@@ -9,11 +10,13 @@ internal sealed class RepositorySession : IDisposable
 {
     private readonly Lazy<MSBuildWorkspace> workspace;
     private readonly Lazy<Project[]> projects;
+    private readonly ExecutionScope scope;
 
 /// <inheritdoc/>
-    internal RepositorySession(string root)
+    internal RepositorySession(string root, ExecutionScope? scope = null)
     {
         Root = Path.GetFullPath(root);
+        this.scope = scope ?? ExecutionInvocation.Disabled.Root;
         workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
     }
@@ -185,6 +188,7 @@ internal sealed class RepositorySession : IDisposable
 
     private Project[] LoadProjects()
     {
+        using ExecutionScope acquisition = scope.Child("projectAcquisition");
         var loadedProjects = new List<Project>();
         var pending = new Stack<string>(); pending.Push(Root);
 
@@ -222,6 +226,8 @@ internal sealed class RepositorySession : IDisposable
                 }
             }
         }
+        acquisition.AddCount("projectsEvaluated", loadedProjects.Count);
+        acquisition.Finish(ExecutionOutcome.Complete);
         return loadedProjects.OrderBy(p => p.FilePath, StringComparer.Ordinal).ToArray();
     }
 

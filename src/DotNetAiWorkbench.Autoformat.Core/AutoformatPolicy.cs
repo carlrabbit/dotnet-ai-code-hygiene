@@ -1,5 +1,6 @@
 namespace DotNetAiWorkbench.Autoformat.Core;
 
+using DotNetAiWorkbench.ExecutionMetrics;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
@@ -196,11 +197,14 @@ public static class AutoformatPolicy
             : ManagedBlockState.Unsupported;
     }
 
-    public static void ValidateEffectiveMechanicalSettings(string root) => ValidateEffectiveMechanicalSettings(root, null);
+    public static void ValidateEffectiveMechanicalSettings(string root) => ValidateEffectiveMechanicalSettings(root, null, null);
 
-    private static void ValidateEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective)
+    /// <summary>Command-scoped policy validation: its project acquisition is recorded under the given span.</summary>
+    public static void ValidateEffectiveMechanicalSettings(string root, ExecutionScope scope) => ValidateEffectiveMechanicalSettings(root, null, scope);
+
+    private static void ValidateEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective, ExecutionScope? scope = null)
     {
-        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective))
+        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective, scope))
         {
             // A missing mandatory setting is as fatal as a conflicting one: an applicable root = true boundary can stop inheritance.
             if (finding.Actual is null)
@@ -214,12 +218,12 @@ public static class AutoformatPolicy
 
     public static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root) => AnalyzeEffectiveMechanicalSettings(root, null);
 
-    private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective)
+    private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective, ExecutionScope? scope = null)
     {
         ProjectAwareEvaluationCount++;
         var findings = new List<(string Path, string Key, string? Actual)>();
         string fullRoot = Path.GetFullPath(root);
-        using var session = new RepositorySession(fullRoot);
+        using var session = new RepositorySession(fullRoot, scope);
         string[] targets = session.ResolveTargets([]);
         Dictionary<string, (Project Project, Document Document)> eligible = session.AssignTargets(targets, []);
         foreach (var (source, assignment) in eligible)

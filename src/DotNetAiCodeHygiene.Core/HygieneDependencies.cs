@@ -17,6 +17,9 @@ internal sealed record HygieneDependencies(
 {
     internal static readonly HygieneDependencies Production = new(ExternalCommandAdapters.Git, ExternalCommandAdapters.MSBuild, ProjectAcquisition.Sdk);
 
+    /// <summary>Invocation-local metrics span for delegated work; null outside an opt-in metrics invocation.</summary>
+    internal DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? Metrics { get; init; }
+
     /// <summary>Typed repository facts for one repository root: supplied directly by controlled tests, otherwise the real Git adapter.</summary>
     internal RepositoryBoundary RepositoryFor(string root) => Repository?.Invoke(root) ?? GitRepositoryAdapter.For(Git, root);
 
@@ -27,7 +30,7 @@ internal sealed record HygieneDependencies(
     /// Typed formatter operation outcomes for one repository root: <c>command, paths → result</c>. Controlled tests supply the
     /// changed paths and counts they specify; production delegates to the standalone Autoformat engine.
     /// </summary>
-    internal Func<string, string[], RewriteResult> FormatterFor(string root) => Formatter?.Invoke(root) ?? ((command, paths) => new RewriteEngine(root).Rewrite(command, paths));
+    internal Func<string, string[], RewriteResult> FormatterFor(string root) => Formatter?.Invoke(root) ?? ((command, paths) => new RewriteEngine(root, Metrics).Rewrite(command, paths));
 
     /// <summary>Runs one <c>dotnet</c> command (formatter verification, external tool discovery and installation) in this scope.</summary>
     internal ExternalCommandResult RunDotNet(string workingDirectory, IReadOnlyDictionary<string, string?>? environment, params string[] arguments) =>

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 namespace DotNetAiWorkbench.AgentSkills;
 
@@ -7,19 +8,16 @@ public static class AgentSkillCommand
 {
     /// <summary>Creates the <c>skill</c> command group that exposes the given canonical skill.</summary>
     /// <param name="skill">The tool-owned skill.</param>
+    /// <param name="metrics">Optional opt-in metrics wrapper; when null the commands run exactly as before.</param>
     /// <returns>The command group, ready to add to the tool's root command.</returns>
-    public static Command Create(AgentSkillDefinition skill)
+    public static Command Create(AgentSkillDefinition skill, MetricsCommandOptions? metrics = null)
     {
         var group = new Command("skill", "Show or synchronize this tool's self-contained Agent Skill. These actions do not run the tool's own operations.");
 
         var show = new Command("show", "Write the complete canonical SKILL.md to stdout. Reads and writes no files.");
-        show.SetAction(_ =>
-        {
-            Stream stdout = Console.OpenStandardOutput();
-            stdout.Write(skill.Content.Span);
-            stdout.Flush();
-            return 0;
-        });
+        show.SetAction(parse => metrics is null
+            ? Show(skill)
+            : metrics.Execute(parse, "skill.show", () => [Environment.CurrentDirectory], () => [], _ => Show(skill), Console.Error));
 
         var target = new Option<string>("--target")
         {
@@ -33,16 +31,34 @@ public static class AgentSkillCommand
         var sync = new Command("sync", "Create or safely update this skill under an explicit skills root.");
         sync.Options.Add(target);
         sync.Options.Add(force);
-        sync.SetAction(parse => Run(() =>
-        {
-            AgentSkillSyncResult result = AgentSkillSync.Sync(skill, parse.GetValue(target) ?? "", parse.GetValue(force));
-            Console.WriteLine($"{result.Status.ToString().ToLowerInvariant()} {result.SkillFilePath}");
-            return 0;
-        }));
+        sync.SetAction(parse => metrics is null
+            ? Run(() => Sync(skill, parse.GetValue(target) ?? "", parse.GetValue(force)))
+            : metrics.Execute(
+                parse,
+                "skill.sync",
+                () => [Environment.CurrentDirectory, Path.GetFullPath(parse.GetValue(target) ?? Environment.CurrentDirectory)],
+                () => [],
+                _ => Run(() => Sync(skill, parse.GetValue(target) ?? "", parse.GetValue(force))),
+                Console.Error));
 
         group.Subcommands.Add(show);
         group.Subcommands.Add(sync);
         return group;
+    }
+
+    private static int Show(AgentSkillDefinition skill)
+    {
+        Stream stdout = Console.OpenStandardOutput();
+        stdout.Write(skill.Content.Span);
+        stdout.Flush();
+        return 0;
+    }
+
+    private static int Sync(AgentSkillDefinition skill, string targetRoot, bool force)
+    {
+        AgentSkillSyncResult result = AgentSkillSync.Sync(skill, targetRoot, force);
+        Console.WriteLine($"{result.Status.ToString().ToLowerInvariant()} {result.SkillFilePath}");
+        return 0;
     }
 
     private static int Run(Func<int> action)
