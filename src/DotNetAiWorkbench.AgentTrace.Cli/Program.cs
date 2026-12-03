@@ -18,12 +18,18 @@ Option<string?> Actor() => new("--actor") { Description = "Optional caller-selec
 Option<string?> Repo() => new("--repo") { Description = "Repository root; defaults to the current Git worktree." };
 Option<string?> Optional(string name, string description) => new(name) { Description = description };
 Option<string> Required(string name, string description) => new(name) { Required = true, Description = description };
+DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? activeScope = null;
+TraceService Service(string? repo) => new TraceService(repo, activeScope);
 void Handle(Command command, Func<ParseResult, Task<int>> action) => command.SetAction(parse => metrics.ExecuteAsync(
     parse,
     OperationName(parse),
     () => ForbiddenDirectories(parse),
     () => ForbiddenFiles(parse),
-    _ => Catch(() => action(parse)),
+    invocation =>
+    {
+        activeScope = invocation.Root;
+        return Catch(() => action(parse));
+    },
     Console.Error));
 void AddLifecycle(string name, string description)
 {
@@ -33,12 +39,12 @@ void AddLifecycle(string name, string description)
     if (name == "mark")
     {
         var note = Required("--note", "Marker note."); command.Options.Add(note);
-        Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note)!)));
+        Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note)!)));
     }
     else
     {
         var note = Optional("--note", "Optional lifecycle annotation."); command.Options.Add(note);
-        Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note))));
+        Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordMarker(p.GetValue(session)!, p.GetValue(actor), name, p.GetValue(note))));
     }
 
     root.Subcommands.Add(command);
@@ -58,7 +64,7 @@ var commandStart = new Command("start", "Append the exact command text and its d
     var label = Optional("--label", "Optional safe disambiguating label, repeated on the matching end.");
     var sensitive = new Option<bool>("--sensitive") { Description = "Store only the unkeyed SHA-256 fingerprint and sensitivity flag; --label is optional." };
     commandStart.Options.Add(session); commandStart.Options.Add(actor); commandStart.Options.Add(repo); commandStart.Options.Add(text); commandStart.Options.Add(label); commandStart.Options.Add(sensitive);
-    Handle(commandStart, p => Record(() => new TraceService(p.GetValue(repo)).RecordCommandStart(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive))));
+    Handle(commandStart, p => Record(() => Service(p.GetValue(repo)).RecordCommandStart(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive))));
 }
 var commandEnd = new Command("end", "Append a command result and correlate by exact text fingerprint, actor and optional label.");
 {
@@ -69,7 +75,7 @@ var commandEnd = new Command("end", "Append a command result and correlate by ex
     var exitCode = new Option<int?>("--exit-code") { Description = "Reported command exit code." };
     var status = Optional("--status", "Reported completion status, such as complete, failed, interrupted, or incomplete.");
     commandEnd.Options.Add(session); commandEnd.Options.Add(actor); commandEnd.Options.Add(repo); commandEnd.Options.Add(text); commandEnd.Options.Add(label); commandEnd.Options.Add(sensitive); commandEnd.Options.Add(exitCode); commandEnd.Options.Add(status);
-    Handle(commandEnd, p => Record(() => new TraceService(p.GetValue(repo)).RecordCommandEnd(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive), p.GetValue(exitCode), p.GetValue(status))));
+    Handle(commandEnd, p => Record(() => Service(p.GetValue(repo)).RecordCommandEnd(p.GetValue(session)!, p.GetValue(actor), p.GetValue(text)!, p.GetValue(label), p.GetValue(sensitive), p.GetValue(exitCode), p.GetValue(status))));
 }
 commandGroup.Subcommands.Add(commandStart); commandGroup.Subcommands.Add(commandEnd); root.Subcommands.Add(commandGroup);
 
@@ -86,7 +92,7 @@ foreach (string edge in new[] { "start", "end" })
         command.Options.Add(status);
     }
 
-    Handle(command, p => Record(() => new TraceService(p.GetValue(repo)).RecordOperation(p.GetValue(session)!, p.GetValue(actor), edge, p.GetValue(kind)!, p.GetValue(name)!, p.GetValue(label), edge == "end" ? p.GetValue(status) : null)));
+    Handle(command, p => Record(() => Service(p.GetValue(repo)).RecordOperation(p.GetValue(session)!, p.GetValue(actor), edge, p.GetValue(kind)!, p.GetValue(name)!, p.GetValue(label), edge == "end" ? p.GetValue(status) : null)));
     operationGroup.Subcommands.Add(command);
 }
 root.Subcommands.Add(operationGroup);
@@ -94,7 +100,7 @@ root.Subcommands.Add(operationGroup);
 var sessions = new Command("sessions", "Discover session keys in the selected store.");
 var sessionsRepo = Repo(); var sessionsFormat = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text or json." };
 sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
-Handle(sessions, p => Task.FromResult(WriteSessions(new TraceService(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
+Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
 foreach (string mode in new[] { "report", "export" })
@@ -104,7 +110,7 @@ foreach (string mode in new[] { "report", "export" })
     var format = new Option<string>("--format") { DefaultValueFactory = _ => mode == "report" ? "text" : "json", Description = mode == "report" ? "text or markdown." : "json or jsonl." };
     var output = Optional("--out", "Write to a file instead of stdout.");
     read.Options.Add(session); read.Options.Add(repo); read.Options.Add(format); read.Options.Add(output);
-    Handle(read, p => Task.FromResult(Render(mode, new TraceService(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
+    Handle(read, p => Task.FromResult(Render(mode, Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
     root.Subcommands.Add(read);
 }
 

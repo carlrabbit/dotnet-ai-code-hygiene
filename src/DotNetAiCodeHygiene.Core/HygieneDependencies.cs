@@ -21,10 +21,10 @@ internal sealed record HygieneDependencies(
     internal DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? Metrics { get; init; }
 
     /// <summary>Typed repository facts for one repository root: supplied directly by controlled tests, otherwise the real Git adapter.</summary>
-    internal RepositoryBoundary RepositoryFor(string root) => Repository?.Invoke(root) ?? GitRepositoryAdapter.For(Git, root);
+    internal RepositoryBoundary RepositoryFor(string root) => Repository?.Invoke(root) ?? Measured("repository.facts", () => GitRepositoryAdapter.For(Git, root));
 
     /// <summary>Typed effective SDK evaluation for one repository root: supplied directly by controlled tests, otherwise the real MSBuild adapter.</summary>
-    internal ProjectEvaluator EffectiveFor(string root) => Effective?.Invoke(root) ?? MSBuildEvaluationAdapter.For(Evaluate, Path.GetFullPath(root));
+    internal ProjectEvaluator EffectiveFor(string root) => Effective?.Invoke(root) ?? Measured("msbuild.evaluate", () => MSBuildEvaluationAdapter.For(Evaluate, Path.GetFullPath(root)));
 
     /// <summary>
     /// Typed formatter operation outcomes for one repository root: <c>command, paths → result</c>. Controlled tests supply the
@@ -34,8 +34,21 @@ internal sealed record HygieneDependencies(
 
     /// <summary>Runs one <c>dotnet</c> command (formatter verification, external tool discovery and installation) in this scope.</summary>
     internal ExternalCommandResult RunDotNet(string workingDirectory, IReadOnlyDictionary<string, string?>? environment, params string[] arguments) =>
-        (DotNet ?? ExternalCommandAdapters.DotNet)(workingDirectory, environment, arguments);
+        Measured("dotnet.command", () => (DotNet ?? ExternalCommandAdapters.DotNet)(workingDirectory, environment, arguments));
 
     /// <summary>Starts a detached helper process (the out-of-process external tool replacement) in this scope.</summary>
-    internal void StartDetached(string workingDirectory, params string[] arguments) => (DetachedStart ?? ExternalCommandAdapters.PowerShellHelper)(workingDirectory, arguments);
+    internal void StartDetached(string workingDirectory, params string[] arguments) => Measured("detached.start", () => { (DetachedStart ?? ExternalCommandAdapters.PowerShellHelper)(workingDirectory, arguments); return 0; });
+
+    /// <summary>
+    /// Runs one real external boundary inside a named span when metrics are enabled. The span is a fixed whitelisted label;
+    /// it is closed as incomplete if the boundary throws, so failures are never recorded as success.
+    /// </summary>
+    private T Measured<T>(string name, Func<T> body)
+    {
+        if (Metrics is null) { return body(); }
+        using var span = Metrics.Child(name, isProcessLaunch: name is "dotnet.command" or "detached.start");
+        T result = body();
+        span.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Complete);
+        return result;
+    }
 }
