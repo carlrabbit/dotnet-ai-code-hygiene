@@ -220,10 +220,29 @@ public static class AutoformatPolicy
 
     private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective, ExecutionScope? scope = null)
     {
-        ProjectAwareEvaluationCount++;
-        var findings = new List<(string Path, string Key, string? Actual)>();
         string fullRoot = Path.GetFullPath(root);
         using var session = new RepositorySession(fullRoot, scope);
+        return AnalyzeEffectiveMechanicalSettings(session, prospective);
+    }
+
+    /// <summary>Whole-repository effective validation over an existing command-scoped session (shared with the rewrite).</summary>
+    internal static void ValidateEffectiveMechanicalSettings(RepositorySession session)
+    {
+        foreach (var finding in AnalyzeEffectiveMechanicalSettings(session, null))
+        {
+            if (finding.Actual is null)
+            {
+                throw new ProductException($"Missing effective mechanical setting '{finding.Key}' for '{finding.Path}'. The applicable configuration does not inherit the managed policy; add the setting or remove the blocking override before Autoformat.");
+            }
+
+            throw new ProductException($"Effective mechanical setting conflict for '{finding.Key}' on '{finding.Path}': '{finding.Actual}'. Resolve this applicable override before Autoformat.");
+        }
+    }
+
+    private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(RepositorySession session, IReadOnlyDictionary<string, string>? prospective)
+    {
+        ProjectAwareEvaluationCount++;
+        var findings = new List<(string Path, string Key, string? Actual)>();
         string[] targets = session.ResolveTargets([]);
         Dictionary<string, (Project Project, Document Document)> eligible = session.AssignTargets(targets, []);
         foreach (var (source, assignment) in eligible)

@@ -1,27 +1,28 @@
-using DotNetAiWorkbench.ExecutionMetrics;
 using System.Xml.Linq;
+using DotNetAiWorkbench.ExecutionMetrics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 
 namespace DotNetAiWorkbench.Autoformat.Core;
 
-/// <summary>Command-scoped owner for repository targets and shared Roslyn project context.</summary>
+/// <summary>Command-scoped owner for repository targets, the effective document index and shared Roslyn project context.</summary>
 internal sealed class RepositorySession : IDisposable
 {
+    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
     private readonly Lazy<MSBuildWorkspace> workspace;
     private readonly Lazy<Project[]> projects;
+    private readonly Lazy<Dictionary<string, (Project Project, Document Document)[]>> ownerIndex;
     private readonly ExecutionScope scope;
 
-/// <inheritdoc/>
     internal RepositorySession(string root, ExecutionScope? scope = null)
     {
         Root = Path.GetFullPath(root);
         this.scope = scope ?? ExecutionInvocation.Disabled.Root;
         workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
+        ownerIndex = new Lazy<Dictionary<string, (Project Project, Document Document)[]>>(BuildOwnerIndex, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-/// <inheritdoc/>
     internal static string FindRoot(string? cwd)
     {
         string directory = Path.GetFullPath(cwd ?? Environment.CurrentDirectory);
@@ -34,21 +35,21 @@ internal sealed class RepositorySession : IDisposable
         return directory;
     }
 
-/// <inheritdoc/>
     internal string Root { get; }
-/// <inheritdoc/>
     internal MSBuildWorkspace Workspace => workspace.Value;
-/// <inheritdoc/>
     internal IReadOnlyList<Project> Projects => projects.Value;
-/// <inheritdoc/>
-/// <inheritdoc/>
+
+    /// <summary>
+    /// Resolves C# source targets. With no paths, one pruned walk of the repository is performed: .git, bin and obj
+    /// are never descended into, and reparse points are not traversed.
+    /// </summary>
     internal string[] ResolveTargets(string[] paths)
     {
         IEnumerable<string> files;
 
         if (paths.Length == 0)
         {
-            files = Directory.EnumerateFiles(Root, "*.cs", SearchOption.AllDirectories);
+            files = EnumerateSources(Root);
         }
         else
         {
@@ -74,7 +75,7 @@ internal sealed class RepositorySession : IDisposable
                 }
                 else if (Directory.Exists(full))
                 {
-                    chosen.AddRange(Directory.EnumerateFiles(full, "*.cs", SearchOption.AllDirectories));
+                    chosen.AddRange(EnumerateSources(full));
                 }
                 else
                 {
@@ -84,9 +85,37 @@ internal sealed class RepositorySession : IDisposable
             files = chosen;
         }
 
-        return files.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
+        string[] resolved = files.Select(Path.GetFullPath).Distinct(PathComparer)
             .Where(File.Exists).Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !Excluded(p) && !GeneratedSource(p))
             .Order(StringComparer.Ordinal).ToArray();
+        scope.AddCount("candidateFiles", resolved.Length);
+        return resolved;
+    }
+
+    /// <summary>Pruned, deterministic enumeration of .cs candidates below one directory; excluded and reparse directories are skipped before descent.</summary>
+    private IEnumerable<string> EnumerateSources(string start)
+    {
+        var pending = new Stack<string>();
+        pending.Push(start);
+        long directories = 0;
+        while (pending.Count > 0)
+        {
+            string directory = pending.Pop();
+            directories++;
+            foreach (string file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            {
+                yield return file;
+            }
+
+            foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly).Order(StringComparer.Ordinal))
+            {
+                string name = Path.GetFileName(child);
+                if (name is ".git" or "bin" or "obj") { continue; }
+                if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) { continue; }
+                pending.Push(child);
+            }
+        }
+        scope.AddCount("directoriesVisited", directories);
     }
 
     private static bool GeneratedSource(string path)
@@ -101,17 +130,18 @@ internal sealed class RepositorySession : IDisposable
         return false;
     }
 
-/// <inheritdoc/>
+    /// <summary>
+    /// Assigns each target to one effective owner. Owners come from the single document index: shortest normalized
+    /// project path first, then ordinal project path. A single explicit file prefers its nearest SDK project.
+    /// </summary>
     internal Dictionary<string, (Project Project, Document Document)> AssignTargets(string[] targets, string[] inputPaths)
     {
         var directlyTargeted = inputPaths.Select(raw => Path.GetFullPath(Path.IsPathRooted(raw) ? raw : Path.Combine(Root, raw)))
-            .Where(File.Exists).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var assigned = new Dictionary<string, (Project Project, Document Document)>(StringComparer.OrdinalIgnoreCase);
+            .Where(File.Exists).ToHashSet(PathComparer);
+        var assigned = new Dictionary<string, (Project Project, Document Document)>(PathComparer);
 
-        // An explicit single-file command normally belongs to the nearest SDK project.
-        // Load that project first to avoid evaluating every unrelated project in a large
-        // solution. If the file is linked or otherwise omitted from
-        // that project, fall back to the complete repository search below.
+        // An explicit single-file command normally belongs to the nearest SDK project. Load that project first to avoid
+        // evaluating unrelated projects. If the file is linked or omitted from that project, use the complete index below.
         if (inputPaths.Length == 1 && targets.Length == 1 && File.Exists(inputPaths[0]))
         {
             string target = targets[0];
@@ -140,8 +170,7 @@ internal sealed class RepositorySession : IDisposable
                         }
                         catch (Exception error) when (error is not OperationCanceledException)
                         {
-                            // Preserve the established full discovery/error path for unusual
-                            // or linked-file project layouts.
+                            // Preserve the established full discovery/error path for unusual or linked-file project layouts.
                             break;
                         }
                     }
@@ -152,13 +181,10 @@ internal sealed class RepositorySession : IDisposable
             }
         }
 
+        var index = ownerIndex.Value;
         foreach (string path in targets)
         {
-            var match = Projects.SelectMany(p => p.Documents.Select(d => (Project: p, Document: d)))
-                .Where(x => x.Document.FilePath is not null && Path.GetFullPath(x.Document.FilePath).Equals(path, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(x => Path.GetFullPath(x.Project.FilePath ?? "").Length).FirstOrDefault();
-
-            if (match.Document is null)
+            if (!index.TryGetValue(path, out var owners) || owners.Length == 0)
             {
                 if (directlyTargeted.Contains(path))
                 {
@@ -167,23 +193,48 @@ internal sealed class RepositorySession : IDisposable
 
                 continue;
             }
-            assigned[path] = match;
+            assigned[path] = owners[0];
         }
+        scope.AddCount("assignedFiles", assigned.Count);
         return assigned;
     }
 
-/// <inheritdoc/>
-/// <inheritdoc/>
+    /// <summary>One index of normalized effective document paths to their candidate owners, ordered by preference.</summary>
+    private Dictionary<string, (Project Project, Document Document)[]> BuildOwnerIndex()
+    {
+        var builder = new Dictionary<string, List<(Project Project, Document Document)>>(PathComparer);
+        long documents = 0;
+        foreach (Project project in Projects)
+        {
+            foreach (Document document in project.Documents)
+            {
+                if (document.FilePath is null) { continue; }
+                documents++;
+                string key = Path.GetFullPath(document.FilePath);
+                if (!builder.TryGetValue(key, out var owners)) { builder[key] = owners = []; }
+                owners.Add((project, document));
+            }
+        }
+
+        scope.AddCount("effectiveDocuments", documents);
+        return builder.ToDictionary(pair => pair.Key, pair => pair.Value
+            .OrderBy(owner => Path.GetFullPath(owner.Project.FilePath ?? "").Length)
+            .ThenBy(owner => Path.GetFullPath(owner.Project.FilePath ?? ""), StringComparer.Ordinal)
+            .ToArray(), PathComparer);
+    }
+
     internal string Relative(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
-/// <inheritdoc/>
     internal bool WithinRoot(string path) => Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
         || Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     private bool Excluded(string path) => Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(x => x is ".git" or "bin" or "obj");
 
     private MSBuildWorkspace CreateWorkspace()
     {
+        using ExecutionScope creation = scope.Child("workspace.create");
         RoslynWorkspaceRegistration.EnsureRegistered();
-        return MSBuildWorkspace.Create(new Dictionary<string, string> { ["DesignTimeBuild"] = "true" });
+        MSBuildWorkspace created = MSBuildWorkspace.Create(new Dictionary<string, string> { ["DesignTimeBuild"] = "true" });
+        creation.Finish(ExecutionOutcome.Complete);
+        return created;
     }
 
     private Project[] LoadProjects()
@@ -226,12 +277,12 @@ internal sealed class RepositorySession : IDisposable
                 }
             }
         }
+
         acquisition.AddCount("projectsEvaluated", loadedProjects.Count);
         acquisition.Finish(ExecutionOutcome.Complete);
         return loadedProjects.OrderBy(p => p.FilePath, StringComparer.Ordinal).ToArray();
     }
 
-/// <inheritdoc/>
     public void Dispose()
     {
         if (workspace.IsValueCreated)

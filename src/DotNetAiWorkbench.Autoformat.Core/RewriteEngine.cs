@@ -14,6 +14,7 @@ public sealed class RewriteEngine
     private readonly string root;
     private readonly bool requireCleanCheckpoint;
     private readonly Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)>? phaseRunner;
+    private readonly Func<string, (int ExitCode, string Output)>? restoreRunner;
     private readonly ExecutionScope scope;
 
     public RewriteEngine(string? cwd = null, bool requireCleanCheckpoint = true)
@@ -37,15 +38,41 @@ public sealed class RewriteEngine
         this.scope = scope;
     }
 
+    /// <summary>Controlled seam: formatter phases are supplied by the caller. No restore runs unless a restore runner is also supplied.</summary>
     public RewriteEngine(string? cwd, Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)> phaseRunner)
-        : this(cwd, requireCleanCheckpoint: false) => this.phaseRunner = phaseRunner;
+        : this(cwd, phaseRunner, null)
+    {
+    }
+
+    /// <summary>Controlled seam with an explicit restore runner, so restore ordering and failures are observable without a real SDK.</summary>
+    public RewriteEngine(string? cwd, Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)> phaseRunner, Func<string, (int ExitCode, string Output)>? restoreRunner)
+        : this(cwd, requireCleanCheckpoint: false)
+    {
+        this.phaseRunner = phaseRunner;
+        this.restoreRunner = restoreRunner;
+    }
+
     public string Root => root;
 
+    /// <summary>
+    /// Standalone sequence: targets and effective facts, whole-repository policy validation (mutating runs only), clean Git
+    /// checkpoint, one batch plan, explicit restore of each distinct root (unless noRestore), modernization from the original
+    /// snapshot, SDK style and whitespace with --no-restore, then one final read/write pass per file.
+    /// </summary>
     public RewriteResult Rewrite(string command, string[] paths, bool noRestore = false)
     {
         if (command is not ("format" or "normalize")) { throw new ArgumentException("Unknown rewrite command."); }
         using ExecutionScope rewriteSpan = scope.Child("rewrite." + command);
         using var session = new RepositorySession(root, rewriteSpan);
+
+        if (requireCleanCheckpoint)
+        {
+            // Standalone runs validate the managed effective policy across the whole repository, even for one explicit file.
+            using ExecutionScope policy = rewriteSpan.Child("policy.validate");
+            AutoformatPolicy.ValidateEffectiveMechanicalSettings(session);
+            policy.Finish(ExecutionOutcome.Complete);
+        }
+
         string[] targets;
         using (ExecutionScope discovery = rewriteSpan.Child("discovery"))
         {
@@ -73,13 +100,13 @@ public sealed class RewriteEngine
         }
 
         var bytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        using (ExecutionScope read = rewriteSpan.Child("sourceSnapshot"))
+        using (ExecutionScope snapshot = rewriteSpan.Child("sourceSnapshot"))
         {
             foreach (string path in eligible)
             {
-                bytes[path] = ReadSource(read, path);
+                bytes[path] = ReadSource(snapshot, path);
             }
-            read.Finish(ExecutionOutcome.Complete);
+            snapshot.Finish(ExecutionOutcome.Complete);
         }
 
         string head;
@@ -97,6 +124,20 @@ public sealed class RewriteEngine
             checkpoint.Finish(ExecutionOutcome.Complete);
         }
 
+        IReadOnlyList<(string Workspace, string[] Files)> batches;
+        using (ExecutionScope planning = rewriteSpan.Child("batchPlan"))
+        {
+            batches = FindBatches(planning, session, assigned);
+            planning.AddCount("batches", batches.Count);
+            planning.AddCount("batchFilesTotal", batches.Sum(batch => (long)batch.Files.Length));
+            planning.Finish(ExecutionOutcome.Complete);
+        }
+
+        if (!noRestore)
+        {
+            RestoreRoots(rewriteSpan, batches.Select(batch => batch.Workspace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), head, index);
+        }
+
         string reportDirectory = Path.Combine(Path.GetTempPath(), "autoformat-dotnet-format-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(reportDirectory);
         int batchIndex = 0;
@@ -109,7 +150,8 @@ public sealed class RewriteEngine
                 using ExecutionScope modernize = rewriteSpan.Child("modernize");
                 foreach (string path in eligible)
                 {
-                    byte[] sourceBytes = ReadSource(modernize, path);
+                    // The original snapshot is the only source of the pre-mutation bytes; no reread is needed.
+                    byte[] sourceBytes = bytes[path];
                     string source;
                     System.Text.Encoding sourceEncoding;
                     using (var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true))
@@ -136,42 +178,33 @@ public sealed class RewriteEngine
             {
                 foreach (string path in eligible)
                 {
-                    byte[] sourceBytes = File.ReadAllBytes(path);
-                    using var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true);
-                    retainedCommentIndentation[path] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(reader.ReadToEnd());
+                    retainedCommentIndentation[path] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(Decode(bytes[path]));
                 }
             }
-            IReadOnlyList<(string Workspace, string[] Files)> batches;
-            using (ExecutionScope planning = rewriteSpan.Child("batchPlan"))
-            {
-                batches = FindBatches(planning, session, assigned);
-                planning.AddCount("batches", batches.Count);
-                planning.Finish(ExecutionOutcome.Complete);
-            }
+
             if (command == "normalize")
             {
                 foreach ((string workspace, string[] files) in batches)
                 {
                     string phaseReport = CreatePhaseReportDirectory(reportDirectory, "style", batchIndex++);
-                    (int styleExit, string output) = RunPhase(rewriteSpan, workspace, "style", files, diagnostics, noRestore, phaseReport);
+                    (int styleExit, string output) = RunPhase(rewriteSpan, workspace, "style", files, diagnostics, noRestore: true, phaseReport);
                     if (styleExit != 0) { throw Failure("style", styleExit, output, eligible, bytes); }
                 }
             }
             foreach ((string workspace, string[] files) in batches)
             {
                 string phaseReport = CreatePhaseReportDirectory(reportDirectory, "whitespace", batchIndex++);
-                (int whitespaceExit, string output) = RunPhase(rewriteSpan, workspace, "whitespace", files, [], noRestore, phaseReport);
+                (int whitespaceExit, string output) = RunPhase(rewriteSpan, workspace, "whitespace", files, [], noRestore: true, phaseReport);
                 if (whitespaceExit != 0) { throw Failure("whitespace", whitespaceExit, output, eligible, bytes); }
             }
 
-            // Production phase 4 (A3): the single custom readability layout, run once per file after SDK style and SDK
-            // whitespace, so the SDK formatter cannot undo opinionated layouts such as a complete vertical parameter list.
-            if (command == "normalize")
+            // One final pass per file after every SDK phase: a single read of the actual bytes, then the readability layout
+            // (normalize only), retained-comment restoration, the final long-line notice and one write when changed.
+            using (ExecutionScope final = rewriteSpan.Child("finalPass"))
             {
-                using ExecutionScope layout = rewriteSpan.Child("finalLayout");
                 foreach (string path in eligible)
                 {
-                    byte[] sourceBytes = ReadSource(layout, path);
+                    byte[] sourceBytes = ReadSource(final, path);
                     string source;
                     System.Text.Encoding sourceEncoding;
                     using (var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true))
@@ -179,64 +212,40 @@ public sealed class RewriteEngine
                         source = reader.ReadToEnd();
                         sourceEncoding = reader.CurrentEncoding;
                     }
-
                     bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                    string normalized = CSharpCanonicalizer.ApplyReadabilityLayout(source, out IReadOnlyList<string> fileNotices);
-                    notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
-                    if (!string.Equals(source, normalized, StringComparison.Ordinal))
+                    string text = source;
+                    if (command == "normalize")
                     {
-                        byte[] body = sourceEncoding.GetBytes(normalized);
-                        byte[] encoded = hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body;
-                        WriteSource(layout, path, encoded);
-                    }
-                }
-                layout.Finish(ExecutionOutcome.Complete);
-            }
-
-            using (ExecutionScope comments = rewriteSpan.Child("retainedComments"))
-            {
-                foreach (string path in eligible)
-                {
-                    if (retainedCommentIndentation[path].Count == 0)
-                    {
-                        continue;
+                        // Production phase 4 (A3): the single custom readability layout, after SDK style and whitespace.
+                        text = CSharpCanonicalizer.ApplyReadabilityLayout(text, out IReadOnlyList<string> fileNotices);
+                        notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
                     }
 
-                    byte[] sourceBytes = ReadSource(comments, path);
-                    string source;
-                    System.Text.Encoding sourceEncoding;
-                    using (var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true))
+                    if (retainedCommentIndentation[path].Count > 0)
                     {
-                        source = reader.ReadToEnd();
-                        sourceEncoding = reader.CurrentEncoding;
+                        text = CSharpCanonicalizer.RestoreRetainedCommentIndentation(text, retainedCommentIndentation[path]);
                     }
 
-                    string restored = CSharpCanonicalizer.RestoreRetainedCommentIndentation(source, retainedCommentIndentation[path]);
-                    if (!string.Equals(source, restored, StringComparison.Ordinal))
+                    if (command == "normalize")
                     {
-                        bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                        byte[] body = sourceEncoding.GetBytes(restored);
-                        WriteSource(comments, path, hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body);
-                    }
-                }
-                comments.Finish(ExecutionOutcome.Complete);
-            }
-
-            using (ExecutionScope finish = rewriteSpan.Child("finalize"))
-            {
-                if (command == "normalize")
-                {
-                    // One long-line notice per file, computed from the final bytes after every phase and comment restoration.
-                    foreach (string path in eligible)
-                    {
-                        string? remaining = CSharpCanonicalizer.RemainingLongLineNotice(File.ReadAllText(path));
+                        string? remaining = CSharpCanonicalizer.RemainingLongLineNotice(text);
                         if (remaining is not null)
                         {
                             notices.Add(session.Relative(path) + ": " + remaining);
                         }
                     }
-                }
 
+                    if (!string.Equals(source, text, StringComparison.Ordinal))
+                    {
+                        byte[] body = sourceEncoding.GetBytes(text);
+                        WriteSource(final, path, hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body);
+                    }
+                }
+                final.Finish(ExecutionOutcome.Complete);
+            }
+
+            using (ExecutionScope finish = rewriteSpan.Child("finalize"))
+            {
                 string[] changedPaths = eligible.Where(path => !bytes[path].AsSpan().SequenceEqual(ReadSource(finish, path)))
                         .Select(session.Relative).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 string afterHead = head.Length == 0 ? "" : Git(finish, root, "rev-parse", "--verify", "HEAD").Trim();
@@ -256,6 +265,40 @@ public sealed class RewriteEngine
         {
             try { Directory.Delete(reportDirectory, recursive: true); } catch (IOException) { }
         }
+    }
+
+    private static string Decode(byte[] content)
+    {
+        using var reader = new StreamReader(new MemoryStream(content), detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>Restores each distinct root once, sequentially, before any custom or SDK mutation. Failure stops the run.</summary>
+    private void RestoreRoots(ExecutionScope parent, string[] roots, string head, string index)
+    {
+        if (roots.Length == 0) { return; }
+        using ExecutionScope restore = parent.Child("restore");
+        restore.AddCount("restoreRoots", roots.Length);
+        // Production runs (no injected phase runner) restore for real; the controlled seam records roots without restoring
+        // unless the caller supplies a restore runner.
+        Func<string, (int ExitCode, string Output)>? run = restoreRunner ?? (phaseRunner is null ? workspace => RestoreProcess(restore, workspace) : null);
+        if (run is null)
+        {
+            restore.Finish(ExecutionOutcome.Complete);
+            return;
+        }
+
+        foreach (string workspace in roots)
+        {
+            (int exit, string output) = run(workspace);
+            if (exit != 0)
+            {
+                restore.Finish(ExecutionOutcome.Failed, exit);
+                throw new ProductException($"dotnet restore failed for '{Path.GetRelativePath(root, workspace).Replace('\\', '/')}' with exit code {exit}; no formatting was applied. {output.Trim()}");
+            }
+        }
+
+        restore.Finish(ExecutionOutcome.Complete);
     }
 
     private static byte[] ReadSource(ExecutionScope span, string path)
@@ -325,31 +368,82 @@ public sealed class RewriteEngine
         catch (Win32Exception error) { throw new EnvironmentException("The .NET SDK dotnet format command is unavailable: " + error.Message); }
     }
 
+    /// <summary>
+    /// Greedy batch plan: each root solution covers the most still-unassigned owning projects (ordinal path tie-break);
+    /// remaining owners become project batches. Every allocated file appears in exactly one batch.
+    /// </summary>
     private IReadOnlyList<(string Workspace, string[] Files)> FindBatches(ExecutionScope parent, RepositorySession session, Dictionary<string, (Project Project, Document Document)> assigned)
     {
-        string[] projects = assigned.Values.Select(value => value.Project.FilePath).Where(path => path is not null).Cast<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        foreach (string solution in Directory.EnumerateFiles(root, "*.sln*", SearchOption.TopDirectoryOnly).Where(path => Path.GetExtension(path) is ".sln" or ".slnx"))
+        var ownerOf = assigned.ToDictionary(pair => pair.Key, pair => pair.Value.Project.FilePath!, StringComparer.OrdinalIgnoreCase);
+        var remaining = new HashSet<string>(ownerOf.Values, StringComparer.OrdinalIgnoreCase);
+
+        // Each root solution is probed exactly once; a failed probe is recorded and skipped, never silently covering files.
+        var solutionMembers = new SortedDictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (string solution in Directory.EnumerateFiles(root, "*.sln*", SearchOption.TopDirectoryOnly).Where(path => Path.GetExtension(path) is ".sln" or ".slnx").Order(StringComparer.Ordinal))
         {
             (int exit, string output) = RunSimple(parent, "sln", solution, "list");
-            if (exit != 0) { continue; }
-            var listed = output.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)
+            if (exit != 0)
+            {
+                parent.AddCount("solutionProbeFailures", 1);
+                continue;
+            }
+
+            solutionMembers[solution] = output.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)
                 .Where(line => line.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                 .Select(line => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(solution)!, line.Trim())))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (projects.All(listed.Contains))
-            {
-                return [(solution, assigned.Keys.Order(StringComparer.Ordinal).ToArray())];
-            }
         }
-        return assigned.GroupBy(pair => pair.Value.Project.FilePath!, StringComparer.OrdinalIgnoreCase)
-            .Select(group => (group.Key, group.Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray())).ToArray();
+
+        var batches = new List<(string Workspace, string[] Files)>();
+        var allocated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (remaining.Count > 0)
+        {
+            string? bestSolution = null;
+            int bestCover = 0;
+            foreach ((string solution, HashSet<string> members) in solutionMembers)
+            {
+                int cover = remaining.Count(members.Contains);
+                if (cover > bestCover)
+                {
+                    bestCover = cover;
+                    bestSolution = solution;
+                }
+            }
+
+            if (bestSolution is null) { break; }
+
+            HashSet<string> covered = remaining.Where(solutionMembers[bestSolution].Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string[] files = ownerOf.Where(pair => covered.Contains(pair.Value) && allocated.Add(pair.Key)).Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray();
+            batches.Add((bestSolution, files));
+            remaining.ExceptWith(covered);
+            solutionMembers.Remove(bestSolution);
+        }
+
+        foreach (string project in remaining.Order(StringComparer.Ordinal))
+        {
+            string[] files = ownerOf.Where(pair => string.Equals(pair.Value, project, StringComparison.OrdinalIgnoreCase) && allocated.Add(pair.Key))
+                .Select(pair => pair.Key).Order(StringComparer.Ordinal).ToArray();
+            if (files.Length > 0) { batches.Add((project, files)); }
+        }
+
+        return batches;
+    }
+
+    private (int ExitCode, string Output) RestoreProcess(ExecutionScope parent, string workspace)
+    {
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        start.ArgumentList.Add("restore");
+        start.ArgumentList.Add(workspace);
+        ObservedProcessResult result = ObservedProcess.Run(parent, "dotnet.restore", start);
+        return (result.ExitCode, result.StandardOutput + result.StandardError);
     }
 
     private (int ExitCode, string Output) RunSimple(ExecutionScope parent, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
-        ObservedProcessResult result = ObservedProcess.Run(parent, "dotnet." + arguments[0] + "." + arguments[^1], start);
+        // Labels are fixed metric identifiers: never the final argument, which is a repository path.
+        ObservedProcessResult result = ObservedProcess.Run(parent, "dotnet." + arguments[0].Replace('-', '_'), start);
         return (result.ExitCode, result.StandardOutput + result.StandardError);
     }
 
@@ -357,7 +451,8 @@ public sealed class RewriteEngine
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = workingDirectory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
-        ObservedProcessResult result = ObservedProcess.Run(parent, "git." + arguments[0], start);
+        // Metric identifiers allow letters, digits, '.' and '_' only: git subcommands such as rev-parse map '-' to '_'.
+        ObservedProcessResult result = ObservedProcess.Run(parent, "git." + arguments[0].Replace('-', '_'), start);
         if (result.ExitCode != 0) { throw new EnvironmentException("Git checkpoint inspection failed: " + result.StandardError.Trim()); }
         return result.StandardOutput;
     }

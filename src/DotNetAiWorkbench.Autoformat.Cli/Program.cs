@@ -51,9 +51,9 @@ static int Render(string mode, string[] paths, bool noRestore, string output, Ex
 {
     ValidateOutput(output);
     string repo = FindRoot();
-    using (ExecutionScope policy = scope.Child("policy.validate", measureResources: false))
+    using (ExecutionScope policy = scope.Child("policy.managedBlock", measureResources: false))
     {
-        EnsurePolicy(repo, policy);
+        EnsurePolicy(repo);
         policy.Finish(ExecutionOutcome.Complete);
     }
     RewriteResult result = new RewriteEngine(repo, scope).Rewrite(mode, paths, noRestore);
@@ -108,7 +108,7 @@ static int Initialize(string output, ExecutionScope scope)
 
     return 0;
 }
-static void EnsurePolicy(string repo, ExecutionScope policy)
+static void EnsurePolicy(string repo)
 {
     string path = Path.Combine(repo, ".editorconfig");
     string text = File.Exists(path) ? File.ReadAllText(path) : "";
@@ -133,7 +133,6 @@ static void EnsurePolicy(string repo, ExecutionScope policy)
             throw new ProductException($"The managed Autoformat policy is missing or has drifted at '{key}'. Repair .editorconfig or rerun 'dotnet autoformat init' before formatting.");
         }
     }
-    AutoformatPolicy.ValidateEffectiveMechanicalSettings(repo, policy);
 }
 static void ValidateOutput(string output)
 {
