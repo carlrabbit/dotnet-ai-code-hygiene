@@ -39,7 +39,9 @@ public sealed record ExecutionSpan(
     int? ExitCode,
     bool ProcessLaunch,
     IReadOnlyDictionary<string, long> Counters,
-    IReadOnlyDictionary<string, string> Metadata);
+    IReadOnlyDictionary<string, string> Metadata,
+    double? LifetimeStartOffsetMs = null,
+    double? LifetimeMs = null);
 
 /// <summary>Invocation-level totals accumulated once by their owners, plus observed launch concurrency.</summary>
 public sealed record ExecutionWorkload(IReadOnlyDictionary<string, long> Counters, int MaxConcurrentChildLaunches);
@@ -54,6 +56,7 @@ internal static class ExecutionRecordBuilder
         long rootStart = root.StartTick;
         long rootEnd = root.EndTick;
         var spans = new List<ExecutionSpan>();
+        var lifetimes = invocation.SpanLifetimesSnapshot();
         foreach (ExecutionScope scope in invocation.Scopes.OrderBy(s => s.Id))
         {
             long start = scope.StartTick;
@@ -70,7 +73,9 @@ internal static class ExecutionRecordBuilder
                 scope.ExitCodeValue,
                 scope.IsProcessLaunch,
                 new Dictionary<string, long>(scope.Counters, StringComparer.Ordinal),
-                new Dictionary<string, string>(scope.Metadata, StringComparer.Ordinal)));
+                new Dictionary<string, string>(scope.Metadata, StringComparer.Ordinal),
+                lifetimes.TryGetValue(scope.Id, out var lifetime) ? clock.ToMilliseconds(lifetime.Start - rootStart) : null,
+                lifetimes.TryGetValue(scope.Id, out lifetime) ? clock.ToMilliseconds(lifetime.End - lifetime.Start) : null));
         }
 
         var workload = new Dictionary<string, long>(invocation.WorkloadSnapshot(), StringComparer.Ordinal);

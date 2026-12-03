@@ -226,7 +226,7 @@ public static class ObservedProcess
             Task<string> stderr = process.StandardError.ReadToEndAsync();
             process.WaitForExit();
             long lifetimeEnd = invocation.Clock.Now();
-            invocation.RecordChildLifetime(lifetimeStart, lifetimeEnd);
+            invocation.RecordChildLifetime(span, lifetimeStart, lifetimeEnd);
             invocation.AddWorkload("processCompletions", 1);
             // Post-exit stream draining happens after the lifetime ends and is part of the span only.
             Task.WaitAll(stdout, stderr);

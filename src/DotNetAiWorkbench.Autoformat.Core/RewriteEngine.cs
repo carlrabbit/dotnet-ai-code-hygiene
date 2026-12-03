@@ -164,14 +164,14 @@ public sealed class RewriteEngine
             IReadOnlyDictionary<string, string> trackedBeforeRestore;
             using (ExecutionScope baseline = rewriteSpan.Child("restoreBaseline"))
             {
-                trackedBeforeRestore = TrackedChangeFingerprints(baseline, root);
+                trackedBeforeRestore = TrackedChangeFingerprints(baseline, root, requiresCheckpoint: head.Length > 0);
                 baseline.AddCount("trackedChangesBefore", trackedBeforeRestore.Count);
                 baseline.Finish(ExecutionOutcome.Complete);
             }
 
             RestoreRoots(rewriteSpan, batches.Select(batch => batch.Workspace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), head, index);
             VerifyRestoreLeftSourcesUnchanged(rewriteSpan, eligible, bytes, head, index);
-            VerifyRestoreChangedNoUnexpectedTrackedFiles(rewriteSpan, trackedBeforeRestore);
+            VerifyRestoreChangedNoUnexpectedTrackedFiles(rewriteSpan, trackedBeforeRestore, requiresCheckpoint: head.Length > 0);
         }
 
         string reportDirectory = Path.Combine(Path.GetTempPath(), "autoformat-dotnet-format-" + Guid.NewGuid().ToString("N"));
@@ -347,10 +347,10 @@ public sealed class RewriteEngine
     /// any new change, changed content or reverted edit stops the run before a formatter is invoked and leaves the
     /// worktree in place for inspection. Untracked, ignored restore output is not a tracked change and is ignored here.
     /// </summary>
-    private void VerifyRestoreChangedNoUnexpectedTrackedFiles(ExecutionScope parent, IReadOnlyDictionary<string, string> before)
+    private void VerifyRestoreChangedNoUnexpectedTrackedFiles(ExecutionScope parent, IReadOnlyDictionary<string, string> before, bool requiresCheckpoint)
     {
         using ExecutionScope verify = parent.Child("restoreTrackedVerify");
-        IReadOnlyDictionary<string, string> after = TrackedChangeFingerprints(verify, root);
+        IReadOnlyDictionary<string, string> after = TrackedChangeFingerprints(verify, root, requiresCheckpoint);
         string[] unexpected = after
             .Where(entry => !before.TryGetValue(entry.Key, out string? previous) || previous != entry.Value)
             .Select(entry => entry.Key)
@@ -368,11 +368,16 @@ public sealed class RewriteEngine
         verify.Finish(ExecutionOutcome.Complete);
     }
 
-    /// <summary>Fingerprints every modified or deleted tracked path (content hash, or a deletion marker), relative to the root.</summary>
-    private static Dictionary<string, string> TrackedChangeFingerprints(ExecutionScope parent, string workingDirectory)
+    /// <summary>
+    /// Fingerprints every modified or deleted tracked path (content hash, or a deletion marker), relative to the root.
+    /// When the repository has an established checkpoint, a failed Git inspection throws: a failure is never read as an
+    /// empty change list. Controlled fixtures without a checkpoint have no tracked state to compare, so they are empty.
+    /// </summary>
+    internal static Dictionary<string, string> TrackedChangeFingerprints(ExecutionScope parent, string workingDirectory, bool requiresCheckpoint)
     {
-        // Outside a Git repository there is no tracked state to compare; the fingerprint is then empty before and after.
-        string listing = TryGit(parent, workingDirectory, "ls-files", "-z", "-m", "-d");
+        string listing = requiresCheckpoint
+            ? Git(parent, workingDirectory, "ls-files", "-z", "-m", "-d")
+            : TryGit(parent, workingDirectory, "ls-files", "-z", "-m", "-d");
         var fingerprints = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string relative in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {

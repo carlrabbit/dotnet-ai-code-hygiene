@@ -36,7 +36,7 @@ public sealed class ExecutionInvocation
     private readonly ResourceProbe probe;
     private readonly List<ExecutionScope> allScopes = [];
     private readonly List<ResourceObservation> resourceObservations = [];
-    private readonly List<(long Start, long End)> childLifetimes = [];
+    private readonly List<(int? SpanId, long Start, long End)> childLifetimes = [];
     private readonly Dictionary<string, long> workload = new(StringComparer.Ordinal);
     private readonly string startedUtc;
     private int nextId = 1;
@@ -92,12 +92,35 @@ public sealed class ExecutionInvocation
     public void RecordChildLifetime(long startTick, long endTick)
     {
         if (!Enabled || endTick <= startTick) { return; }
-        lock (gate) { childLifetimes.Add((startTick, endTick)); }
+        lock (gate) { childLifetimes.Add((null, startTick, endTick)); }
+    }
+
+    /// <summary>Records the observed lifetime of the child process owned by <paramref name="span"/>, so the record reports it on that span.</summary>
+    public void RecordChildLifetime(ExecutionScope span, long startTick, long endTick)
+    {
+        ArgumentNullException.ThrowIfNull(span);
+        if (!Enabled || endTick <= startTick) { return; }
+        lock (gate) { childLifetimes.Add((span.Id, startTick, endTick)); }
     }
 
     internal List<(long Start, long End)> ChildLifetimesSnapshot()
     {
-        lock (gate) { return [.. childLifetimes]; }
+        lock (gate) { return childLifetimes.Select(lifetime => (lifetime.Start, lifetime.End)).ToList(); }
+    }
+
+    /// <summary>Observed lifetime per span identifier; spans without an observed child process are absent.</summary>
+    internal Dictionary<int, (long Start, long End)> SpanLifetimesSnapshot()
+    {
+        lock (gate)
+        {
+            var result = new Dictionary<int, (long Start, long End)>();
+            foreach (var lifetime in childLifetimes)
+            {
+                if (lifetime.SpanId is int id) { result[id] = (lifetime.Start, lifetime.End); }
+            }
+
+            return result;
+        }
     }
 
     /// <summary>Adds an invocation-level workload total, accumulated exactly once by its owner.</summary>

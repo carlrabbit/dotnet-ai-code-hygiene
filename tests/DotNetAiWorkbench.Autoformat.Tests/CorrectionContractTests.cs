@@ -838,6 +838,119 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // AUTO-04 (fail closed): with an established checkpoint, a failed tracked-state inspection throws; it is never an empty change list.
+    [Test]
+    public async Task FailedTrackedStateInspectionIsAnErrorWhenACheckpointExistsAndEmptyWithoutOne()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Sample.cs"), "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            await File.WriteAllTextAsync(Path.Combine(root, ".git", "index"), "corrupt index");
+
+            Exception? error = null;
+            try { RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: true); }
+            catch (Exception caught) { error = caught; }
+            await Assert.That(error is EnvironmentException).IsTrue();
+
+            // A controlled fixture without a checkpoint has no tracked state to compare; that boundary stays explicit.
+            IReadOnlyDictionary<string, string> withoutCheckpoint = RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: false);
+            await Assert.That(withoutCheckpoint.Count).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-04: a restore that leaves the index unreadable stops before any phase; the modified source is preserved.
+    [Test]
+    public async Task RestoreThatCorruptsTheIndexStopsBeforeAnyPhaseAndPreservesSources()
+    {
+        string root = await CreateGitRepositoryAsync();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await GitAsync(root, "add", "-A");
+            await GitAsync(root, "commit", "-q", "-m", "init");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => { File.WriteAllText(Path.Combine(root, ".git", "index"), "corrupt index"); return (0, string.Empty); });
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // AUTO-01: automatic discovery never inventories a junction or symbolic link, so an outside source is never read or formatted.
+    [Test]
+    public async Task AutomaticDiscoveryNeverInventoriesALinkedSourceOutsideTheRepository()
+    {
+        string root = CreateRepository();
+        string outside = Path.Combine(Path.GetTempPath(), "autoformat-outside-" + Guid.NewGuid().ToString("N"));
+        string link = Path.Combine(root, "Linked");
+        try
+        {
+            Directory.CreateDirectory(outside);
+            await File.WriteAllTextAsync(Path.Combine(outside, "Escaped.cs"), "class Escaped { }\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "Inside.cs"), "class Inside { }\n");
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            {
+                await mklink.WaitForExitAsync();
+                await Assert.That(mklink.ExitCode).IsEqualTo(0);
+            }
+
+            using var session = new RepositorySession(root);
+            string[] targets = session.ResolveTargets([]);
+
+            await Assert.That(targets.Any(target => target.EndsWith("Escaped.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
+            await Assert.That(targets.Any(target => target.EndsWith("Inside.cs", StringComparison.OrdinalIgnoreCase))).IsTrue();
+        }
+        finally
+        {
+            DeleteTree(root);
+            if (Directory.Exists(outside)) { Directory.Delete(outside, recursive: true); }
+        }
+    }
+
+    // AUTO-01: an explicit repository-relative file is owned by its nearest SDK project, even when invoked from a nested working
+    // directory. The root project also globs the nested source, so an index-only choice would wrongly pick the shorter root path.
+    [Test]
+    [NotInParallel]
+    public async Task ExplicitRelativeFileIsOwnedByItsNearestProjectRegardlessOfWorkingDirectory()
+    {
+        string root = CreateRepository();
+        string nested = Path.Combine(root, "src", "Nested");
+        try
+        {
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "Nested.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(nested, "Probe.cs"), "class Probe { }\n");
+            string relative = "src/Nested/Probe.cs";
+            string? savedDirectory = Environment.CurrentDirectory;
+            Environment.CurrentDirectory = nested;
+            try
+            {
+                using var session = new RepositorySession(root);
+                string[] targets = session.ResolveTargets([relative]);
+                var assigned = session.AssignTargets(targets, [relative]);
+
+                string owner = assigned[targets[0]].Project.FilePath!;
+                await Assert.That(Path.GetFullPath(owner)).IsEqualTo(Path.GetFullPath(Path.Combine(nested, "Nested.csproj")));
+            }
+            finally { Environment.CurrentDirectory = savedDirectory!; }
+        }
+        finally { DeleteTree(root); }
+    }
+
     // AUTO-01: one command-scoped inventory serves target selection and project acquisition; repeated use never walks again.
     [Test]
     public async Task RepositoryInventoryIsWalkedOnceAndReusedByTargetsAndProjects()

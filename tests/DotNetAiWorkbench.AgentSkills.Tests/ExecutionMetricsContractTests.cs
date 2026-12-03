@@ -338,4 +338,28 @@ public sealed class ExecutionMetricsContractTests
     {
         if (Directory.Exists(dir)) { Directory.Delete(dir, recursive: true); }
     }
+
+    // MET-02 (representative real process): the direct child exits at once, but a background grandchild inherits stdout
+    // and keeps the pipe open for about three seconds. The observed lifetime must end at process exit, before output drains,
+    // while the inclusive span still covers the drain.
+    [Test]
+    public async Task RealChildLifetimeEndsAtExitWhileDelayedOutputDrainsAfterwards()
+    {
+        ExecutionInvocation invocation = ExecutionInvocation.Begin("test", "lifetime", "test", null, null, ResourceProbe.Unavailable);
+        var start = new ProcessStartInfo("cmd");
+        start.ArgumentList.Add("/c");
+        start.ArgumentList.Add("start /b ping -n 4 127.0.0.1 & exit /b 0");
+
+        ObservedProcessResult result = ObservedProcess.Run(invocation.Root, "delayedDrain", start);
+        ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+        ExecutionSpan span = record.Spans.Single(s => s.Name == "delayedDrain");
+
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        await Assert.That(result.StandardOutput.Length).IsGreaterThan(0);
+        await Assert.That(span.LifetimeMs).IsNotNull();
+        await Assert.That(span.LifetimeMs!.Value).IsLessThan(1500);
+        await Assert.That(span.ElapsedMs).IsGreaterThan(2000);
+        await Assert.That(span.LifetimeStartOffsetMs).IsNotNull();
+        await Assert.That(span.LifetimeStartOffsetMs!.Value).IsGreaterThanOrEqualTo(0);
+    }
 }

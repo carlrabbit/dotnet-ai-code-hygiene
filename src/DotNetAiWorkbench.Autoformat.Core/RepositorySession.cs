@@ -129,8 +129,13 @@ internal sealed class RepositorySession : IDisposable
             {
                 files++;
                 string extension = Path.GetExtension(file);
-                if (extension.Equals(".cs", StringComparison.OrdinalIgnoreCase)) { sources.Add(file); }
-                else if (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) { projectFiles.Add(file); }
+                bool isSource = extension.Equals(".cs", StringComparison.OrdinalIgnoreCase);
+                bool isProject = extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase);
+                // Symbolic links and other reparse points are never inventoried, so they are neither read nor evaluated.
+                if ((isSource || isProject) && !IsReparsePoint(file))
+                {
+                    if (isSource) { sources.Add(file); } else { projectFiles.Add(file); }
+                }
             }
 
             foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
@@ -174,13 +179,14 @@ internal sealed class RepositorySession : IDisposable
 
         // An explicit single-file command normally belongs to the nearest SDK project. Load that project first to avoid
         // evaluating unrelated projects. If the file is linked or omitted from that project, use the complete index below.
-        if (inputPaths.Length == 1 && targets.Length == 1 && File.Exists(inputPaths[0]))
+        if (inputPaths.Length == 1 && targets.Length == 1 && File.Exists(ResolveInput(inputPaths[0])))
         {
             string target = targets[0];
             string? directory = Path.GetDirectoryName(target);
             while (directory is not null && WithinRoot(directory))
             {
                 string[] candidates = Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly)
+                    .Where(candidate => !IsReparsePoint(candidate))
                     .Order(StringComparer.Ordinal).ToArray();
                 if (candidates.Length > 0)
                 {
@@ -192,7 +198,9 @@ internal sealed class RepositorySession : IDisposable
                             if (!SdkProjectDetection.IsSdkStyle(projectDocument)) { continue; }
                             // Reuse the project if it is already in the workspace: one evaluation per project per command.
                             Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(projectPath), StringComparison.OrdinalIgnoreCase));
-                            Project project = existing ?? Workspace.CurrentSolution.GetProject(Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult().Id)!;
+                            // Open first, then read the solution: CurrentSolution must be captured after the open, not before it.
+                            Project opened = existing ?? Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult();
+                            Project project = Workspace.CurrentSolution.GetProject(opened.Id)!;
                             Document? document = project.Documents.FirstOrDefault(candidate => candidate.FilePath is not null
                                 && Path.GetFullPath(candidate.FilePath).Equals(target, StringComparison.OrdinalIgnoreCase));
                             if (document is not null)
@@ -255,6 +263,11 @@ internal sealed class RepositorySession : IDisposable
             .ThenBy(owner => Path.GetFullPath(owner.Project.FilePath ?? ""), StringComparer.Ordinal)
             .ToArray(), PathComparer);
     }
+
+    /// <summary>Resolves a user-supplied path against the repository root, the same base used for explicit targets.</summary>
+    private string ResolveInput(string raw) => Path.GetFullPath(Path.IsPathRooted(raw) ? raw : Path.Combine(Root, raw));
+
+    private static bool IsReparsePoint(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 
     internal string Relative(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
     internal bool WithinRoot(string path) => Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
