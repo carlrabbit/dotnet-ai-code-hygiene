@@ -596,7 +596,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             return 0;
         }
 
-        try { new ProfileManager(engine.Root).ValidateForUpdate(); }
+        try { new ProfileManager(engine.Root, null, Deps().EffectiveFor(engine.Root)).ValidateForUpdate(); }
         catch (ProductException error)
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };

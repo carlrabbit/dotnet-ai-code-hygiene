@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using DotNetAiWorkbench.ExecutionMetrics;
 
 namespace DotNetAiCodeHygiene.Core;
 
@@ -43,7 +44,35 @@ internal static class ExternalCommandAdapters
         using Process background = Process.Start(start) ?? throw new IOException("The out-of-process helper did not start.");
     };
 
-    private static ExternalCommandResult Start(string executable, string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment)
+    /// <summary>
+    /// Production Git runner that records each real launch as a child span of the command scope, with its exit code. A nonzero
+    /// exit is recorded as a failed span; the raw result is returned unchanged for product policy to interpret.
+    /// </summary>
+    internal static GitCommandRunner ObservedGit(ExecutionScope scope) =>
+        (workingDirectory, arguments) => Observed(scope, GitSpanName(arguments), "git", workingDirectory, arguments, null);
+
+    /// <summary>Production MSBuild evaluation runner, observed as one <c>dotnet.msbuild</c> process span.</summary>
+    internal static MSBuildEvaluationRunner ObservedMSBuild(ExecutionScope scope) =>
+        (workingDirectory, arguments) => Observed(scope, "dotnet.msbuild", "dotnet", workingDirectory, ["msbuild", .. arguments], null);
+
+    /// <summary>Production <c>dotnet</c> runner, observed as one <c>dotnet.command</c> process span.</summary>
+    internal static DotNetCommandRunner ObservedDotNet(ExecutionScope scope) =>
+        (workingDirectory, environment, arguments) => Observed(scope, "dotnet.command", "dotnet", workingDirectory, arguments, environment);
+
+    /// <summary>Fixed, whitelisted span labels: the Git subcommand only, never a path or argument value.</summary>
+    private static string GitSpanName(IReadOnlyList<string> arguments)
+    {
+        string subcommand = arguments.Count > 0 ? arguments[0] : "none";
+        return "git." + new string(subcommand.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').Take(48).ToArray());
+    }
+
+    private static ExternalCommandResult Observed(ExecutionScope scope, string spanName, string executable, string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment)
+    {
+        ObservedProcessResult result = ObservedProcess.Run(scope, spanName, Describe(executable, workingDirectory, arguments, environment));
+        return new ExternalCommandResult(result.ExitCode, result.StandardOutput, result.StandardError);
+    }
+
+    private static ProcessStartInfo Describe(string executable, string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment)
     {
         var psi = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (string argument in arguments) { psi.ArgumentList.Add(argument); }
@@ -54,6 +83,13 @@ internal static class ExternalCommandAdapters
                 if (value is null) { psi.Environment.Remove(key); } else { psi.Environment[key] = value; }
             }
         }
+
+        return psi;
+    }
+
+    private static ExternalCommandResult Start(string executable, string workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment)
+    {
+        ProcessStartInfo psi = Describe(executable, workingDirectory, arguments, environment);
         using var process = System.Diagnostics.Process.Start(psi) ?? throw new IOException($"'{executable}' did not start.");
         Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
         Task<string> errorTask = process.StandardError.ReadToEndAsync();
