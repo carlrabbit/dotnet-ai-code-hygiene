@@ -25,9 +25,30 @@ Superseded or invalid observations (kept for audit, not used as evidence):
 
 Interpretation limits: each timing is a single run on one Windows 11 host with 8 logical processors and runtime `.NET 11.0.0-rc.3` as recorded in the normalize metrics environment. Treat differences as indicative, not as a hard gate.
 
+## Acquisition and SDK decisions (AUTO-03, AUTO-02/04)
+
+- **Acquisition trial (one candidate, bounded):** `dotnet msbuild -getItem:Compile -getProperty:LangVersion,DefineConstants,Nullable,ImplicitUsings,TargetFramework` on `src/DotNetAiWorkbench.Autoformat.Core`. Evidence: `docs/research/evidence/M0037/acquisition-trial-msbuild-getitem.json`.
+  - Matched: 9 Compile items equal 9 `.cs` files on disk.
+  - Counterexamples: `LangVersion` is reported as the string `default` (no resolved language version), and implicit generated sources from `ImplicitUsings`/SDK generators are not Compile items. Effective parse options and full workspace membership therefore require the Roslyn workspace.
+  - **Decision:** retain the single `MSBuildWorkspace` as the acquisition route, with command-scoped reuse of the nearest project for explicit files and one shared index for directory and repository targets. Fallback reason recorded here.
+- **SDK consolidation (bounded):** `dotnet format` accepts one subcommand (`whitespace`, `style` or `analyzers`) per invocation; no single supported invocation runs both. **Decision:** retain separate style and whitespace phases, both with `--no-restore` after the explicit restore.
+
+## Correctness fixes applied after the A1 review (validated)
+
+- Hygiene: the embedded skill group no longer receives metrics; the root wrapper owns the record and forbids an explicit `sync --target` (MET-04 single ownership).
+- Recorder: resource probes run outside the gate; one exit sample serves spans closed together (MET-01 integrity).
+- Autoformat: after `dotnet restore`, HEAD, the cached index and every selected source are compared with the pre-restore state; a mismatch stops before any formatter runs (AUTO-04/05). Test: `CorrectionContractTests.RestoreThatChangesSourceStopsBeforeAnyFormatterAndIsNotOverwritten`.
+- Autoformat: the explicit single-file path reuses an already loaded project and does not open it twice (AUTO-01).
+
 ## Workbench (`d10f24acd2177212848a8c58259734ee8aa76dd3`, full scope)
 
-Not yet measured. See the ledger for status.
+| Observation | Result |
+|---|---|
+| Baseline (`e3e5ee9` + label fix; artifact `baseline-autoformat-labelfix2`), checkpoint `47da0a89` | init 14,785 ms exit 0; normalize 298,987 ms exit 0; 122 changed files |
+| Redesign (`d10f24a` branch build at commit `ebd5c41` plus later docs; artifact `redesign-autoformat3`), checkpoint `5e4ce54e` | init 15,584 ms exit 0; normalize 134,253 ms exit 0; 122 changed files |
+| Byte comparison | Source SHA-256 lists identical (0 differing lines) |
+
+Timing is one run per architecture on the same host. Normalize was well within the 25-minute budget for both. Treat the ratio as indicative. Evidence: `docs/research/evidence/M0037/workbench-*`.
 
 ## Evidence files
 
