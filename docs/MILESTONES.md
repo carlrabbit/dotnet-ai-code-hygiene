@@ -280,5 +280,5 @@ Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.
 
 One shared opt-in execution record across Autoformat, Hygiene and AgentTrace, with monotonic hierarchical timing, workload, scoped CPU/memory/I/O and honest availability. Correct Autoformat discovery, assignment, solution batching, project acquisition, restore ownership and redundant file processing; bounded SDK consolidation decision. Comparable before/after runs on disposable Workbench and YADG A4 baselines; preserve M0034 review and existing release/test ownership. No hard timing gate, new published tool or telemetry service.
 
-Primary milestone: `docs/milestones/M0037-execution-metrics-autoformat-architecture.md`.  
+Primary milestone: `docs/milestones/M0037-execution-metrics-autoformat-architecture.md`.
 Planner-seeded ledger: `.execution/M0037-execution-metrics-autoformat-architecture.md`.
