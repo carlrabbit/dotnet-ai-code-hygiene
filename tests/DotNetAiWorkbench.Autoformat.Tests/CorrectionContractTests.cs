@@ -649,6 +649,55 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // Restore ordering (AUTO-04): every restore root runs once before any SDK phase, and SDK phases then run with --no-restore.
+    [Test]
+    public async Task RestoreRunsBeforeAnyPhaseAndPhasesSkipRestore()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            var events = new List<string>();
+            var engine = new RewriteEngine(
+                root,
+                (_, phase, _, _, noRestore, _) => { events.Add($"phase:{phase}:noRestore={noRestore}"); return (0, string.Empty); },
+                workspace => { events.Add("restore"); return (0, string.Empty); });
+
+            engine.Rewrite("normalize", [file]);
+
+            await Assert.That(events.FirstOrDefault()).IsEqualTo("restore");
+            await Assert.That(events.Where(entry => entry.StartsWith("phase:", StringComparison.Ordinal)).All(entry => entry.EndsWith("noRestore=True", StringComparison.Ordinal))).IsTrue();
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // Failed restore (AUTO-04): the run stops before any phase and leaves the source untouched.
+    [Test]
+    public async Task FailedRestoreStopsBeforeAnyPhaseAndLeavesSourceUntouched()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string file = Path.Combine(root, "Sample.cs");
+            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            int phaseCalls = 0;
+            var engine = new RewriteEngine(
+                root,
+                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+                _ => (1, "restore failed"));
+
+            Exception? error = null;
+            try { engine.Rewrite("normalize", [file]); }
+            catch (Exception caught) { error = caught; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(phaseCalls).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
     private static async Task<string> CreateGitRepositoryAsync()
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));
