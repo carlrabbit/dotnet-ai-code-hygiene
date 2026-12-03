@@ -4,7 +4,7 @@
 
 **Milestone:** `docs/milestones/M0037-execution-metrics-autoformat-architecture.md`
 **Planning base:** `d10f24acd2177212848a8c58259734ee8aa76dd3`
-**State:** ready; implementation pending
+**State:** ready; implementation pending (1.2.0 executor-oriented design reconciliation; all 12 obligations retained)
 
 | ID | Current status | Material outcome / evidence |
 |---|---|---|
