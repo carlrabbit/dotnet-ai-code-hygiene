@@ -56,12 +56,12 @@ Write-Output 'Command resolution:'
 foreach ($entry in @((Get-WorkbenchEntrypoints).Values)) {
     $expected = Join-Path $bin $entry
     $candidates = @(Get-Command ([IO.Path]::GetFileNameWithoutExtension($entry)) -All -CommandType Application -ErrorAction SilentlyContinue)
-    if ($candidates.Count -eq 0) { Write-Output "  $entry: not on PATH (add the configured bin directory explicitly)"; continue }
+    if ($candidates.Count -eq 0) { Write-Output "  ${entry}: not on PATH (add the configured bin directory explicitly)"; continue }
     $first = $candidates[0].Source
-    if ([string]::Equals($first, $expected, [StringComparison]::OrdinalIgnoreCase)) { Write-Output "  $entry: resolves to the configured launcher" }
-    else { Write-Output "  $entry: CONFLICT, PATH resolves $first first; remove or reorder the shadowing command, or invoke $expected directly."; $problems.Add('shadowed') }
+    if ([string]::Equals($first, $expected, [StringComparison]::OrdinalIgnoreCase)) { Write-Output "  ${entry}: resolves to the configured launcher" }
+    else { Write-Output "  ${entry}: CONFLICT, PATH resolves $first first; remove or reorder the shadowing command, or invoke $expected directly."; $problems.Add('shadowed') }
     foreach ($other in @($candidates | Where-Object { -not [string]::Equals($_.Source, $expected, [StringComparison]::OrdinalIgnoreCase) })) {
-        Write-Output "  $entry: also found at $($other.Source)"
+        Write-Output "  ${entry}: also found at $($other.Source)"
     }
 }
 

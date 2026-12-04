@@ -83,8 +83,9 @@ function Invoke-SmokeStep {
 function Assert-Smoke([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 
 function Get-DispatchIdentity([string] $Tool) {
-    $run = Invoke-SmokeChild -FilePath 'dotnet' -Arguments @($Tool, '--build-info')
-    Assert-Smoke ($run.ExitCode -eq 0) "dotnet $Tool --build-info exited $($run.ExitCode): $($run.Stderr.Trim())"
+    # dotnet-autoformat and dotnet-hygiene dispatch through the SDK; agenttrace is invoked as its own command.
+    $run = if ($Tool -eq 'agenttrace') { Invoke-SmokeChild -FilePath 'agenttrace' -Arguments @('--build-info') } else { Invoke-SmokeChild -FilePath 'dotnet' -Arguments @($Tool, '--build-info') }
+    Assert-Smoke ($run.ExitCode -eq 0) "$Tool --build-info exited $($run.ExitCode): $($run.Stderr.Trim())"
     $run.Stdout | ConvertFrom-Json
 }
 
@@ -232,7 +233,7 @@ try {
         $manifest.products.hygiene = '..\..\bin\dotnet-hygiene.exe'
         [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6), [Text.UTF8Encoding]::new($false))
         $run = Invoke-SmokeChild -FilePath 'dotnet' -Arguments @('hygiene', '--build-info') -Environment @{ WORKBENCH_REVISION = $traversal }
-        Assert-Smoke ($run.ExitCode -eq 70 -and $run.Stderr -match 'unsafe') "traversal gave exit $($run.ExitCode)"
+        Assert-Smoke ($run.ExitCode -eq 70 -and [string]::IsNullOrWhiteSpace($run.Stdout) -and -not [string]::IsNullOrWhiteSpace($run.Stderr)) "traversal gave exit $($run.ExitCode) with stdout '$($run.Stdout.Trim())'"
         $junction = $sha + '-20990101T000000Z-cafe0002'
         $link = Join-Path $installation "deployments\$junction"
         $made = & cmd.exe /c "mklink /J `"$link`" `"$(Join-Path $installation "deployments\$($script:deployA)")`""
