@@ -6,8 +6,6 @@ The normal distribution mechanism is a local deployment from committed source. N
 
 ## Local workbench setup
 
-> M0038 planning branch: these instructions describe the intended completed implementation. The deployment commands and removal of the legacy updater take effect when M0038 is implemented; do not run these instructions against an older workbench binary.
-
 ### Configure the workstation once
 
 Choose an ordinary local, user-owned directory for the workbench source clone and a separate local installation root outside all source and consumer worktrees. Clone the [workbench repository](https://github.com/carlrabbit/dotnet-ai-code-hygiene) into the chosen source directory (or use an existing checkout). In PowerShell, replace the two placeholders below with your own absolute paths. Do not copy these values into a project repository, shared document or issue.
