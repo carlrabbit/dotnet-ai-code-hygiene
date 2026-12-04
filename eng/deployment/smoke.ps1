@@ -249,11 +249,14 @@ try {
         $loops = 4
         $writers = foreach ($id in $script:deployA, $script:deployB) {
             $command = "for (`$i = 0; `$i -lt $loops; `$i++) { & '$activateScript' -Revision '$id' | Out-Null; if (`$LASTEXITCODE -ne 0) { exit 9 } }"
-            Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-Command', $command) -PassThru -WindowStyle Hidden
+            $errorFile = Join-Path $base ("writer-" + [guid]::NewGuid().ToString('N').Substring(0, 6) + '.err')
+            $outputFile = [IO.Path]::ChangeExtension($errorFile, '.out')
+            $process = Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-Command', $command) -PassThru -WindowStyle Hidden -RedirectStandardError $errorFile -RedirectStandardOutput $outputFile
+            [pscustomobject]@{ Process = $process; ErrorFile = $errorFile }
         }
         $pointer = Join-Path $installation 'active.json'
         $observations = 0; $torn = 0; $transient = 0
-        while (@($writers | Where-Object { -not $_.HasExited }).Count -gt 0) {
+        while (@($writers | Where-Object { -not $_.Process.HasExited }).Count -gt 0) {
             try {
                 $parsed = [IO.File]::ReadAllText($pointer) | ConvertFrom-Json
                 if ($parsed.deploymentId -notin @($script:deployA, $script:deployB)) { $torn++ }
@@ -262,10 +265,12 @@ try {
             catch [IO.IOException] { $transient++ }
             catch { $torn++ }
         }
-        $writerCodes = @($writers | ForEach-Object { $_.ExitCode })
-        Assert-Smoke ($torn -eq 0) "$torn readers observed a torn or unrecognized pointer"
-        Assert-Smoke (@($writerCodes | Where-Object { $_ -ne 0 }).Count -eq 0) "concurrent activation exited $($writerCodes -join ',')"
+        $writerCodes = @($writers | ForEach-Object { $_.Process.ExitCode })
+        $writerErrors = @($writers | ForEach-Object { (Get-Content -LiteralPath $_.ErrorFile -Raw -ErrorAction SilentlyContinue) } | Where-Object { $_ })
+        # Restore the default before asserting, so a failed assertion cannot leave later checks on the wrong deployment.
         $null = Invoke-SmokeChild -FilePath $pwsh -Arguments @('-NoProfile', '-File', $activateScript, '-Revision', $script:deployA)
+        Assert-Smoke ($torn -eq 0) "$torn readers observed a torn or unrecognized pointer"
+        Assert-Smoke (@($writerCodes | Where-Object { $_ -ne 0 }).Count -eq 0) "concurrent activation exited $($writerCodes -join ','): $(($writerErrors -join ' | ').Trim())"
         "$observations readable reads and $transient transient sharing collisions during concurrent writers; no torn pointer"
     }
 
