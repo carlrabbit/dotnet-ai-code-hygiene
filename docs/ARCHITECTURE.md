@@ -283,6 +283,29 @@ Each executable owns one canonical `Skill/SKILL.md` in its source tree and embed
 
 Ownership is local conflict detection, not authorization. `--force` is scoped to one skill directory and rewrites only `SKILL.md` and the manifest. Sync refuses redirected managed paths, never deletes unrelated content, and never reads product configuration. The `skill` command group is dispatched before any product action, so Autoformat's positional source default, Hygiene's autonomous lifecycle and AgentTrace's event store are not reached.
 
+## Local workbench deployment architecture
+
+The workbench's normal consumer distribution is local binary deployment, not package installation. The deployment manager is explicitly invoked from a workbench source checkout; the product CLIs are not deployment managers and never discover, install or restart for newer releases.
+
+```text
+configured source checkout (clean committed Git revision)
+  -> SDK publish (framework-dependent native apphosts; one directory per tool)
+  -> private staging under WORKBENCH_HOME
+  -> complete immutable deployments/<id>/ (relative-path manifest, compiled provenance)
+  -> explicit activation (atomic active.json pointer)
+configured bin/ native launchers
+  -> validated WORKBENCH_REVISION override, otherwise active.json
+  -> absolute selected product apphost
+```
+
+The existing common tool registry is the source of product project identities for both deployment and optional release. All tools publish from one source commit; never mix independently resolved tool revisions or overwrite files of a completed deployment. A deployment ID includes full source SHA and a unique suffix, not a semantic version increment. A manifest records ID, source commit, version, schema and relative executable locations. Build-info embeds the same provenance in each product; it is not inferred from PATH or an environment label. Do not include machine-specific paths in the manifest or build-info.
+
+Installation ownership is anchored to the configured local root. The root is initialized explicitly; unrelated roots, reparse redirections, overlap and path traversal are rejected. The stable native launchers in bin dispatch by their executable names, validate the selected complete deployment, launch the absolute corresponding apphost without a shell or additional PATH resolution, inherit cwd, environment and streams, wait in the foreground and return its exit code. They contain no product policy. Missing/invalid state produces stderr diagnostics and nonzero exit; no fallback to another binary or source build. An explicit configured root mismatch also fails. Normal execution never writes deployment state.
+
+Activation is serialized and atomically publishes a pointer only after validating the complete candidate. Running commands retain their chosen revision. Session overrides are process-local and inherited only by children; a pinned session does not follow later activation. No automatic cleanup, restart, polling, fetch or activation on merge. Failure leaves an earlier complete default usable; rollback selects a previous complete revision. A separate hotfix worktree publishes a candidate without mutating the shared default. The operator owns explicit activation; planner owns material semantics.
+
+The release infrastructure below is an optional additional distribution path, not a prerequisite for local deployments. It retains explicit package qualification and publication, with the same no-self-update rule in the resulting binaries.
+
 ## Workbench release architecture
 
 ```text
