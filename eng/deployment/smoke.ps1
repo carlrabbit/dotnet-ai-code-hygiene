@@ -106,6 +106,8 @@ try {
     New-Item -ItemType Directory -Path $consumer -Force | Out-Null
     New-Item -ItemType Directory -Path $stale -Force | Out-Null
     $env:WORKBENCH_HOME = $installation
+    # Process-local only: the configured bin directory is placed first for this smoke process and its children, as a shell would after eng/use.ps1.
+    $env:PATH = "$bin;$savedPath"
     Remove-Item Env:\WORKBENCH_REVISION -ErrorAction SilentlyContinue
 
     Write-SmokeLine "Platform: $([Environment]::OSVersion.VersionString); PowerShell $($PSVersionTable.PSVersion); $((& dotnet --version) | Select-Object -First 1) SDK"
@@ -181,7 +183,7 @@ try {
 
     Invoke-SmokeStep 'status: healthy selection and no PATH conflict for the configured bin' {
         $run = Invoke-SmokeChild -FilePath $pwsh -Arguments @('-NoProfile', '-File', $statusScript)
-        Assert-Smoke ($run.ExitCode -eq 0) "status exited $($run.ExitCode): $($run.Stdout.Trim())"
+        Assert-Smoke ($run.ExitCode -eq 0) "status exited $($run.ExitCode): $($run.Stdout.Trim()) $($run.Stderr.Trim())"
         Assert-Smoke ($run.Stdout -match 'Status: healthy') 'status did not report healthy'
         'status healthy'
     }
@@ -249,20 +251,21 @@ try {
             Start-Process -FilePath $pwsh -ArgumentList @('-NoProfile', '-Command', $command) -PassThru -WindowStyle Hidden
         }
         $pointer = Join-Path $installation 'active.json'
-        $observations = 0; $torn = 0
+        $observations = 0; $torn = 0; $transient = 0
         while (@($writers | Where-Object { -not $_.HasExited }).Count -gt 0) {
             try {
-                $json = [IO.File]::ReadAllText($pointer)
-                $parsed = $json | ConvertFrom-Json
+                $parsed = [IO.File]::ReadAllText($pointer) | ConvertFrom-Json
                 if ($parsed.deploymentId -notin @($script:deployA, $script:deployB)) { $torn++ }
                 $observations++
-            } catch { $torn++ }
+            }
+            catch [IO.IOException] { $transient++ }
+            catch { $torn++ }
         }
         $writerCodes = @($writers | ForEach-Object { $_.ExitCode })
         Assert-Smoke ($torn -eq 0) "$torn readers observed a torn or unrecognized pointer"
         Assert-Smoke (@($writerCodes | Where-Object { $_ -ne 0 }).Count -eq 0) "concurrent activation exited $($writerCodes -join ',')"
         $null = Invoke-SmokeChild -FilePath $pwsh -Arguments @('-NoProfile', '-File', $activateScript, '-Revision', $script:deployA)
-        "$observations reads during concurrent writers; no torn pointer"
+        "$observations readable reads and $transient transient sharing collisions during concurrent writers; no torn pointer"
     }
 
     Invoke-SmokeStep 'configuration: refused without WORKBENCH_HOME, with a relative path, an unrelated root, or a source overlap' {
