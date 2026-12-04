@@ -21,7 +21,6 @@
 | DOC-01 | Document initial setup, routine use, activation, session pinning, rollback, migration and diagnosis in user-facing README and engineering/architecture/spec authority. | superseded | A1: replaced by DOC-01.1; planner authored target documentation. |
 | DOC-02 | Expose the local deployment/hotfix workflow through CLI help and embedded skills; record the separate-PR and authority boundaries in project planning guidance. | superseded | A1: replaced by DOC-02.1; no duplicated workflow in tool skills. |
 | VAL-01 | Deliver focused regression and real disposable Windows deployment/dispatch evidence, including stale-tool collision and isolation, without full release or real consumer mutation. | pending | |
-
 | DOC-01.1 | Integrate and factually reconcile planner-authored README, engineering/architecture/spec workflow; remove the planning-only notice at completion, update README validation expectations, and verify examples against delivered commands. | pending | A1 |
 | DOC-02.1 | Integrate the planner-authored concise CLI help pointer and build-info/profile-update descriptions from AGENT-HELP; preserve tool-specific skills without duplicating deployment workflow, and reconcile any obsolete usage text if discovered. | pending | A1 |
 
