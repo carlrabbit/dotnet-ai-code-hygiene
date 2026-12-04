@@ -192,33 +192,37 @@ function Assert-WorkbenchBuildInfo {
     if ($Info.sourceState -cne 'clean') { throw "Build information for '$Key' does not verify a clean source state." }
 }
 
-function Install-WorkbenchLauncher {
-    <# The native entrypoints are installed once; a later deployment must match the installed launcher byte-for-byte. #>
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $LauncherStaging)
+function Get-WorkbenchLauncherState {
+    <#
+    Protocol-1 launcher compatibility (A2): the ownership marker's schemaVersion and owner plus the presence of the expected
+    installed launcher files. Returns 'fresh' (no launcher yet) or 'compatible' (reuse unchanged, no publish, no hash comparison).
+    Anything partial or unsupported stops deployment with a repair or new-root instruction.
+    #>
+    param([Parameter(Mandatory)][string] $Root)
     $bin = Join-Path $Root 'bin'
-    $sources = @{}
-    foreach ($file in $script:LauncherFiles) { $sources[$file] = Join-Path $LauncherStaging $file }
+    $expected = @($script:LauncherFiles) + @($script:Entrypoints.Values)
+    $present = @($expected | Where-Object { Test-Path -LiteralPath (Join-Path $bin $_) -PathType Leaf })
+    if ($present.Count -eq 0) { return 'fresh' }
+    if ($present.Count -ne $expected.Count) {
+        throw 'The configured bin directory holds an incomplete launcher. Repair the bin directory, or reinitialize in a new WORKBENCH_HOME; nothing was changed.'
+    }
+    $owner = Get-Content -LiteralPath (Join-Path $Root $script:MarkerFileName) -Raw | ConvertFrom-Json
+    if ($owner.schemaVersion -ne $script:SchemaVersion -or $owner.owner -cne 'DotNetAiWorkbench') {
+        throw 'The installed launcher uses an unsupported protocol for this checkout. Reinitialize in a new WORKBENCH_HOME; nothing was changed.'
+    }
+    'compatible'
+}
+
+function Install-WorkbenchLauncher {
+    <# Installs the launcher once for a fresh root. A compatible existing launcher is reused unchanged and never republished. #>
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $LauncherStaging, [Parameter(Mandatory)][string] $State)
+    if ($State -eq 'compatible') { return 'already-installed' }
+    $bin = Join-Path $Root 'bin'
     $apphostSource = Join-Path $LauncherStaging $script:LauncherApphost
     if (-not (Test-Path -LiteralPath $apphostSource -PathType Leaf)) { throw 'The launcher build did not produce its apphost.' }
-    $installed = @($script:LauncherFiles | ForEach-Object { Join-Path $bin $_ }) + @($script:Entrypoints.Values | ForEach-Object { Join-Path $bin $_ })
-    $present = @($installed | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-    if ($present.Count -eq 0) {
-        foreach ($file in $script:LauncherFiles) { Copy-Item -LiteralPath $sources[$file] -Destination (Join-Path $bin $file) }
-        foreach ($entry in $script:Entrypoints.Values) { Copy-Item -LiteralPath $apphostSource -Destination (Join-Path $bin $entry) }
-        return 'installed'
-    }
-    if ($present.Count -ne $installed.Count) {
-        throw 'The configured bin directory holds an incomplete launcher. Repair it explicitly; deploy will not overwrite a partial launcher.'
-    }
-    foreach ($file in $script:LauncherFiles) {
-        if ((Get-FileHash -LiteralPath (Join-Path $bin $file) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $sources[$file] -Algorithm SHA256).Hash) {
-            throw 'The installed launcher differs from this checkout. The launcher protocol is fixed for M0038; a change requires separately authorized offline maintenance.'
-        }
-    }
-    if ((Get-FileHash -LiteralPath (Join-Path $bin $script:Entrypoints['hygiene']) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $apphostSource -Algorithm SHA256).Hash) {
-        throw 'The installed launcher entrypoints differ from this checkout. The launcher protocol is fixed for M0038; a change requires separately authorized offline maintenance.'
-    }
-    'already-installed'
+    foreach ($file in $script:LauncherFiles) { Copy-Item -LiteralPath (Join-Path $LauncherStaging $file) -Destination (Join-Path $bin $file) }
+    foreach ($entry in $script:Entrypoints.Values) { Copy-Item -LiteralPath $apphostSource -Destination (Join-Path $bin $entry) }
+    'installed'
 }
 
 function New-WorkbenchManifest {
@@ -254,6 +258,7 @@ function Invoke-WorkbenchDeploy {
     $launcherStaging = "$staging.launcher"
     $finalDirectory = Join-Path $root (Join-Path 'deployments' $deploymentId)
     if ((Test-Path -LiteralPath $staging) -or (Test-Path -LiteralPath $finalDirectory)) { throw 'The generated deployment ID collided with an existing directory; nothing was built.' }
+    $launcherState = Get-WorkbenchLauncherState -Root $root
 
     try
     {
@@ -265,8 +270,10 @@ function Invoke-WorkbenchDeploy {
             $apphosts[$product.Key] = Publish-WorkbenchProduct -SourceRoot $SourceRoot -Product $product -OutputDirectory $outputDirectory -DeploymentId $deploymentId -Sha $sha
         }
         $launcherOutput = Join-Path $launcherStaging 'launcher'
-        New-Item -ItemType Directory -Path $launcherOutput -Force | Out-Null
-        Invoke-WorkbenchNative -FilePath 'dotnet' -Arguments @('publish', (Join-Path $SourceRoot $script:LauncherProject), '-c', 'Release', '-r', $script:RuntimeIdentifier, '--self-contained', 'false', '-o', $launcherOutput, '--nologo') -Description 'Publishing the launcher' | Out-Null
+        if ($launcherState -eq 'fresh') {
+            New-Item -ItemType Directory -Path $launcherOutput -Force | Out-Null
+            Invoke-WorkbenchNative -FilePath 'dotnet' -Arguments @('publish', (Join-Path $SourceRoot $script:LauncherProject), '-c', 'Release', '-r', $script:RuntimeIdentifier, '--self-contained', 'false', '-o', $launcherOutput, '--nologo') -Description 'Publishing the launcher' | Out-Null
+        }
 
         # The source must still be exactly the verified commit after the build; a build may not change tracked or untracked source.
         $after = Get-WorkbenchSourceIdentity -SourceRoot $SourceRoot
@@ -282,7 +289,7 @@ function Invoke-WorkbenchDeploy {
         if (@($versions | Select-Object -Unique).Count -ne 1) { throw 'The three product builds report different versions; nothing was published.' }
         $version = $versions[0]
 
-        $launcherState = Install-WorkbenchLauncher -Root $root -LauncherStaging $launcherOutput
+        $launcherState = Install-WorkbenchLauncher -Root $root -LauncherStaging $launcherOutput -State $launcherState
 
         $manifest = New-WorkbenchManifest -DeploymentId $deploymentId -Sha $sha -Version $version
         Write-WorkbenchUtf8 -Path (Join-Path $staging $script:ManifestFileName) -Text (ConvertTo-Json -InputObject $manifest -Depth 6)

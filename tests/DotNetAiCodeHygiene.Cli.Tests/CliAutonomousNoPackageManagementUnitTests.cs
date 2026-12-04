@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiCodeHygiene.Core.Tests;
 using TUnit.Core;
@@ -36,7 +37,11 @@ public sealed class CliAutonomousNoPackageManagementUnitTests
 
         ProcessResult result = await workspace.RunWith(dependencies, "--output", "json");
 
-        // The lifecycle itself is judged by its ordinary contract; this test asserts only the absence of package operations.
+        // The ordinary successful branch of the accepted-baseline lifecycle: parsed JSON, the gate lifecycle and no update state.
+        await Assert.That(result.ExitCode).IsEqualTo(0);
+        using JsonDocument report = JsonDocument.Parse(result.StandardOutput);
+        await Assert.That(report.RootElement.GetProperty("lifecycle").GetString()).IsEqualTo("gate");
+        await Assert.That(report.RootElement.TryGetProperty("releaseUpdate", out _)).IsFalse();
         await Assert.That(result.StandardOutput + result.StandardError).DoesNotContain("releaseUpdate");
         await Assert.That(dotNetInvocations.Where(arguments => arguments.Length > 0 && arguments[0] == "tool")).IsEmpty();
         await Assert.That(dotNetInvocations.Where(arguments => arguments.Contains("--tool-path") || arguments.Contains("--global") || arguments.Contains("--local"))).IsEmpty();
