@@ -2,7 +2,7 @@
 
 This repository keeps the historical GitHub name `carlrabbit/dotnet-ai-code-hygiene` and builds the `DotNetAiWorkbench.slnx` monorepo. The workbench provides three commands: `dotnet autoformat` (mechanical C# formatting), `dotnet hygiene` (transitional semantic review and repository lifecycle), and `agenttrace` (local event recording). Hygiene delegates formatting to Autoformat. The three tools share one workbench version. Supported development environments use Windows 11, PowerShell, Git and the .NET 11 SDK.
 
-The normal distribution mechanism is a local deployment from committed source. NuGet packages are an optional, explicitly prepared distribution channel; the tools never discover or install updates to themselves.
+The normal distribution mechanism is a local deployment from committed source. NuGet packages are the fallback distribution mechanism and the intended route for a proper public release; preparation is explicit; the tools never discover or install updates to themselves.
 
 ## Local workbench setup
 
@@ -15,7 +15,7 @@ $env:WORKBENCH_SOURCE = '<absolute path to workbench checkout>'
 $env:WORKBENCH_HOME = '<absolute path to local installation root>'
 ```
 
-Set these two variables in your user environment if they should persist across shells. The installation root must be absent, empty, or already owned by the workbench. Use a normal local directory, not a network share or redirected junction. No administrative install is needed. The workbench never changes your persistent environment or PATH.
+Set these two variables in your user environment if they should persist across shells. The installation root must be absent, empty, or already owned by the workbench. Use a normal local directory, not a network share or redirected junction. No administrative install is needed. This is a trusted local developer installation, not a tamper-resistant package manager. Choose and maintain the root yourself; the workbench never changes your persistent environment or PATH.
 
 From a clean committed source checkout, build and explicitly activate the first deployment:
 
@@ -58,7 +58,7 @@ Update the workbench source checkout deliberately through the normal Git workflo
 & (Join-Path $env:WORKBENCH_SOURCE 'eng/activate.ps1') -Revision '<candidate deployment ID>'
 ```
 
-The deploy command returns a new deployment ID. The default does not change until activation. `-Activate` on deploy combines these two explicit steps. Activation is an operator decision; it does not change already-pinned sessions or running processes. To roll back, run the same activate command with a previous complete deployment ID. A failed build or activation leaves the previous default unchanged. Old deployments are not automatically deleted.
+The deploy command returns a new deployment ID. The default does not change until activation. `-Activate` on deploy combines these two explicit steps. Activation is an operator decision; it does not change already-pinned sessions or running processes. To roll back, run the same activate command with a previous complete deployment ID. A failed build or activation leaves the previous default unchanged. Old deployments are not automatically deleted. Activate serially as the operator. Compatible installed launchers are reused unchanged across source checkouts and hotfix deployments; they are not rebuilt on ordinary deploys.
 
 ### Fix a workbench defect during a consumer milestone
 
