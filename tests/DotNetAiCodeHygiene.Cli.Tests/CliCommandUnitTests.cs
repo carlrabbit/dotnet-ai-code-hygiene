@@ -82,11 +82,32 @@ public sealed class CliCommandUnitTests
         {
             CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "--version");
 
-            string expected = typeof(ReleaseVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
-            await Assert.That(ReleaseVersion.TryParse(expected, out _)).IsTrue();
+            string expected = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+            await Assert.That(expected).Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$");
             await Assert.That(result.ExitCode).IsEqualTo(0);
             await Assert.That(result.StandardOutput.Trim()).IsEqualTo(expected);
             await Assert.That(result.StandardError).IsEmpty();
+        }
+        finally { Delete(repo); }
+    }
+
+    [Test]
+    public async Task BuildInfoIsJsonOnlyAndReportsOrdinaryBuildWithoutInventedIdentity()
+    {
+        string repo = NewRepository();
+        try
+        {
+            CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "--build-info");
+
+            string scalar = typeof(HygieneCommandLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+            await Assert.That(result.StandardError).IsEmpty();
+            using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
+            await Assert.That(document.RootElement.GetProperty("tool").GetString()).IsEqualTo("hygiene");
+            await Assert.That(document.RootElement.GetProperty("version").GetString()).IsEqualTo(scalar);
+            await Assert.That(document.RootElement.GetProperty("deploymentId").ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(document.RootElement.GetProperty("sourceRevision").ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(document.RootElement.GetProperty("sourceState").GetString()).IsEqualTo("unknown");
         }
         finally { Delete(repo); }
     }
@@ -176,8 +197,7 @@ public sealed class CliCommandUnitTests
         string repo = NewRepository();
         try
         {
-            var invocation = new CliInvocation(TextWriter.Null, TextWriter.Null, repo, ControlledDependencies.UnbornCleanRepository(),
-                new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase));
+            var invocation = new CliInvocation(TextWriter.Null, TextWriter.Null, repo, ControlledDependencies.UnbornCleanRepository());
             int exitCode = new HygieneCommandLine(invocation).Run(() => throw new InvalidOperationException("synthetic internal failure"));
 
             await Assert.That(exitCode).IsEqualTo(1);
@@ -190,18 +210,12 @@ public sealed class CliCommandUnitTests
     {
         using var standardOutput = new StringWriter();
         using var standardError = new StringWriter();
-        CliInvocation host = CliInvocation.Host();
-        var variables = new Dictionary<string, string?>(host.Variables, StringComparer.OrdinalIgnoreCase)
-        {
-            ["DOTNET_HYGIENE_SKIP_UPDATE"] = "1",
-        };
-        CliInvocation invocation = host with
+        CliInvocation invocation = CliInvocation.Host() with
         {
             Out = standardOutput,
             Error = standardError,
             WorkingDirectory = workingDirectory,
             Dependencies = dependencies,
-            Variables = variables,
         };
         int exitCode = await HygieneCommandLine.InvokeAsync(arguments, invocation);
         return new CommandOutcome(exitCode, standardOutput.ToString(), standardError.ToString());

@@ -70,15 +70,12 @@ public sealed class CliNormalizationInteropTests
     {
         using var standardOutput = new StringWriter();
         using var standardError = new StringWriter();
-        CliInvocation host = CliInvocation.Host();
-        var variables = new Dictionary<string, string?>(host.Variables, StringComparer.OrdinalIgnoreCase) { ["DOTNET_HYGIENE_SKIP_UPDATE"] = "1" };
-        CliInvocation invocation = host with
+        CliInvocation invocation = CliInvocation.Host() with
         {
             Out = standardOutput,
             Error = standardError,
             WorkingDirectory = repo,
             Dependencies = HygieneDependencies.Production,
-            Variables = variables,
         };
         int exitCode = await HygieneCommandLine.InvokeAsync(arguments, invocation);
         return new Invocation(exitCode, standardOutput.ToString(), standardError.ToString());

@@ -2,12 +2,15 @@ using System.CommandLine;
 using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.BuildInfo;
 using DotNetAiWorkbench.Autoformat.Core;
 
-var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
+var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.\n" + BuildInformation.HelpPointer);
 var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
+var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
+root.Options.Add(buildInfo);
 var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
@@ -28,11 +31,12 @@ var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip th
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);
-root.SetAction(parse => Run(() => parse.GetValue(version) ? ShowVersion() : Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text")));
+root.SetAction(parse => Run(() => parse.GetValue(buildInfo) ? ShowBuildInfo() : parse.GetValue(version) ? ShowVersion() : Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text")));
 root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat")));
 return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
+static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("autoformat", Assembly.GetExecutingAssembly())); return 0; }
 static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
 static int Render(string mode, string[] paths, bool noRestore, string output)
 {

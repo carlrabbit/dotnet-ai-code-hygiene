@@ -74,7 +74,6 @@ public sealed class GateTests
         {
             start.ArgumentList.Add(argument);
         }
-        start.Environment["DOTNET_HYGIENE_SKIP_UPDATE"] = "1";
 
         using Process process = Process.Start(start)!;
         Task<string> output = process.StandardOutput.ReadToEndAsync();

@@ -18,4 +18,5 @@
     <EmbeddedResource Include="Skill\SKILL.md" LogicalName="dotnet-hygiene.SKILL.md" />
   </ItemGroup>
   <Import Project="..\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
+  <Import Project="..\DotNetAiWorkbench.BuildInfo\DotNetAiWorkbench.BuildInfo.projitems" Label="Shared" />
 </Project>

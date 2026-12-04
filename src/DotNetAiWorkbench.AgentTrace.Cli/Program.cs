@@ -3,11 +3,14 @@ using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.AgentTrace;
+using DotNetAiWorkbench.BuildInfo;
 
-var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.");
+var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.\n" + BuildInformation.HelpPointer);
 var version = new Option<bool>("--version") { Description = "Show AgentTrace version." };
+var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
 root.Options.Add(version);
-root.SetAction(parse => parse.GetValue(version) ? ShowVersion() : 0);
+root.Options.Add(buildInfo);
+root.SetAction(parse => parse.GetValue(buildInfo) ? ShowBuildInfo() : parse.GetValue(version) ? ShowVersion() : 0);
 
 Option<string> Session() => new("--session") { Required = true, Description = "Caller-selected session key." };
 Option<string?> Actor() => new("--actor") { Description = "Optional caller-selected actor key." };
@@ -102,6 +105,7 @@ root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedR
 return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
+static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly())); return 0; }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)

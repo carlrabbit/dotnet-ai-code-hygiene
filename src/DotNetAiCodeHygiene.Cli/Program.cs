@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.BuildInfo;
 
 namespace DotNetAiCodeHygiene.Cli;
 
@@ -24,11 +25,11 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
 
     internal static Task<int> InvokeAsync(string[] args, CliInvocation invocation) => new HygieneCommandLine(invocation).RunAsync(args);
 
-    private sealed class VersionAction(Func<string> version, TextWriter output) : SynchronousCommandLineAction
+    private sealed class TextOutputAction(Func<string> text, TextWriter output) : SynchronousCommandLineAction
     {
         public override int Invoke(ParseResult parseResult)
         {
-            output.WriteLine(version());
+            output.WriteLine(text());
             return 0;
         }
     }
@@ -48,13 +49,17 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
     }
     private RootCommand Build()
     {
-        var root = new RootCommand("Deterministic .NET hygiene, formatting, and normalization tools.");
+        var root = new RootCommand("Deterministic .NET hygiene, formatting, and normalization tools.\n" + BuildInformation.HelpPointer);
         // The product version is reported by the product assembly, not the entry assembly of the host process.
         if (!root.Options.OfType<VersionOption>().Any()) { root.Options.Add(new VersionOption("--version")); }
         foreach (VersionOption version in root.Options.OfType<VersionOption>())
         {
-            version.Action = new VersionAction(() => ToolVersion, Out);
+            version.Action = new TextOutputAction(() => ToolVersion, Out);
         }
+        // Read-only provenance: an action option, so it never reaches the mutating default lifecycle action.
+        var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
+        buildInfo.Action = new TextOutputAction(() => BuildInformation.Json("hygiene", typeof(Program).Assembly), Out);
+        root.Options.Add(buildInfo);
         var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
         root.Options.Add(output);
         var yoloAll = new Option<bool>("--yolo-all") { Description = "Start an explicitly authorized exhaustive read-only audit." };
@@ -109,7 +114,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         root.Subcommands.Add(baseline);
         foreach (string name in new[] { "bootstrap", "update" })
         {
-            var profile = new Command(name, name == "bootstrap" ? "Install the supported dotnet-11 hygiene profile." : "Reconcile the installed hygiene profile.");
+            var profile = new Command(name, name == "bootstrap" ? "Install the supported dotnet-11 hygiene profile." : "Reconcile the repository hygiene profile; it does not update the workbench executable.");
             var profileOutput = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
             profile.Options.Add(profileOutput);
             profile.SetAction(parse => Run(() => name == "bootstrap"
@@ -299,130 +304,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
     private sealed record FormatObservation(string Project, string Status, string Output, IReadOnlyList<string> ChangedPaths);
     private sealed record WorkOrderItem(string RuleId, int RuleVersion, string BatchHandle, string ItemId, int Line, string Symbol, string Summary, string Declaration, IReadOnlyList<ReviewQuestion> Questions, ReviewEscalation Escalation, IReadOnlyList<ReviewOccurrence>? Occurrences = null, int? OccurrencePopulationCount = null, int? OccurrencesRemainingCount = null, string? ContextStatus = null, string? ObservedSignal = null, string? LegitimateCase = null, ReviewAnchor? PrimaryAnchor = null, IReadOnlyList<ReviewAnchor>? RelatedAnchors = null, IReadOnlyList<ReviewEvidenceExcerpt>? Evidence = null, IReadOnlyList<string>? MissingEvidence = null);
     private sealed record WorkOrderFile(string Path, string CurrentContentSha256, IReadOnlyList<WorkOrderItem> Items);
-    private sealed record AutonomousUpdateResult(int ExitCode, object? RevalidatedLifecycle, string Message, bool Handoff = false);
-    private object? releaseUpdateState;
     private string ToolVersion => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
-
-    private AutonomousUpdateResult TryUpdateInstalledTool()
-    {
-        const string packageId = "DotNetAiCodeHygiene.Tool";
-        string root = Engine().Root;
-        string invocationDirectory = invocation.WorkingDirectory;
-        string currentVersion = ToolVersion;
-        if (ReleaseVersion.TryParse(currentVersion, out ReleaseVersion? running) && running.IsPrerelease)
-        {
-            releaseUpdateState = new { status = "preview-installation", currentVersion, feedPolicy = "automatic discovery is stable-only; no channel switch or downgrade is attempted", action = "This preview installation is never replaced automatically. Install a stable release explicitly with the documented dotnet tool update command using the same scope and NuGet configuration." };
-            return new(0, null, "Preview installation; automatic release replacement is disabled.");
-        }
-        string tempRoot = Path.Combine(Path.GetTempPath(), "dotnet-hygiene-update-" + Guid.NewGuid().ToString("N"));
-        string stage = Path.Combine(tempRoot, "stage");
-        string cache = Path.Combine(tempRoot, "packages");
-        string cliHome = Path.Combine(tempRoot, "cli-home");
-        bool handoffStarted = false;
-        try
-        {
-            Directory.CreateDirectory(stage);
-            var isolatedEnvironment = new Dictionary<string, string?> { ["NUGET_PACKAGES"] = cache, ["DOTNET_CLI_HOME"] = cliHome };
-            (int installCode, string installOut, string installErr) = RunDotNet(root, isolatedEnvironment, "tool", "install", packageId, "--tool-path", stage, "--verbosity", "quiet");
-            if (installCode != 0)
-            {
-                releaseUpdateState = new { status = "unavailable", currentVersion, detail = JoinOutput(installOut, installErr), action = "The configured NuGet sources did not provide a stable package for release discovery. Continue with this compatible installation or use the documented dotnet tool update command when online." };
-                return new(0, null, "Release discovery was unavailable; continuing with the compatible installed tool.");
-            }
-            (int listCode, string installedList, string listError) = RunDotNet(root, isolatedEnvironment, "tool", "list", "--tool-path", stage, "--format", "json");
-            string? stagedVersion = null;
-            if (listCode == 0)
-            {
-                using JsonDocument list = JsonDocument.Parse(installedList);
-                if (list.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
-                {
-                    stagedVersion = data.EnumerateArray().Where(item => item.TryGetProperty("packageId", out JsonElement id) && string.Equals(id.GetString(), packageId, StringComparison.OrdinalIgnoreCase))
-                        .Select(item => item.GetProperty("version").GetString()).FirstOrDefault();
-                }
-            }
-            if (!ReleaseVersion.TryParse(stagedVersion, out ReleaseVersion? candidate) || !ReleaseVersion.TryParse(currentVersion, out ReleaseVersion? installed))
-            {
-                releaseUpdateState = new { status = "incompatible", currentVersion, detail = JoinOutput(installedList, listError, installOut, installErr), action = "Resolve the installed or staged package version before an automatic update can be applied." };
-                return new(0, null, "Release discovery returned an invalid package version; continuing with the current installation.");
-            }
-            ReleaseUpdateDecision decision = ReleaseUpdatePolicy.Decide(installed, candidate);
-            if (decision != ReleaseUpdateDecision.StableUpdateAvailable)
-            {
-                const string stableOnly = "configured NuGet sources; stable packages only";
-                if (decision == ReleaseUpdateDecision.NewerThanConfiguredStable)
-                {
-                    releaseUpdateState = new { status = "newer-than-configured-stable", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly, action = "This installation is newer than the latest stable package visible in configured sources; no downgrade was attempted." };
-                    return new(0, null, "This installation is newer than the visible stable release.");
-                }
-                if (decision == ReleaseUpdateDecision.PrereleaseCandidateIgnored)
-                {
-                    releaseUpdateState = new { status = "prerelease-candidate-ignored", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly, action = "Discovery returned a prerelease package, which is never an automatic stable update." };
-                    return new(0, null, "Discovery returned no stable update.");
-                }
-                releaseUpdateState = new { status = "current", currentVersion, latestStableVersion = candidate.ToString(), feedPolicy = stableOnly };
-                return new(0, null, "The installed tool is current.");
-            }
-
-            string dotnetHome = invocation.GetEnvironmentVariable("DOTNET_CLI_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            ToolInstallationScope scope = ToolInstallationScope.Resolve(invocationDirectory, packageId, installed.ToString(), Environment.ProcessPath, typeof(Program).Assembly.Location, dotnetHome);
-            if (!scope.IsResolved)
-            {
-                releaseUpdateState = new { status = "update-available", currentVersion, latestStableVersion = candidate.ToString(), action = "A stable update is available, but the installation scope could not be identified safely. Run dotnet tool update DotNetAiCodeHygiene.Tool using the same scope and NuGet configuration used for installation, then restart and rerun dotnet hygiene." };
-                return new(0, null, "A release is available, but the tool could not identify its install scope; follow the update instruction.");
-            }
-
-            string requestPath = Path.Combine(tempRoot, "update-request.json");
-            string helperPath = Path.Combine(tempRoot, "update-after-exit.ps1");
-            var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = installed.ToString() };
-            File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
-            File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
-            invocation.Dependencies.StartDetached(invocationDirectory, "-NoProfile", "-NonInteractive", "-File", helperPath, requestPath);
-            handoffStarted = true;
-            return new(0, null, "A stable release is available. The updater will wait for this process to exit, update the tool, restart it, and revalidate the lifecycle.", Handoff: true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or EnvironmentException or InvalidOperationException or JsonException or FormatException)
-        {
-            releaseUpdateState = new { status = "unavailable", currentVersion, detail = error.Message, action = "Continue with the compatible installed tool and retry release discovery when the configured NuGet sources are available." };
-            return new(0, null, "Release discovery was unavailable; continuing with the installed tool.");
-        }
-        finally
-        {
-            if (!handoffStarted) { try { if (Directory.Exists(tempRoot)) { Directory.Delete(tempRoot, true); } } catch (IOException) { } }
-        }
-    }
-
-    private string JoinOutput(params string[] values) => string.Join(Environment.NewLine, values.Where(value => !string.IsNullOrWhiteSpace(value))).Trim();
-
-    private const string UpdateHelperScript = @"
-param([Parameter(Mandatory=$true)][string]$RequestPath)
-$ErrorActionPreference = 'Stop'
-$request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
-while (Get-Process -Id $request.parentProcessId -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 100 }
-$updateArgs = @('tool', 'update', $request.packageId)
-if ($request.manifest) { $updateArgs += @('--local', '--tool-manifest', $request.manifest) }
-else { $updateArgs += @('--tool-path', $request.installPath) }
-$updateArgs += @('--version', $request.version, '--verbosity', 'quiet')
-$updateOutput = (& dotnet @updateArgs 2>&1 | Out-String).Trim()
-$updateCode = $LASTEXITCODE
-$updateInfo = @{ status = 'update-failed'; previousVersion = $request.previousVersion; latestStableVersion = $request.version; detail = $updateOutput; action = 'Resolve the configured feed or installation-scope issue, then rerun dotnet hygiene.' }
-if ($updateCode -eq 0) {
-  $env:DOTNET_HYGIENE_SKIP_UPDATE = '1'
-  if ($request.manifest) { Set-Location -LiteralPath $request.invocationDirectory; $childOutput = (& dotnet hygiene --output json 2>&1 | Out-String).Trim() }
-  else { $childOutput = (& $request.shim --output json 2>&1 | Out-String).Trim() }
-  $childCode = $LASTEXITCODE
-  try {
-    $result = $childOutput | ConvertFrom-Json
-    $updateInfo = @{ status = $(if ($childCode -eq 0) { 'updated-and-revalidated' } else { 'revalidation-failed' }); previousVersion = $request.previousVersion; installedVersion = $request.version; revalidatedStatus = $result.status; updateOutput = $updateOutput }
-    $result | Add-Member -NotePropertyName releaseUpdate -NotePropertyValue $updateInfo -Force
-    $result | ConvertTo-Json -Depth 64 -Compress
-  } catch {
-    @{ schemaVersion = 1; status = 'incomplete'; lifecycle = 'release-update'; action = 'The installed tool restarted but returned invalid lifecycle output; inspect the installation and rerun dotnet hygiene.'; releaseUpdate = @{ status = 'revalidation-failed'; previousVersion = $request.previousVersion; installedVersion = $request.version; detail = $childOutput; updateOutput = $updateOutput } } | ConvertTo-Json -Depth 32 -Compress
-  }
-} else {
-  @{ schemaVersion = 1; status = 'incomplete'; lifecycle = 'release-update'; action = 'The update did not complete. Resolve the configured NuGet source or installation state, then rerun dotnet hygiene.'; releaseUpdate = $updateInfo } | ConvertTo-Json -Depth 32 -Compress
-}
-Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction SilentlyContinue
-";
 
     private sealed class AutonomousGitCheckpoint : IDisposable
     {
@@ -451,12 +333,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     private int RunAutonomous(string output)
     {
         if (output is not ("text" or "json")) { throw new ArgumentException("--output must be text or json."); }
-        if (invocation.GetEnvironmentVariable("DOTNET_HYGIENE_SKIP_UPDATE") != "1")
-        {
-            AutonomousUpdateResult update = TryUpdateInstalledTool();
-            if (update.Handoff) { return update.ExitCode; }
-            if (update.RevalidatedLifecycle is not null) { WriteLifecycle(update.RevalidatedLifecycle, output, update.Message); return update.ExitCode; }
-        }
+        // The workbench executable never discovers, installs or restarts itself: the bare command is the project lifecycle only.
         return RunAutonomousLifecycle(output);
     }
 
@@ -779,7 +656,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         if (projects.Length == 0) { return []; }
         return projects.Select(project =>
         {
-            (int exitCode, string stdout, string stderr) = RunDotNet(root, null, "format", project, "whitespace", "--verify-no-changes", "--no-restore");
+            (int exitCode, string stdout, string stderr) = RunDotNet(root, "format", project, "whitespace", "--verify-no-changes", "--no-restore");
             string status = exitCode == 0 ? "clean" : exitCode == 2 ? "drift" : "assessment-unavailable";
             string details = string.Join(Environment.NewLine, new[] { stdout, stderr }.Where(value => !string.IsNullOrWhiteSpace(value)));
             return new FormatObservation(Path.GetRelativePath(root, project).Replace('\\', '/'), status, details.Trim(), []);
@@ -936,13 +813,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         if (output == "json")
         {
-            if (releaseUpdateState is null) { Out.WriteLine(JsonSerializer.Serialize(report, Json)); }
-            else
-            {
-                Dictionary<string, JsonElement> envelope = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(report, Json), Json)!;
-                envelope["releaseUpdate"] = JsonSerializer.SerializeToElement(releaseUpdateState, Json);
-                Out.WriteLine(JsonSerializer.Serialize(envelope, Json));
-            }
+            Out.WriteLine(JsonSerializer.Serialize(report, Json));
         }
         else
         {
@@ -950,7 +821,6 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             JsonElement root = document.RootElement;
             Out.WriteLine($"Status: {GetString(root, "status") ?? "incomplete"}");
             Out.WriteLine(text);
-            if (releaseUpdateState is not null) { Out.WriteLine($"Release update: {JsonSerializer.Serialize(releaseUpdateState, Json)}"); }
             if (GetString(root, "gate") is string gate) { Out.WriteLine($"Gate: {gate}"); }
             if (GetString(root, "action") is string action) { Out.WriteLine($"Next action: {action}"); }
             if (GetString(root, "reportPath") is string path) { Out.WriteLine($"Baseline report: {path}"); }
@@ -998,11 +868,11 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
     }
 
-    private (int ExitCode, string Stdout, string Stderr) RunDotNet(string root, IReadOnlyDictionary<string, string?>? environment, params string[] args)
+    private (int ExitCode, string Stdout, string Stderr) RunDotNet(string root, params string[] args)
     {
         try
         {
-            ExternalCommandResult result = invocation.Dependencies.RunDotNet(root, environment, args);
+            ExternalCommandResult result = invocation.Dependencies.RunDotNet(root, args);
             return (result.ExitCode, result.StandardOutput, result.StandardError);
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
@@ -1062,6 +932,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         Manual diagnostics: dotnet hygiene check [paths...], --changed, --base <ref>, --review-all; dotnet hygiene rules; dotnet hygiene explain; dotnet hygiene format [paths...]; dotnet hygiene normalize [paths...]; dotnet hygiene review expand <batch> [--offset <0,50,...>], dotnet hygiene review handoff <batch> [--offset <0,50,...>] --output json, dotnet hygiene review accept <batch> <item>.... Expansion and handoff return at most 50 obligations per page; JSON includes nextPageOffset. Handoff returns escalation-required and keeps those items outstanding. --changed belongs to read-only semantic check. There is no formatter preview because it duplicates SDK/project execution; use a disposable clean checkout and inspect the Git diff. Format runs SDK whitespace; normalize runs the fixed SDK style diagnostic allowlist and whitespace. --review-all remains bounded.
         Exhaustive audit: dotnet hygiene --yolo-all first asks whether the user explicitly tasked the calling agent. Proceed only with --attest-explicit-task; otherwise stop or pass --deny-explicit-task. A valid supported profile and accepted baseline are required; the audit will not create either. Continue with dotnet hygiene audit next --run <audit-dir>, record only external acceptable/problem/uncertain judgments with dotnet hygiene audit record --run <audit-dir> --file <judgments.json>, then create report.json and report.md with dotnet hygiene audit finish --run <audit-dir>. Problem/uncertain judgments require rationale. The audit is report-only: no source changes, formatting, normalization, normal acceptance, handoff, bootstrap, tool update, or provider call. Reports disclose that source changes during collection are not tracked. Source context stays in the chosen local audit directory.
         The 17 focused architecture, behavior, test, summary-documentation and comment rules share at most ten independently judged rule-subject obligations per normal gate. Changed subjects have priority; at most two slots may go to genuinely context-affected subjects, and unrelated background work is not selected. Explicit paths and --review-all remain within the ten-slot limit. Each selected item includes its fixed question, source-backed signal, legitimate-case boundary, stable anchors and up to eight excerpts/24,000 UTF-8 bytes; missing or truncated context is explicit. Expansion and handoff can inspect larger populations in bounded pages. The nine modernization families retain their separate five-package budget. Modern syntax is preferred; retain an occurrence with a meaningful native pragma for an SDK-suppressible diagnostic or a narrow `// hygiene:retain modernization.<rule-id> -- <reason>` source comment for hygiene-only candidates. Previous local modernization verdicts are not approval and are not migrated. Each independent semantic question is judged on its own evidence; the CLI never decides semantic quality. Acceptance revalidates source identity; changed evidence becomes new work. Visual-block is a contextual review candidate, never an automatic formatting request. Review batches are opportunities, not findings or population certification.
+        Workbench provenance: dotnet hygiene --build-info prints the running tool's JSON identity (tool, version, sourceRevision, deploymentId, sourceState). Workbench updates are explicit operator actions; the tool never updates itself. dotnet hygiene update reconciles the repository profile; it does not update the workbench executable.
         Output: --output text|json. Exit 0 means command execution succeeded; inspect the lifecycle or audit status. An incomplete audit report returns exit 5; exit 2 means invalid invocation, 3 authorization or unusable input/state/safety prerequisite, 4 missing required dependency. Normal review state is under .hygiene/.state; audit checkpoints are separate under .hygiene/audits. The CLI invokes no model/provider. The old bare hygiene command and former CLI shapes have no pre-1.0 compatibility guarantee.
         """;
     private int RenderRewrite(string root, string command, string[] paths, string output)

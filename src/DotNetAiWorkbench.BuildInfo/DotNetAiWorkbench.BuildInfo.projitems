@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Shared source for the read-only build-info surface. Each workbench CLI imports this file. Deploy supplies the
+  WorkbenchDeploymentId, WorkbenchSourceRevision and WorkbenchSourceState MSBuild properties; ordinary builds leave them
+  empty, so the product reports null identity and sourceState 'unknown' rather than an invented revision.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MSBuildAllProjects>$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)BuildInformation.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="WorkbenchDeploymentId" Value="$(WorkbenchDeploymentId)" />
+    <AssemblyMetadata Include="WorkbenchSourceRevision" Value="$(WorkbenchSourceRevision)" />
+    <AssemblyMetadata Include="WorkbenchSourceState" Value="$(WorkbenchSourceState)" />
+  </ItemGroup>
+</Project>
