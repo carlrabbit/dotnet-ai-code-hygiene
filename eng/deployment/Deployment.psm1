@@ -367,7 +367,12 @@ function Set-WorkbenchActiveDeployment {
         $pointer = Join-Path $Root $script:ActiveFileName
         $temporary = Join-Path $Root ("active.$([guid]::NewGuid().ToString('N')).tmp")
         Write-WorkbenchUtf8 -Path $temporary -Text (ConvertTo-Json -InputObject ([ordered]@{ schemaVersion = $script:SchemaVersion; deploymentId = $DeploymentId }) -Compress)
-        [IO.File]::Move($temporary, $pointer, $true)
+        # Readers that hold the pointer open briefly can refuse the replacement; retry under the installation lock.
+        $replaced = $false
+        for ($attempt = 1; $attempt -le 50 -and -not $replaced; $attempt++) {
+            try { [IO.File]::Move($temporary, $pointer, $true); $replaced = $true }
+            catch [IO.IOException] { if ($attempt -eq 50) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue; throw }; Start-Sleep -Milliseconds 100 }
+        }
         $previous
     }
     finally

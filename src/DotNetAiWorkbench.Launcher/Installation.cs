@@ -91,7 +91,10 @@ internal static partial class Installation
         {
             if (File.Exists(pointer))
             {
-                using JsonDocument document = JsonDocument.Parse(File.ReadAllText(pointer));
+                // Delete sharing lets an atomic replacement of the pointer proceed while a launcher reads the current copy.
+                using FileStream stream = new(pointer, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using StreamReader reader = new(stream);
+                using JsonDocument document = JsonDocument.Parse(reader.ReadToEnd());
                 if (document.RootElement.TryGetProperty("schemaVersion", out JsonElement schema) && schema.ValueKind == JsonValueKind.Number && schema.GetInt32() == SchemaVersion
                     && document.RootElement.TryGetProperty("deploymentId", out JsonElement id) && id.ValueKind == JsonValueKind.String)
                 {
