@@ -14,6 +14,8 @@ Do not treat research as a specification. When planning resolves a material choi
 
 ## Current planning context
 
+- [MULTI-LANGUAGE-AUTOFORMAT.md](research/MULTI-LANGUAGE-AUTOFORMAT.md) — Biome integration, mandatory Blazor component separation, preliminary Razor modernization portfolio and parser/formatter research questions (2026-12-05).
+
 - [AI-WORKBENCH-DIRECTION.md](research/AI-WORKBENCH-DIRECTION.md) — 2026-11-21 workbench pivot: independent executable capabilities in one monorepo, opinionated Autoformat, external-agent Autoreview, shared local SQLite index and optional future service; planning intent pending authority promotion.
 - docs/research/PRODUCT-DIRECTION.md — product thesis, design principles, likely evolution, and milestone-selection criteria.
 - docs/research/HUMAN-CONSUMABILITY.md — human-in-the-loop constraints, BORING-code direction, and review/catch-up pressure.
