@@ -3,10 +3,10 @@ using System.Diagnostics;
 namespace DotNetAiWorkbench.Launcher;
 
 /// <summary>
-/// Native entrypoint: resolves the selected complete deployment for this entrypoint name and runs its absolute apphost in
-/// the foreground with the caller's arguments, working directory, environment and standard streams. The exit code of the
+/// Native entrypoint: resolves the selected channel for this entrypoint name, then runs the chosen deployment's absolute apphost
+/// in the foreground with the caller's arguments, working directory, environment and standard streams. The exit code of the
 /// product is returned unchanged. Resolution failures are reported on stderr and exit with <see cref="FailureExitCode"/>;
-/// the launcher never falls back to another binary or source build.
+/// the launcher never falls back to another channel, binary or source build.
 /// </summary>
 internal static class Program
 {
@@ -18,7 +18,7 @@ internal static class Program
         string name = Path.GetFileNameWithoutExtension(Environment.ProcessPath ?? "dotnet-workbench");
         try
         {
-            ProductLaunch launch = Installation.Resolve(Environment.ProcessPath, Environment.GetEnvironmentVariable("WORKBENCH_HOME"), Environment.GetEnvironmentVariable("WORKBENCH_REVISION"));
+            ProductLaunch launch = Installation.Resolve(Environment.ProcessPath, Environment.GetEnvironmentVariable("WORKBENCH_HOME"), Environment.GetEnvironmentVariable("WORKBENCH_DEV"));
             return Forward(launch, args);
         }
         catch (LauncherException error)
@@ -49,5 +49,5 @@ internal static class Program
 /// <summary>A resolution or configuration failure with an actionable, path-free diagnostic for the operator.</summary>
 internal sealed class LauncherException(string message) : Exception(message);
 
-/// <summary>The resolved product for one launch: its key, the complete deployment it came from and its absolute apphost.</summary>
-internal sealed record ProductLaunch(string Product, string DeploymentId, string Selection, string ExecutablePath);
+/// <summary>The resolved product for one launch: its key, the channel and deployment it came from and its absolute apphost.</summary>
+internal sealed record ProductLaunch(string Product, string DeploymentId, string Channel, string ExecutablePath);

@@ -1,12 +1,13 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Read-only report of the local workbench installation: selection, deployments and command-resolution conflicts.
+Read-only report of the local workbench installation: both channels, the effective channel and command-resolution conflicts.
 
 .DESCRIPTION
-Reports the active pointer, the calling process's session override, the effective deployment, the complete deployments
-and the entrypoints that PATH would resolve. It changes nothing and removes nothing. It exits nonzero when the configured
-installation or the effective selection is invalid, or when another command shadows a workbench entrypoint.
+Reports the default and development deployments, the channel that this process's WORKBENCH_DEV selects, and the entrypoints
+that PATH would resolve. A missing development channel is normal unless it is the selected channel; a missing default is an
+error when it is selected. It changes nothing and removes nothing. It exits nonzero when a selected channel is absent or
+invalid, a present channel is invalid, the selector is invalid, or another command shadows a workbench entrypoint.
 #>
 [CmdletBinding()]
 param([switch] $Help)
@@ -14,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 
 if ($Help) {
     Write-Output 'Usage: .\eng\status.ps1'
-    Write-Output 'Read-only: shows active, override, effective and available deployments and PATH or manifest conflicts.'
+    Write-Output 'Read-only: shows the default and development deployments, the effective channel for WORKBENCH_DEV, and PATH or manifest conflicts.'
     return
 }
 
@@ -25,30 +26,47 @@ Write-Output "Installation root: $root"
 try { Assert-WorkbenchOwnedRoot -Root $root; Write-Output 'Ownership marker: valid' }
 catch { Write-Output "Ownership marker: $($_.Exception.Message)"; $problems.Add('ownership') }
 
-$active = $null
-try { $active = Get-WorkbenchActiveDeploymentId -Root $root } catch { $problems.Add($_.Exception.Message) }
-$override = $env:WORKBENCH_REVISION
-Write-Output "Active deployment: $(if ($active) { $active } else { 'none' })"
-Write-Output "Session override: $(if ($override) { $override } else { 'none' })"
-
-$effective = if ($override) { $override } else { $active }
-if ($effective) {
-    try {
-        $manifest = Test-WorkbenchDeployment -Root $root -DeploymentId $effective
-        Write-Output "Effective deployment: $effective (version $($manifest.version), source revision $($manifest.sourceRevision))"
-    } catch {
-        Write-Output "Effective deployment: $effective is not a complete, valid deployment: $($_.Exception.Message)"
-        $problems.Add('effective')
+# Each channel: its selected deployment, or 'absent' (normal for development when unselected), or an invalid pointer or deployment.
+$selectedIds = @{}
+$channelLabels = @{ default = 'Default channel'; development = 'Development channel' }
+foreach ($channel in 'default', 'development') {
+    $label = $channelLabels[$channel]
+    $pointer = Get-WorkbenchPointerFileName -Channel $channel
+    try { $id = Get-WorkbenchChannelDeploymentId -Root $root -Channel $channel }
+    catch {
+        Write-Output "${label} ($pointer): $($_.Exception.Message)"
+        $problems.Add("$channel-pointer")
+        continue
     }
-} else {
-    Write-Output 'Effective deployment: none. Activate a complete deployment with eng/activate.ps1 -Revision <id>.'
-    $problems.Add('no-effective')
+    if ($null -eq $id) { Write-Output "${label} ($pointer): absent"; continue }
+    try {
+        $manifest = Test-WorkbenchDeployment -Root $root -DeploymentId $id
+        $selectedIds[$channel] = $id
+        Write-Output "${label} ($pointer): $id (version $($manifest.version), source revision $($manifest.sourceRevision))"
+    }
+    catch {
+        Write-Output "${label} ($pointer): $id is not a complete, valid deployment: $($_.Exception.Message)"
+        $problems.Add("$channel-deployment")
+    }
 }
 
-Write-Output 'Complete deployments:'
-foreach ($summary in @(Get-WorkbenchDeploymentSummaries -Root $root)) {
-    $marker = if ($summary.DeploymentId -ceq $active) { ' (active)' } else { '' }
-    Write-Output "  $($summary.DeploymentId) version $($summary.Version) source $($summary.SourceRevision)$marker"
+$selector = [Environment]::GetEnvironmentVariable('WORKBENCH_DEV')
+$selectorText = if ([string]::IsNullOrEmpty($selector)) { 'unset' } else { "'$selector'" }
+try {
+    $effective = Get-WorkbenchChannelSelection -Value $selector
+    Write-Output "Selector WORKBENCH_DEV: $selectorText selects the $effective channel."
+    if ($selectedIds.ContainsKey($effective)) {
+        Write-Output "Effective channel: $effective ($($selectedIds[$effective]))"
+    }
+    else {
+        Write-Output "Effective channel: $effective has no valid deployment. Run eng/deploy.ps1$(if ($effective -eq 'development') { ' -Dev' }) from a clean committed checkout, or correct WORKBENCH_DEV."
+        $problems.Add('effective')
+    }
+}
+catch {
+    Write-Output "Selector WORKBENCH_DEV: $selectorText is invalid. $($_.Exception.Message)"
+    Write-Output 'Effective channel: none.'
+    $problems.Add('selector')
 }
 
 $bin = Join-Path $root 'bin'
