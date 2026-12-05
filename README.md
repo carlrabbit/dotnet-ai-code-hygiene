@@ -15,7 +15,7 @@ $env:WORKBENCH_SOURCE = '<absolute path to workbench checkout>'
 $env:WORKBENCH_HOME = '<absolute path to installation root>'
 ```
 
-The root must be absent, empty or owned by the current installation protocol. Set these values in your user environment for independent shells; do not track actual paths. No administrative install is needed. From clean updated main:
+The root must be absent, empty or owned by the current installation protocol. Set these values in your user environment for independent shells; do not track actual paths. No administrative install is needed. On the dedicated development workstation, the operator should also set the user environment variable `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` to prevent SDK first-run initialization in disposable CLI homes from growing the user PATH. Keep any required real global-tool directories configured explicitly. The workbench does not change this persistent setting itself. From clean updated main:
 
 ```powershell
 & (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1')

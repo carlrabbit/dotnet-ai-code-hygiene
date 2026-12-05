@@ -83,9 +83,12 @@ function Install-CandidateTool {
     )
     $previousCache = $env:NUGET_PACKAGES
     $previousHome = $env:DOTNET_CLI_HOME
-    $env:NUGET_PACKAGES = $Workspace.Cache
-    $env:DOTNET_CLI_HOME = $Workspace.Home
+    $previousAddGlobalToolsToPath = $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH
     try {
+        # A fresh CLI home triggers SDK first-run initialization. Suppress persistent user PATH writes.
+        $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+        $env:NUGET_PACKAGES = $Workspace.Cache
+        $env:DOTNET_CLI_HOME = $Workspace.Home
         $install = Invoke-ReleaseProcess -FilePath 'dotnet' -Arguments @('tool', 'install', $PackageId, '--tool-path', $Workspace.Tools, '--configfile', $Workspace.NuGetConfig, '--version', $Version, '--verbosity', 'quiet')
         if ($install.ExitCode -ne 0) { throw "Exact candidate install of $PackageId $Version failed with exit code $($install.ExitCode)." }
         $list = Invoke-ReleaseCommand -Description 'Installed tool listing' -FilePath 'dotnet' -Arguments @('tool', 'list', '--tool-path', $Workspace.Tools, '--format', 'json')
@@ -98,6 +101,7 @@ function Install-CandidateTool {
     finally {
         $env:NUGET_PACKAGES = $previousCache
         $env:DOTNET_CLI_HOME = $previousHome
+        $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = $previousAddGlobalToolsToPath
     }
 }
 
