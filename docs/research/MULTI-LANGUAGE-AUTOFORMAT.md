@@ -1,0 +1,56 @@
+# Multi-language Autoformat and Blazor component normalization
+
+Date: 2026-12-05. Provenance: project discussion following first use of Autoformat in a Blazor/TypeScript project using Bun and Biome. Research, not implementation authority.
+
+## Accepted direction
+- Integrate Biome into Autoformat; Bun is the project's JS toolchain. Develop our own Razor normalization capability rather than depend on the quality of dotnet-format Razor layout alone. Existing formatter implementations are candidates for reuse or architectural reference.
+- Mandatory separation of component markup, C# implementation, CSS and browser-side code into separate files, where present. Canonical example: DocumentEditor.razor, DocumentEditor.razor.cs, DocumentEditor.razor.css, DocumentEditor.razor.ts (or .js). TS must be emitted as browser-loadable JS by the project build; do not assume Bun automatically handles static web asset publication.
+- Opinionated predictable output for agents; prefer native tooling over duplicating mature language processing. User reports earlier dotnet-format Razor support was mediocre; current pinned SDK capability and layout quality remain unverified.
+
+## Biome candidate integration
+One Autoformat command, language-specific pipelines; direct source modification, batched invocation per configuration root, native biome.json policy, shared execution metrics and diagnostic reporting. Evaluate project-local Biome through Bun: bun run biome format --write ., lint --write ., check --write ., and check --write --unsafe . (commands are candidates, not a finalized execution contract). Choose unsafe fixes by rule, not indiscriminately. Cover TS/TSX, JS/JSX, JSON/JSONC, CSS including razor.css; HTML support subject to version verification; no Razor parsing by Biome. Type checking remains separate. Candidate rules: useConst, noExplicitAny, noUnusedImports, noUnusedVariables, useImportType, useOptionalChain, useAsConstAssertion, noInferrableTypes, noUndeclaredDependencies, noPrivateImports. Verify rule names, fix availability and version. GritQL plugins may support custom structural restrictions on DOM access, global state, interop and module boundaries; not a first-slice requirement.
+
+## Preliminary Razor rule portfolio
+IDs illustrative only. Examples express desired patterns, not verified equivalent rewrites.
+
+| ID | Candidate | Example / boundary | Initial treatment |
+|---|---|---|---|
+| RZ001 | Extract component code | @code { private int count; ... } -> matching namespace and partial class in .razor.cs; preserve directives, generics, inheritance and existing partial members | Automatic where equivalent |
+| RZ002 | Extract injection | @inject NavigationManager Navigation -> [Inject] private NavigationManager Navigation { get; set; } = null!; preserve visibility and injection semantics | Conditional fix |
+| RZ003 | Extract inline styles | style="display: flex; gap: 8px;" -> class="editor-toolbar" and isolated CSS | Conditional; specificity, cascade, component vs HTML attributes, dynamic styles |
+| RZ004 | Extract complex inline handlers | @onclick="async () => { ... }" -> @onclick="HandleSaveAsync"; simple argument-binding lambdas may remain | Conditional; captures and event types |
+| RZ005 | Native binding | value + oninput assignment handler -> @bind and @bind:event="oninput" | Conditional |
+| RZ006 | Binding side effects | assign then await SearchAsync -> @bind:after="SearchAsync" | Conditional |
+| RZ007 | Controlled binding | manual input truncation -> @bind:get and @bind:set | Conditional; behavior may deliberately change |
+| RZ008 | Typed callbacks | Func<DocumentId, Task> or untyped EventCallback -> EventCallback<DocumentId> where payload justified | Contract-changing; agent repair |
+| RZ009 | Component binding | SelectedDocument + SelectedDocumentChanged assignment -> @bind-SelectedDocument | Conditional |
+| RZ010 | Stable keys | foreach component -> @key="document.Id" when stable unique identity proven | Diagnostic; never invent identity |
+| RZ011 | Redundant rendering | remove terminal StateHasChanged in framework-dispatched event handler | Conditional; preserve external/intermediate renders |
+| RZ012 | Parameter ownership | direct IsExpanded mutation -> IsExpandedChanged.InvokeAsync for parent-owned state | Diagnostic; ownership decision required |
+| RZ013 | Parameter accessors | setter with Recalculate -> auto-property and OnParametersSet | Conditional; lifecycle frequency/change detection differ |
+| RZ014 | Async void | Blazor async void event handler -> async Task | Conditional; distinguish ordinary .NET event contracts |
+| RZ015 | JS modules | window.documentEditor.initialize -> exported module function; import in appropriate interactive lifecycle and dispose | Conditional; module path, asset build, prerender/disposal |
+| Additional | Extract inline scripts | Separate .razor.ts/.js, explicit module imports | Conditional |
+| Additional | Layout | indentation, attribute wrapping/ordering, directives, expression style, blank lines | Automatic with order-sensitive exclusions (e.g. splatting) |
+| Additional | Required parameters | EditorRequired where appropriate | Diagnostic |
+| Additional | Lifecycle, disposal, cancellation | incorrect lifecycle use, missing cleanup, outstanding async work | Diagnostic |
+| Additional | DOM ownership | JS must not mutate Blazor-owned DOM without appropriate boundary | Diagnostic |
+| Additional | Render purity and UI state | side effects in rendering, ambiguous state ownership | Diagnostic |
+
+Markup should contain declarative rendering and binding, not substantial implementation. Example: multiline DocumentEditor with @key, Document, IsReadOnly, OnChanged attributes and nested ChildContent. Exact wrapping policy remains open. Static CSS extraction is not inherently equivalent due to isolation and specificity. Build failures can be repaired by agents under existing modernization philosophy, but silent runtime changes need explicit treatment; diagnostics requiring contextual decisions may belong in Autoreview.
+
+## Open engineering questions
+- Inspect RazorStyle (PinguApps.RazorStyle.Cli), BlazorLore.Format.Cli, Microsoft Razor formatter/language server and compiler implementation; compare layout algorithms, syntax tree accessibility, licenses, and dependencies. Prefer reuse of parsers, not handwritten Razor grammar unless evidence warrants it.
+- Compare SDK Razor formatting on pinned SDK with real components; do not assume README capability proves quality.
+- Investigate syntax-only vs semantic processing, Biome's lossless syntax tree and batched analysis, and opportunities to avoid MSBuild/workspace overhead in C# Autoformat. No decision to replace Roslyn.
+- Candidate sequencing: Biome integration; Razor layout and extraction experiment; framework modernization; correctness diagnostics. No milestone or implementation authorization here.
+
+## Starting references
+- https://biomejs.dev/
+- https://biomejs.dev/reference/cli/
+- https://biomejs.dev/linter/plugins/
+- https://github.com/dotnet/sdk/blob/main/src/Dotnet.Format/dotnet-format/README.md
+- https://www.nuget.org/packages/PinguApps.RazorStyle.Cli/
+- https://www.nuget.org/packages/BlazorLore.Format.Cli/
+- https://learn.microsoft.com/aspnet/core/blazor/components/data-binding
+- https://learn.microsoft.com/aspnet/core/blazor/components/overwriting-parameters
