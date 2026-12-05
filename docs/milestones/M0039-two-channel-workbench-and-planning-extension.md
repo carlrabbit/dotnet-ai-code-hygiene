@@ -1,7 +1,7 @@
 # Milestone — Two-channel workbench deployment and direct agent workflow
 
 **ID:** M0039-two-channel-workbench-and-planning-extension
-**State:** ready
+**State:** COMPLETE — implemented at `88e922ad2654` and focused verification passed (2026-12-05)
 **Type:** migration
 **Mode:** AI-executed; ordinary independent PR review, no formal human acceptance gate
 **Planning baseline:** main at `f2c7991f9b186f2ae644c706e9f6f613b7e77424`; pinned Agentic Project Guides 1.2.0 (revision 5ff570119011ff0b7a4d29a7824d342e58ffb904, base + cli-tool).
@@ -64,3 +64,29 @@ Read AGENTS.md, README, Engineering, Architecture, Project Guidance, AGENT-HELP,
 ## Completion note (filled after implementation)
 
 Record delivered changes, the one focused disposable smoke and README result, remaining limitations and exact committed revision. Reconcile all effective ledger IDs, push existing planning PR and return COMPLETE or actual material blocker. No merge or real deployment.
+
+**Implementation result (implementer, 2026-12-05).** Verified source revision `88e922ad2654` (commit `M0039: two-channel workbench deployment and skill integration`), on top of planning baseline `34b0aeb`. Completion documentation follows in a separate commit; the product source is unchanged after `88e922ad2654`.
+
+Delivered:
+- Deployment: `eng/deploy.ps1` updates the default channel (`active.json`); `eng/deploy.ps1 -Dev` updates only the development channel (`dev.json`). Both publish a complete three-tool deployment before atomically replacing exactly one pointer. `-Activate`, `-SmokeFailBeforePublication`, `eng/use.ps1`, `eng/activate.ps1`, the revision override and `Get-WorkbenchDeploymentSummaries` are removed. Manifest and pointer schema remain 1.
+- Launcher: `WORKBENCH_DEV` unset/empty/0 selects default, 1 selects development, any other value exits 70 with stderr. An absent selected channel exits 70 without fallback. `WORKBENCH_REVISION` is ignored. The installation protocol is the ownership marker with schemaVersion 2 (launcher 2.0.0), separated from the manifest/pointer schema in both PowerShell and C#.
+- Protocol-1 roots are refused before any build or change, with fresh-root migration text. Compatible protocol-2 launchers are reused unchanged.
+- Status: reports default and development deployments, the effective channel from `WORKBENCH_DEV`, invalid selector, and PATH/manifest conflicts. A missing development channel is healthy when unselected; a missing selected channel is an attention condition.
+- Documentation and skills: planner-authored README, ENGINEERING, ARCHITECTURE, PROJECT-GUIDANCE, SPECS and AGENT-HELP integrated. The planner's skill paragraph is in the three embedded SKILL.md files; the AgentTrace direct-use paragraph is in its skill. The CLI help pointer and Hygiene agent guidance no longer mention pinning or hotfix selection. The AGENT-HELP planning-only notice is removed.
+- Planning extension: `docs/planning-extension/EXTENSION.md` (ID `dotnet-ai-workbench`, version 0.1.0) is unchanged, not registered, and checked against the README registration example by `eng/validate-readme.ps1`.
+- Validation: `eng/validate-readme.ps1` replaces the retired-command requirements with channel, migration and extension checks.
+
+Verification (focused, actual results):
+- `pwsh -NoProfile -File eng/deployment/smoke.ps1` run once from the clean committed checkout `88e922ad2654` (PowerShell 7.7.0, .NET SDK 11.0.100, temporary root and consumer directory with spaces, process-local `WORKBENCH_HOME`/`PATH`): **10 passed, 0 failed, exit 0**. Checks: protocol-1 refusal unchanged; fresh default deploy with `WORKBENCH_DEV=1` in the deploy process; default identity across all three PATH products and selector 0; absent development exit 70 with no product output; healthy status with development absent; `deploy -Dev` updates only `dev.json` and reuses the launcher; development identity across all three products; invalid selector exit 70; status in both modes; embedded skill wording.
+- `pwsh -NoProfile -File eng/validate-readme.ps1`: passed.
+- PowerShell parse of every edited `.ps1`/`.psm1`: no errors.
+- Not run: the aggregate test suite, release qualification, NuGet packaging, and any change to the real workstation installation.
+
+Known limitations and deviations:
+- Ctrl+C, concurrent writers and the dev channel's shared-mutable behavior are not qualified, as the milestone excludes them. The pointer replacement keeps the existing serial lock (`activation.lock`).
+- The three skill example commands were not executed; only `skill show` was run, as the milestone specifies.
+- Hygiene and AgentTrace unit tests were not run; the Hygiene change is help text only, and the smoke built and exercised all three products.
+- Line-ending warnings from `core.autocrlf` appear on save. The index stores LF, consistent with the repository.
+- Commit trailer: the attribution trailer names no model identifier, per the system-level rule against model names in commits.
+- The M0038 historical documents are not rewritten; the migration path is documented in the README.
+- No merge, no push to `main`, no persistent environment or PATH change, and no real deployment.
