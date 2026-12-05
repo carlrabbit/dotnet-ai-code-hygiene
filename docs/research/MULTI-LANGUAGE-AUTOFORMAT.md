@@ -5,10 +5,12 @@ Date: 2026-12-05. Provenance: project discussion following first use of Autoform
 ## Accepted direction
 - Integrate Biome into Autoformat; Bun is the project's JS toolchain. Develop our own Razor normalization capability rather than depend on the quality of dotnet-format Razor layout alone. Existing formatter implementations are candidates for reuse or architectural reference.
 - Mandatory separation of component markup, C# implementation, CSS and browser-side code into separate files, where present. Canonical example: DocumentEditor.razor, DocumentEditor.razor.cs, DocumentEditor.razor.css, DocumentEditor.razor.ts (or .js). TS must be emitted as browser-loadable JS by the project build; do not assume Bun automatically handles static web asset publication.
+- Retain Roslyn; alternative C# parsers are out of scope. Optimize analysis scope and orchestration instead.
+- Remove unused-import detection/removal from Autoformat: observed unreliability, expense and low value, particularly with global usings. The proposed Biome defaults should likewise omit unused-import removal. This does not imply removal of sorting or a decision to automatically promote imports to global usings.
 - Opinionated predictable output for agents; prefer native tooling over duplicating mature language processing. User reports earlier dotnet-format Razor support was mediocre; current pinned SDK capability and layout quality remain unverified.
 
 ## Biome candidate integration
-One Autoformat command, language-specific pipelines; direct source modification, batched invocation per configuration root, native biome.json policy, shared execution metrics and diagnostic reporting. Evaluate project-local Biome through Bun: bun run biome format --write ., lint --write ., check --write ., and check --write --unsafe . (commands are candidates, not a finalized execution contract). Choose unsafe fixes by rule, not indiscriminately. Cover TS/TSX, JS/JSX, JSON/JSONC, CSS including razor.css; HTML support subject to version verification; no Razor parsing by Biome. Type checking remains separate. Candidate rules: useConst, noExplicitAny, noUnusedImports, noUnusedVariables, useImportType, useOptionalChain, useAsConstAssertion, noInferrableTypes, noUndeclaredDependencies, noPrivateImports. Verify rule names, fix availability and version. GritQL plugins may support custom structural restrictions on DOM access, global state, interop and module boundaries; not a first-slice requirement.
+One Autoformat command, language-specific pipelines; direct source modification, batched invocation per configuration root, native biome.json policy, shared execution metrics and diagnostic reporting. Evaluate project-local Biome through Bun: bun run biome format --write ., lint --write ., check --write ., and check --write --unsafe . (commands are candidates, not a finalized execution contract). Choose unsafe fixes by rule, not indiscriminately. Cover TS/TSX, JS/JSX, JSON/JSONC, CSS including razor.css; HTML support subject to version verification; no Razor parsing by Biome. Type checking remains separate. Candidate rules: useConst, noExplicitAny, noUnusedVariables, useImportType, useOptionalChain, useAsConstAssertion, noInferrableTypes, noUndeclaredDependencies, noPrivateImports. Verify rule names, fix availability and version. GritQL plugins may support custom structural restrictions on DOM access, global state, interop and module boundaries; not a first-slice requirement.
 
 ## Preliminary Razor rule portfolio
 IDs illustrative only. Examples express desired patterns, not verified equivalent rewrites.
@@ -42,8 +44,8 @@ Markup should contain declarative rendering and binding, not substantial impleme
 ## Open engineering questions
 - Inspect RazorStyle (PinguApps.RazorStyle.Cli), BlazorLore.Format.Cli, Microsoft Razor formatter/language server and compiler implementation; compare layout algorithms, syntax tree accessibility, licenses, and dependencies. Prefer reuse of parsers, not handwritten Razor grammar unless evidence warrants it.
 - Compare SDK Razor formatting on pinned SDK with real components; do not assume README capability proves quality.
-- Investigate syntax-only vs semantic processing, Biome's lossless syntax tree and batched analysis, and opportunities to avoid MSBuild/workspace overhead in C# Autoformat. No decision to replace Roslyn.
-- Candidate sequencing: Biome integration; Razor layout and extraction experiment; framework modernization; correctness diagnostics. No milestone or implementation authorization here.
+- Investigate syntax-only vs semantic processing, Biome's lossless syntax tree and batched analysis, and opportunities to avoid MSBuild/workspace overhead in C# Autoformat. Roslyn is retained; no alternative-parser investigation.
+- Candidate sequencing: audit and simplify C# pipeline first; Biome integration; Razor layout and extraction experiment; canonical layout prototype; framework modernization; correctness diagnostics. Independent work may overlap. No milestone or implementation authorization here.
 
 ## Starting references
 - https://biomejs.dev/
@@ -54,3 +56,18 @@ Markup should contain declarative rendering and binding, not substantial impleme
 - https://www.nuget.org/packages/BlazorLore.Format.Cli/
 - https://learn.microsoft.com/aspnet/core/blazor/components/data-binding
 - https://learn.microsoft.com/aspnet/core/blazor/components/overwriting-parameters
+
+## Follow-up architecture research and decisions (2026-12-05)
+
+Biome and Roslyn both use lossless red-green syntax representations. Biome separates syntax rules from local binding and project-domain analysis; its formatter uses a layout intermediate representation and printer. The lesson is to minimize information requirements per rule, not replace Roslyn. Demand-driven memoization and invalidation are useful concepts, but a persistent server or incremental computation framework is not proposed now. See https://biomejs.dev/internals/architecture/ and https://github.com/biomejs/biome.
+
+RazorStyle's actual MIT-licensed core (https://github.com/PinguApps/RazorStyle/tree/main/src/PinguApps.RazorStyle.Core) uses a character scanner, lightweight tag/attribute spans and Roslyn ParseTokens for embedded expression boundaries; its FixText API applies ordered source replacements and reconstructs the document per rule. It avoids full project loading for markup rules but manually handles language boundaries, so full grammar coverage is unproven. Study its scanner, AttributeOrderRule, AttributeWrappingFixer, ChildContentLineRule and splatting-order safeguards; do not assume its policy or parser is sufficient. Microsoft SDK RazorFormatter uses project-backed snapshots and Razor/CSharp formatting passes; observed source entry point processes documents sequentially and supplies no external HTML formatting changes (https://source.dot.net/Microsoft.CodeAnalysis.Razor.DotNetFormat/RazorFormatter.cs.html). CSharpier (https://github.com/belav/csharpier) is a useful Roslyn-plus-printer reference. BlazorLore source was not verified. These are source/documentation observations, not measured comparisons.
+
+### Proposed architecture, pending audit and milestone
+
+- Classify each rule by minimum information: text, syntax, semantic compilation, or SDK delegation (SDK is an execution mechanism, not inherently a semantic requirement).
+- Prefer standalone Roslyn syntax parsing and file-local transformations; share trees per snapshot, batch compatible edits, explicitly invalidate changed snapshots, order dependent passes, parallelize independent work. Escalate to semantic information only when necessary. Syntax fast paths may be appropriate, but must preserve policy and eligibility (e.g. var with object creation vs method invocation).
+- Remove unused-import machinery and audit other SDK rules before deciding whether upfront build/restore can be eliminated or made conditional. Do not silently change existing build contract. Preserve import sorting/grouping where applicable; global-usings promotion remains a separate proposal.
+- Consider a canonical layout IR/printer shared by C# and Razor only after a bounded prototype. Do not mandate a generic plugin framework, alternative C# parser, persistent analysis service or new incremental computation framework.
+- Use existing execution metrics to isolate discovery, syntax parsing, rule evaluation, transformations, project loading, semantic queries, SDK calls and total time; count parses, tree reconstructions and project loads where useful. No performance claims without measurements.
+- First audit actual current source and rule inventory; plan a concrete simplification milestone, then Biome and Razor foundations. No implementation authority conferred by this research.
