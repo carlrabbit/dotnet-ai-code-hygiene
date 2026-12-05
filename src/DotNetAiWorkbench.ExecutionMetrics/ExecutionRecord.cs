@@ -19,7 +19,16 @@ public sealed record ExecutionRecord(
     ExecutionEnvironment Environment,
     IReadOnlyList<ExecutionSpan> Spans,
     IReadOnlyList<ResourceObservation> ResourceObservations,
-    ExecutionWorkload Workload);
+    ExecutionWorkload Workload)
+{
+    /// <summary>Optional source revision from the executing product's build metadata.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceRevision { get; init; }
+
+    /// <summary>Optional deployment ID from the executing product's build metadata.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeploymentId { get; init; }
+}
 
 /// <summary>Environment facts. SDK versions are not collected by an extra command; they are null unless already observed.</summary>
 public sealed record ExecutionEnvironment(string OperatingSystem, string Architecture, string Runtime, int LogicalProcessors, string? SdkVersion);
@@ -99,7 +108,11 @@ internal static class ExecutionRecordBuilder
                 null),
             spans,
             invocation.Observations.Select(o => o).ToArray(),
-            new ExecutionWorkload(workload, maxConcurrent));
+            new ExecutionWorkload(workload, maxConcurrent))
+        {
+            SourceRevision = invocation.SourceRevision,
+            DeploymentId = invocation.DeploymentId,
+        };
     }
 
     /// <summary>Exclusive = parent interval minus union of clipped, merged direct-child intervals (binding algorithm).</summary>

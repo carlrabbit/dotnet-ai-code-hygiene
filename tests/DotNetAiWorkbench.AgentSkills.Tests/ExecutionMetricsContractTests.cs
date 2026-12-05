@@ -16,6 +16,23 @@ public sealed class ExecutionMetricsContractTests
         return ExecutionInvocation.Begin("test", "operation", "1.0", null, clock, ResourceProbe.Unavailable);
     }
 
+    [Test]
+    public async Task DeploymentProvenanceIsOptionalAndPreservedInSchemaOne()
+    {
+        const string revision = "0123456789abcdef0123456789abcdef01234567";
+        const string deployment = revision + "-20261205T080000Z-01234567";
+        ExecutionInvocation deployed = ExecutionInvocation.Begin("test", "operation", "1.0", probe: ResourceProbe.Unavailable, sourceRevision: revision, deploymentId: deployment);
+        using JsonDocument deployedJson = JsonDocument.Parse(ExecutionRecordJson.ToUtf8(deployed.Complete(ExecutionOutcome.Complete, 0)));
+        await Assert.That(deployedJson.RootElement.GetProperty("schemaVersion").GetInt32()).IsEqualTo(1);
+        await Assert.That(deployedJson.RootElement.GetProperty("sourceRevision").GetString()).IsEqualTo(revision);
+        await Assert.That(deployedJson.RootElement.GetProperty("deploymentId").GetString()).IsEqualTo(deployment);
+
+        ExecutionInvocation ordinary = Begin(out _, out _);
+        using JsonDocument ordinaryJson = JsonDocument.Parse(ExecutionRecordJson.ToUtf8(ordinary.Complete(ExecutionOutcome.Complete, 0)));
+        await Assert.That(ordinaryJson.RootElement.TryGetProperty("sourceRevision", out _)).IsFalse();
+        await Assert.That(ordinaryJson.RootElement.TryGetProperty("deploymentId", out _)).IsFalse();
+    }
+
     // Two overlapping children [0,50] and [40,90] cover 90 ms of a 100 ms parent: exclusive time is 10, not 100 - 50 - 50.
     [Test]
     public async Task ExclusiveTimeSubtractsTheUnionOfOverlappingChildren()

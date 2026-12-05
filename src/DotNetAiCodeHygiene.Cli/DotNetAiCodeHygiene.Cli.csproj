@@ -20,4 +20,5 @@
   </ItemGroup>
   <Import Project="..\DotNetAiWorkbench.AgentSkills\DotNetAiWorkbench.AgentSkills.projitems" Label="Shared" />
   <Import Project="..\DotNetAiWorkbench.ExecutionMetrics\CommandLine\DotNetAiWorkbench.ExecutionMetrics.CommandLine.projitems" Label="Shared" />
+  <Import Project="..\DotNetAiWorkbench.BuildInfo\DotNetAiWorkbench.BuildInfo.projitems" Label="Shared" />
 </Project>

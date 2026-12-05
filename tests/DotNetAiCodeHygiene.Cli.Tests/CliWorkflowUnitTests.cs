@@ -16,47 +16,6 @@ namespace DotNetAiCodeHygiene.Cli.Tests;
 public sealed partial class CliWorkflowUnitTests
 {
     [Test]
-    public async Task LocalToolScopeSearchesAncestorsAndNeverUsesCompetingPathInstall()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "hygiene-tool-scope-" + Guid.NewGuid().ToString("N"));
-        string nested = Path.Combine(root, "repo", "src");
-        string cliHome = Path.Combine(root, "cli-home");
-        string resolverEntry = Path.Combine(cliHome, ".dotnet", "toolResolverCache", "1", "dotnetaicodehygiene.tool");
-        string assembly = Path.Combine(root, "packages", "DotNetAiCodeHygiene.Cli.dll");
-        string dotnet = Path.Combine(root, "dotnet.exe");
-        string competingShim = Path.Combine(root, "other-tools", "dotnet-hygiene.exe");
-        Directory.CreateDirectory(nested);
-        Directory.CreateDirectory(Path.GetDirectoryName(resolverEntry)!);
-        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
-        Directory.CreateDirectory(Path.GetDirectoryName(competingShim)!);
-        string manifest = Path.Combine(root, "repo", ".config", "dotnet-tools.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
-        await File.WriteAllTextAsync(manifest, "{\"version\":1,\"isRoot\":true,\"tools\":{\"dotnetaicodehygiene.tool\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
-        string nestedManifest = Path.Combine(nested, ".config", "dotnet-tools.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(nestedManifest)!);
-        await File.WriteAllTextAsync(nestedManifest, "{\"version\":1,\"isRoot\":true,\"tools\":{\"DOTNETAICODEHYGIENE.TOOL\":{\"version\":\"0.12.0\",\"commands\":[\"dotnet-hygiene\"]}}}");
-        await File.WriteAllTextAsync(resolverEntry, "[{\"Version\":\"0.12.0\",\"PathToExecutable\":\"" + assembly.Replace("\\", "\\\\") + "\"}]");
-        try
-        {
-            ToolInstallationScope local = ToolInstallationScope.Resolve(nested, "DotNetAiCodeHygiene.Tool", "0.12.0", dotnet, assembly, cliHome);
-            await Assert.That(local.ManifestPath).IsEqualTo(nestedManifest);
-            await Assert.That(local.ToolPath).IsNull();
-
-            ToolInstallationScope ancestor = ToolInstallationScope.Resolve(Path.Combine(root, "repo"), "DotNetAiCodeHygiene.Tool", "0.12.0", dotnet, assembly, cliHome);
-            await Assert.That(ancestor.ManifestPath).IsEqualTo(manifest);
-
-            ToolInstallationScope other = ToolInstallationScope.Resolve(nested, "DotNetAiCodeHygiene.Tool", "0.12.0", competingShim, assembly, cliHome);
-            await Assert.That(other.ManifestPath).IsNull();
-            await Assert.That(other.ToolPath).IsEqualTo(Path.GetDirectoryName(competingShim));
-            await Assert.That(other.ShimPath).IsEqualTo(competingShim);
-
-            ToolInstallationScope unproven = ToolInstallationScope.Resolve(nested, "DotNetAiCodeHygiene.Tool", "0.12.0", dotnet, assembly, Path.Combine(root, "other-cli-home"));
-            await Assert.That(unproven.IsResolved).IsFalse();
-        }
-        finally { CliTestFiles.DeleteTree(root); }
-    }
-
-    [Test]
     public async Task AutonomousGateUsesCommittedBaseOrFailsClosedBeforeDirtyWorktreeFallback()
     {
         using var workspace = CliWorkspace.Create("hygiene-autonomous-git-gates");

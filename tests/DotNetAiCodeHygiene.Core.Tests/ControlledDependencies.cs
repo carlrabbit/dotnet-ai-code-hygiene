@@ -8,8 +8,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 /// <summary>
 /// Controlled external dependencies for ordinary Unit tests. Product logic runs unchanged; only the expensive boundaries
 /// are replaced: Git answers from scripted repository facts or a clean unborn repository, SDK evaluation returns a supplied
-/// result, formatter operations return supplied outcomes, <c>dotnet</c> and detached helper processes answer only the
-/// identities a test names, and Roslyn projects are real in-memory workspaces whose documents are real files on disk.
+/// result, formatter operations return supplied outcomes, <c>dotnet</c> answers only the identities a test names, and Roslyn projects are real in-memory workspaces whose documents are real files on disk.
 /// Any unscripted Git command, SDK evaluation, formatter operation or process fails the test, so a Unit test cannot start one silently.
 /// </summary>
 internal static class ControlledDependencies
@@ -43,8 +42,7 @@ internal static class ControlledDependencies
         FailOnGit, BootstrappedEvaluation, InMemoryProjects,
         Repository: _ => repository.Boundary,
         Formatter: _ => formatter ?? CleanFormatter,
-        DotNet: BootstrappedDotNet,
-        DetachedStart: FailOnDetachedProcess);
+        DotNet: BootstrappedDotNet);
 
     /// <summary>Supplies independently specified formatter operation outcomes (changed paths and counts) instead of running Autoformat.</summary>
     internal static HygieneDependencies WithFormatterOutcome(HygieneDependencies dependencies, Func<string, string[], RewriteResult> outcome) =>
@@ -60,8 +58,7 @@ internal static class ControlledDependencies
     private static HygieneDependencies Fixture(GitCommandRunner git, MSBuildEvaluationRunner evaluate) => new(
         git, evaluate, InMemoryProjects,
         Formatter: _ => FailOnFormatter,
-        DotNet: FailOnDotNet,
-        DetachedStart: FailOnDetachedProcess);
+        DotNet: FailOnDotNet);
 
     private static RewriteResult CleanFormatterOutcome(string command, string[] paths) => new(command, 0, 0, 0, [], []);
 
@@ -94,16 +91,13 @@ internal static class ControlledDependencies
     /// Format verification of an SDK project reports a clean whitespace check. Any other <c>dotnet</c> invocation is unscripted
     /// (tool discovery and installation, restore or build) and fails the test.
     /// </summary>
-    private static ExternalCommandResult BootstrappedDotNet(string workingDirectory, IReadOnlyDictionary<string, string?>? environment, IReadOnlyList<string> arguments) =>
+    private static ExternalCommandResult BootstrappedDotNet(string workingDirectory, IReadOnlyList<string> arguments) =>
         arguments.Count > 0 && arguments[0] == "format" && arguments.Contains("--verify-no-changes")
             ? new ExternalCommandResult(0, "", "")
             : throw new InvalidOperationException("Unexpected dotnet invocation in a Unit test: " + string.Join(' ', arguments));
 
-    private static readonly DotNetCommandRunner FailOnDotNet = (_, _, arguments) =>
+    private static readonly DotNetCommandRunner FailOnDotNet = (_, arguments) =>
         throw new InvalidOperationException("Unexpected dotnet invocation in a Unit test: " + string.Join(' ', arguments));
-
-    private static readonly DetachedProcessStarter FailOnDetachedProcess = (_, arguments) =>
-        throw new InvalidOperationException("Unexpected detached process in a Unit test: " + string.Join(' ', arguments));
 
     private static readonly GitCommandRunner FailOnGit = (_, arguments) =>
         throw new InvalidOperationException("Unexpected Git process in a Unit test: " + string.Join(' ', arguments));

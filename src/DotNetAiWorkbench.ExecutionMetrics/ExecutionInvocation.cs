@@ -42,13 +42,15 @@ public sealed class ExecutionInvocation
     private int nextId = 1;
     private ExecutionRecord? completed;
 
-    private ExecutionInvocation(bool enabled, string tool, string operation, string toolVersion, string? correlationId, ExecutionClock clock, ResourceProbe probe)
+    private ExecutionInvocation(bool enabled, string tool, string operation, string toolVersion, string? correlationId, ExecutionClock clock, ResourceProbe probe, string? sourceRevision = null, string? deploymentId = null)
     {
         Enabled = enabled;
         Tool = tool;
         Operation = operation;
         ToolVersion = toolVersion;
         CorrelationId = correlationId;
+        SourceRevision = sourceRevision;
+        DeploymentId = deploymentId;
         this.clock = clock;
         this.probe = probe;
         startedUtc = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
@@ -60,13 +62,13 @@ public sealed class ExecutionInvocation
     /// <summary>Inert invocation: every scope method is a cheap no-op and no record is produced.</summary>
     public static ExecutionInvocation Disabled { get; } = new(false, "", "", "", null, ExecutionClock.Monotonic, ResourceProbe.Unavailable);
 
-    public static ExecutionInvocation Begin(string tool, string operation, string toolVersion, string? correlationId = null, ExecutionClock? clock = null, ResourceProbe? probe = null)
+    public static ExecutionInvocation Begin(string tool, string operation, string toolVersion, string? correlationId = null, ExecutionClock? clock = null, ResourceProbe? probe = null, string? sourceRevision = null, string? deploymentId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tool);
         ArgumentException.ThrowIfNullOrWhiteSpace(operation);
         ArgumentException.ThrowIfNullOrWhiteSpace(toolVersion);
         if (correlationId is not null) { ValidateCorrelationId(correlationId); }
-        return new ExecutionInvocation(true, tool, operation, toolVersion, correlationId, clock ?? ExecutionClock.Monotonic, probe ?? ResourceProbe.Default);
+        return new ExecutionInvocation(true, tool, operation, toolVersion, correlationId, clock ?? ExecutionClock.Monotonic, probe ?? ResourceProbe.Default, sourceRevision, deploymentId);
     }
 
     public string InvocationId { get; } = Guid.NewGuid().ToString("N");
@@ -75,6 +77,8 @@ public sealed class ExecutionInvocation
     public string Operation { get; } = "";
     public string ToolVersion { get; } = "";
     public string? CorrelationId { get; }
+    public string? SourceRevision { get; }
+    public string? DeploymentId { get; }
     public ExecutionScope Root { get; }
     internal ExecutionClock Clock => clock;
     internal ResourceProbe Probe => probe;

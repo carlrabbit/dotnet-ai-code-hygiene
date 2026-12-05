@@ -16,7 +16,7 @@ Execution metrics are an opt-in local record of one command invocation: hierarch
 ```powershell
 dotnet-autoformat normalize --output json --metrics C:\measure\normalize.json
 dotnet-hygiene check --metrics C:\measure\check.json
-dotnet-agenttrace <command> --metrics C:\measure\trace.json
+agenttrace <command> --metrics C:\measure\trace.json
 ```
 
 Optional correlation: `--metrics-correlation <id>` (printable ASCII, at most 128 characters). It is valid only together with `--metrics`; without it the command exits 2 with `--metrics-correlation requires --metrics.`
@@ -40,9 +40,11 @@ The record is camelCase, indented JSON.
 | `schemaVersion` | integer | Always `1` for this version. |
 | `invocationId` | string | Unique id of this invocation. |
 | `correlationId` | string or null | Caller-supplied id, or null. |
-| `tool` | string | `dotnet-autoformat`, `dotnet-hygiene` or `dotnet-agenttrace`. |
+| `tool` | string | `dotnet-autoformat`, `dotnet-hygiene` or `agenttrace`. |
 | `operation` | string | Dotted operation name such as `normalize`, `check`, `skill.sync`. |
 | `toolVersion` | string | Product version. |
+| `sourceRevision` | optional string | Full Git source revision from the executing product's embedded build metadata, omitted when unavailable. |
+| `deploymentId` | optional string | Local deployment identity from the same metadata as `--build-info`, omitted for ordinary builds. |
 | `startedUtc` | string | UTC start time, ISO 8601 with milliseconds. |
 | `elapsedMs` | number | Wall elapsed time of the invocation, milliseconds. |
 | `outcome` | string | `complete`, `failed` or `incomplete`. |
@@ -72,7 +74,7 @@ Resource observation fields: `spanId`, `scope` (`currentProcess`, `directChild`,
 
 ## Privacy whitelist
 
-The record contains no raw command lines, arguments, repository paths, file contents, exception text, environment variables or trace text. Labels are fixed identifiers: letters, digits, `.` and `_`, at most 64 characters. Git and `dotnet` subcommand labels map `-` to `_` (for example `git.rev_parse`) and never include a path argument.
+Source revision and deployment ID are build metadata, never a path or a runtime environment label. The record contains no raw command lines, arguments, repository paths, file contents, exception text, environment variables or trace text. Labels are fixed identifiers: letters, digits, `.` and `_`, at most 64 characters. Git and `dotnet` subcommand labels map `-` to `_` (for example `git.rev_parse`) and never include a path argument.
 
 ## Example (abridged)
 
@@ -99,7 +101,7 @@ The record contains no raw command lines, arguments, repository paths, file cont
 - Hygiene's production Git, MSBuild and `dotnet` launches are each observed as a process span with its actual exit code. Controlled runners supplied to Hygiene by tests are used as given and never appear as launches.
 - Process-tree totals are not accounted; only direct children are observed where their handles allow.
 - The record describes what was observed, not the causes of slowness.
-- Metrics cover Autoformat phases and its Git/`dotnet` child processes; Hygiene's production Git, MSBuild and `dotnet` child processes (spans `git.<subcommand>`, `dotnet.msbuild` and `dotnet.command`) and its detached-helper start (`detached.start`, a non-process span); and AgentTrace store open, lock, append and read. Process and adapter spans sit under the root command span, so the root's exclusive time is what no child covers.
+- Metrics cover Autoformat phases and its Git/`dotnet` child processes; Hygiene's production Git, MSBuild and `dotnet` child processes (spans `git.<subcommand>`, `dotnet.msbuild` and `dotnet.command`); and AgentTrace store open, lock, append and read. Process and adapter spans sit under the root command span, so the root's exclusive time is what no child covers.
 - A destination is refused before the product acts when it already exists, lies inside the working directory, the resolved worktree root, the repository or `.git`, equals an explicit product output file, lies inside the configured AgentTrace store (the JSONL directory, or the SQLite database's `-wal`, `-shm` and `-journal` files and its lock directory), lies inside an explicit audit report directory, audit run, skill target or handoff file, has a missing parent, or sits below a symbolic link or junction.
 
 ## How agents request metrics

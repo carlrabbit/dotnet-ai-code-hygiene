@@ -25,8 +25,6 @@ $relationshipConsumer = Join-Path $tierRoot 'relationship-consumer'
 $nugetConfig = $workspace.NuGetConfig
 New-Item -ItemType Directory -Force -Path $consumer, $migration, $relationshipConsumer | Out-Null
 $scenarios = [System.Collections.Generic.List[string]]::new()
-$oldSkipUpdate = $env:DOTNET_HYGIENE_SKIP_UPDATE
-$env:DOTNET_HYGIENE_SKIP_UPDATE = '1'
 try {
     $metadata = Assert-PackageIdentity -PackagePath $PackagePath -PackageId $PackageId -Version $Version -Command $Command
     $packageSha256 = Get-FileSha256Hex -Path $PackagePath
@@ -46,30 +44,7 @@ try {
     $script:HygieneShim = $shim
     function Invoke-Hygiene { & $script:HygieneShim @args }
 
-    # Preview installations never replace themselves automatically; discovery is not consulted and no channel switch occurs.
-    # The scenario applies to prerelease candidates only; a stable candidate is never exercised against live discovery here.
-    if ($Version -match '-') {
-    $previewRoot = Join-Path $tierRoot 'preview-status'
-    New-Item -ItemType Directory -Force -Path $previewRoot | Out-Null
-    Push-Location $previewRoot
-    try {
-        git init -q -b main
-        git config user.email hygiene-m0035@example.invalid
-        git config user.name 'M0035 Hygiene Preview'
-        Set-Content -NoNewline -Path Sample.cs -Value 'public class Sample { }'
-        git add Sample.cs; git commit -q -m 'preview fixture' | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not establish the preview-status checkpoint.' }
-        $previousSkip = $env:DOTNET_HYGIENE_SKIP_UPDATE
-        Remove-Item Env:\DOTNET_HYGIENE_SKIP_UPDATE -ErrorAction SilentlyContinue
-        try { $previewRun = Invoke-Hygiene --output json }
-        finally { $env:DOTNET_HYGIENE_SKIP_UPDATE = $previousSkip }
-        $previewReport = (@($previewRun) -join "`n") | ConvertFrom-Json -Depth 64
-        if ($previewReport.releaseUpdate.status -ne 'preview-installation' -or $previewReport.releaseUpdate.currentVersion -cne $Version) { throw "Installed preview did not report explicit-update status (got '$($previewReport.releaseUpdate.status)')." }
-    }
-    finally { Pop-Location }
-    $scenarios.Add('preview-installation-not-auto-replaced')
-    }
-
+    # Installed tools never replace themselves: no package discovery or update lifecycle exists, so no update scenario is qualified.
     Push-Location $consumer
     try {
         git init -q -b main
@@ -297,6 +272,5 @@ public class Closing
     Write-AtomicJson -Path $ResultPath -Value $result
 }
 finally {
-    if ($null -eq $oldSkipUpdate) { Remove-Item Env:\DOTNET_HYGIENE_SKIP_UPDATE -ErrorAction SilentlyContinue } else { $env:DOTNET_HYGIENE_SKIP_UPDATE = $oldSkipUpdate }
     Remove-QualificationWorkspace -Workspace $workspace
 }

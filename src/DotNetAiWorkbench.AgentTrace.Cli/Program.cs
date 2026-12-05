@@ -5,12 +5,15 @@ using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 using DotNetAiWorkbench.AgentTrace;
+using DotNetAiWorkbench.BuildInfo;
 
-var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.");
+var root = new RootCommand("Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.\n" + BuildInformation.HelpPointer);
 var version = new Option<bool>("--version") { Description = "Show AgentTrace version." };
+var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
 root.Options.Add(version);
-root.SetAction(parse => parse.GetValue(version) ? ShowVersion() : 0);
-var metrics = new MetricsCommandOptions("agenttrace", ProductVersion());
+root.Options.Add(buildInfo);
+root.SetAction(parse => parse.GetValue(buildInfo) ? ShowBuildInfo() : parse.GetValue(version) ? ShowVersion() : 0);
+var metrics = new MetricsCommandOptions("agenttrace", ProductVersion(), BuildInformation.SourceRevision(Assembly.GetExecutingAssembly()), BuildInformation.DeploymentId(Assembly.GetExecutingAssembly()));
 metrics.AddTo(root);
 
 Option<string> Session() => new("--session") { Required = true, Description = "Caller-selected session key." };
@@ -167,6 +170,7 @@ static string OperationName(ParseResult parse)
 
     return names.Count == 0 ? "root" : string.Join('.', names);
 }
+static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly())); return 0; }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);

@@ -235,7 +235,7 @@ resolve eligible targets (one pruned discovery that skips reparse points, one ow
 
 Restore ownership: Autoformat performs the restore itself, once per root, before any mutation. SDK phases then run with `--no-restore`, so the restore boundary is explicit and observable. If restore edits a selected source or changes HEAD/index, the run stops before any formatter runs and leaves the worktree for inspection; the pre-restore snapshot is never written over such a change. When a HEAD checkpoint exists, failure to read HEAD or the index stops the run; it is never treated as an empty tracked state.
 
-Execution metrics (`--metrics <path>`) are an opt-in local record over this flow. See [specs/EXECUTION-METRICS.md](specs/EXECUTION-METRICS.md). Metrics never change stdout or the exit code.
+Execution metrics (`--metrics <path>`) are an opt-in local record over this flow. See [specs/EXECUTION-METRICS.md](specs/EXECUTION-METRICS.md). Metrics never change stdout or the exit code. For local deployments, the optional provenance fields come from the same executing-assembly metadata as `--build-info`.
 
 No automatic commit, reset, clean, or rollback occurs. Recovery is explicit and agent-owned.
 
@@ -289,6 +289,29 @@ Each executable owns one canonical `Skill/SKILL.md` in its source tree and embed
 ```
 
 Ownership is local conflict detection, not authorization. `--force` is scoped to one skill directory and rewrites only `SKILL.md` and the manifest. Sync refuses redirected managed paths, never deletes unrelated content, and never reads product configuration. The `skill` command group is dispatched before any product action, so Autoformat's positional source default, Hygiene's autonomous lifecycle and AgentTrace's event store are not reached.
+
+## Local workbench deployment architecture
+
+The workbench's normal consumer distribution is local binary deployment, not package installation. The deployment manager is explicitly invoked from a workbench source checkout; the product CLIs are not deployment managers and never discover, install or restart for newer releases.
+
+```text
+configured source checkout (clean committed Git revision)
+  -> SDK publish (framework-dependent native apphosts; one directory per tool)
+  -> private staging under WORKBENCH_HOME
+  -> complete immutable deployments/<id>/ (relative-path manifest, compiled provenance)
+  -> explicit activation (atomic active.json pointer)
+configured bin/ native launchers
+  -> validated WORKBENCH_REVISION override, otherwise active.json
+  -> absolute selected product apphost
+```
+
+The existing common tool registry is the source of product project identities for both deployment and optional release. All tools publish from one source commit; never mix independently resolved tool revisions or overwrite files of a completed deployment. A deployment ID includes full source SHA and a unique suffix, not a semantic version increment. A manifest records ID, source commit, version, schema and relative executable locations. Build-info embeds the same provenance in each product; it is not inferred from PATH or an environment label. Do not include machine-specific paths in the manifest or build-info.
+
+Installation is anchored to the explicitly configured, trusted local root. Basic checks prevent accidental source overlap and reuse of obviously unrelated directories. This is not a security or tamper-resistance boundary; no adversarial manifest or filesystem protection is promised. The installed launcher protocol is identified by the existing ownership marker's schemaVersion (1) and owner, with expected launcher files present. Compatible launchers are reused unchanged across checkout paths and source revisions; publish them only for a fresh installation. An incomplete launcher or unsupported protocol requires explicit repair or a fresh root. The stable native launchers in bin dispatch by executable name and selected product path, inherit cwd, environment and streams, wait in the foreground and return the product exit code. Complete candidate checks are performed on deployment/activation, not every invocation. Missing/invalid selected state produces stderr diagnostics and nonzero exit; no fallback to another binary or source build. Normal execution never writes deployment state.
+
+Activation is an explicit serial operator operation and atomically publishes a pointer only after validating the complete candidate. Simultaneous activation writers are not a supported operating requirement. Running commands retain their chosen revision. Session overrides are process-local and inherited only by children; a pinned session does not follow later activation. No automatic cleanup, restart, polling, fetch or activation on merge. Failure leaves an earlier complete default usable; rollback selects a previous complete revision. A separate hotfix worktree publishes a candidate without mutating the shared default. The operator owns explicit activation; planner owns material semantics.
+
+The release infrastructure below is the fallback and intended public distribution path, not a prerequisite for local deployments. It retains explicit package qualification and publication, with the same no-self-update rule in the resulting binaries.
 
 ## Workbench release architecture
 

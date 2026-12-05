@@ -7,6 +7,8 @@ description: Record agent-declared session events with the agenttrace CLI, a loc
 
 `agenttrace` (tool package `DotNetAiWorkbench.AgentTrace.Tool`) appends the events that you report to a local, append-only store. It never executes a recorded command, observes a process, or connects to a model, hook or MCP server. You run each command yourself with your normal tools and then record what happened.
 
+Use `agenttrace --build-info` to identify the executing workbench revision. For local setup, session pinning, deployment and authorized hotfixes, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup). Follow the workbench revision and hotfix authority specified by your milestone.
+
 ## Keys
 
 - `--session <key>` groups the events of one unit of work, for example `PR-45`. Choose it deliberately and reuse it.

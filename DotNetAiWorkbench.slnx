@@ -3,6 +3,7 @@
     <Project Path="src/DotNetAiWorkbench.ExecutionMetrics/DotNetAiWorkbench.ExecutionMetrics.csproj" />
     <Project Path="src/DotNetAiWorkbench.Autoformat.Core/DotNetAiWorkbench.Autoformat.Core.csproj" />
     <Project Path="src/DotNetAiWorkbench.Autoformat.Cli/DotNetAiWorkbench.Autoformat.Cli.csproj" />
+    <Project Path="src/DotNetAiWorkbench.Launcher/DotNetAiWorkbench.Launcher.csproj" />
     <Project Path="src/DotNetAiCodeHygiene.Cli/DotNetAiCodeHygiene.Cli.csproj" />
     <Project Path="src/DotNetAiCodeHygiene.Core/DotNetAiCodeHygiene.Core.csproj" />
     <Project Path="src/DotNetAiWorkbench.AgentTrace.Cli/DotNetAiWorkbench.AgentTrace.Cli.csproj" />

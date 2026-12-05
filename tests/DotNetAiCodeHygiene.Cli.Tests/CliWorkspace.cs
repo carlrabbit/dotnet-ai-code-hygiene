@@ -122,36 +122,25 @@ internal sealed class CliWorkspace : IDisposable
             Git = static (_, _) => throw new System.ComponentModel.Win32Exception("git not found"),
         }, arguments);
 
-    /// <summary>
-    /// Runs an autonomous command with release discovery enabled, so the update policy reads its controlled <c>dotnet</c> and
-    /// helper outcomes. The skip flag is removed from the invocation's variables, not left to the host environment.
-    /// </summary>
+    /// <summary>Runs the command from a nested directory of the fixture repository, with the supplied dependencies.</summary>
     internal async Task<ProcessResult> RunFromSubdirectory(string relativeDirectory, HygieneDependencies dependencies, params string[] arguments) =>
-        await Invoke(dependencies, arguments, skipUpdate: true, Path.Combine(Root, relativeDirectory.Replace('/', Path.DirectorySeparatorChar)));
-
-    internal async Task<ProcessResult> RunWithReleaseDiscovery(HygieneDependencies dependencies, params string[] arguments) =>
-        await Invoke(dependencies, arguments, skipUpdate: false);
+        await Invoke(dependencies, arguments, Path.Combine(Root, relativeDirectory.Replace('/', Path.DirectorySeparatorChar)));
 
     /// <summary>Runs the command with explicitly supplied dependencies, for tests that replace one boundary.</summary>
     internal async Task<ProcessResult> RunWith(HygieneDependencies dependencies, params string[] arguments) =>
-        await Invoke(dependencies, arguments, skipUpdate: true);
+        await Invoke(dependencies, arguments);
 
-    private async Task<ProcessResult> Invoke(HygieneDependencies dependencies, string[] arguments, bool skipUpdate, string? workingDirectory = null)
+    private async Task<ProcessResult> Invoke(HygieneDependencies dependencies, string[] arguments, string? workingDirectory = null)
     {
         using var standardOutput = new StringWriter();
         using var standardError = new StringWriter();
         CliInvocation host = CliInvocation.Host();
-        var variables = new Dictionary<string, string?>(host.Variables, StringComparer.OrdinalIgnoreCase)
-        {
-            ["DOTNET_HYGIENE_SKIP_UPDATE"] = skipUpdate ? "1" : null,
-        };
         CliInvocation invocation = host with
         {
             Out = standardOutput,
             Error = standardError,
             WorkingDirectory = workingDirectory ?? Root,
             Dependencies = dependencies,
-            Variables = variables,
         };
         int exitCode = await HygieneCommandLine.InvokeAsync(arguments, invocation);
         return new ProcessResult(exitCode, standardOutput.ToString(), standardError.ToString());

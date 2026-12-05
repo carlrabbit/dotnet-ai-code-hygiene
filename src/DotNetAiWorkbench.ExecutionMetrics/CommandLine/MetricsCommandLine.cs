@@ -13,10 +13,12 @@ public sealed class MetricsCommandOptions
     public const string MetricsOption = "metrics";
     public const string CorrelationOption = "metrics-correlation";
 
-    public MetricsCommandOptions(string tool, string toolVersion)
+    public MetricsCommandOptions(string tool, string toolVersion, string? sourceRevision = null, string? deploymentId = null)
     {
         Tool = tool;
         ToolVersion = toolVersion;
+        SourceRevision = sourceRevision;
+        DeploymentId = deploymentId;
         Metrics = new Option<string?>("--" + MetricsOption)
         {
             Description = "Write one JSON execution record to this new file and a compact summary to stderr. Opt-in; stdout and exit codes are unchanged.",
@@ -31,6 +33,8 @@ public sealed class MetricsCommandOptions
 
     public string Tool { get; }
     public string ToolVersion { get; }
+    public string? SourceRevision { get; }
+    public string? DeploymentId { get; }
     public Option<string?> Metrics { get; }
     public Option<string?> Correlation { get; }
 
@@ -96,7 +100,7 @@ public sealed class MetricsCommandOptions
         ExecutionInvocation invocation;
         try
         {
-            invocation = ExecutionInvocation.Begin(Tool, operation, ToolVersion, correlation);
+            invocation = ExecutionInvocation.Begin(Tool, operation, ToolVersion, correlation, sourceRevision: SourceRevision, deploymentId: DeploymentId);
         }
         catch (Exception)
         {

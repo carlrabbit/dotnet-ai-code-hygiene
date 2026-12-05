@@ -2,17 +2,20 @@ using System.CommandLine;
 using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.BuildInfo;
 using DotNetAiWorkbench.Autoformat.Core;
 using DotNetAiWorkbench.ExecutionMetrics;
 using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 string toolVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
-var metrics = new MetricsCommandOptions("dotnet-autoformat", toolVersion);
-var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
+var metrics = new MetricsCommandOptions("dotnet-autoformat", toolVersion, BuildInformation.SourceRevision(Assembly.GetExecutingAssembly()), BuildInformation.DeploymentId(Assembly.GetExecutingAssembly()));
+var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.\n" + BuildInformation.HelpPointer);
 metrics.AddTo(root);
 var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
+var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
+root.Options.Add(buildInfo);
 var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
@@ -33,13 +36,14 @@ var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip th
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);
-root.SetAction(parse => parse.GetValue(version)
+root.SetAction(parse => parse.GetValue(buildInfo) ? ShowBuildInfo() : parse.GetValue(version)
     ? ShowVersion()
     : metrics.Execute(parse, "normalize", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
 root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat"), metrics));
 return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
+static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("autoformat", Assembly.GetExecutingAssembly())); return 0; }
 static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
 static string[] NoFiles() => [];
 static string[] RepositoryOrWorkingDirectory()
