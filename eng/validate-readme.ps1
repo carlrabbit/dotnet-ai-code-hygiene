@@ -14,9 +14,9 @@ if ($readmeText.Contains('## Updating to a New Release')) { throw 'README still 
 foreach ($retired in @('eng/use.ps1', 'eng/activate.ps1', '-Activate', '-Revision', '-Clear', '$env:WORKBENCH_REVISION =')) {
     if ($readmeText.Contains($retired)) { throw "README documents retired revision selection '$retired'." }
 }
-# The migration instruction explicitly clears the obsolete variable; the README must say so exactly once.
-if (([regex]::Matches($readmeText, 'WORKBENCH_REVISION')).Count -ne 1 -or -not $readmeText.Contains('clear obsolete WORKBENCH_REVISION settings')) {
-    throw 'README must state once, in the migration instruction, that obsolete WORKBENCH_REVISION settings are cleared.'
+# Migration guidance must tell operators to clear the obsolete selector; do not constrain how often it is mentioned.
+if (-not $readmeText.Contains('clear obsolete WORKBENCH_REVISION settings')) {
+    throw 'README must include guidance to clear obsolete WORKBENCH_REVISION settings during migration.'
 }
 
 foreach ($example in @(

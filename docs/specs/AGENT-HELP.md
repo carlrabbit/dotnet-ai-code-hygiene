@@ -14,12 +14,12 @@ Autoformat diagnostics use `dotnet autoformat`, `format`, and `normalize`; the l
 
 Each executable also offers `skill show` (exact canonical `SKILL.md` to stdout, no side effects) and `skill sync --target <skills-root> [--force]` (explicit, ownership-checked installation of its own skill folder). Agents may use `show` freely. `sync` writes only beneath the named skills root and never Autoformat policy, Hygiene state or AgentTrace stores; conflicts with local edits or unowned content are refused unless the caller supplies `--force` for that skill only.
 
-## Workbench discovery and provenance (M0038)
+## Workbench discovery and provenance (M0039)
 
 All three root help surfaces include the following planner-authored short pointer (exact URL; normal formatting/wrapping may differ):
 
-> Local workbench setup, deployment and hotfixes: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup
-> Use --build-info to identify the running revision. Workbench updates are explicit operator actions; tools do not update themselves.
+> Local workbench setup and development deployment: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup
+> Use --build-info to identify the running build. Workbench updates are explicit operator actions; tools do not update themselves.
 
 Hygiene root and agent help distinguish the repository-profile `update` command from tool deployment. Use this planner-authored wording where applicable:
 
