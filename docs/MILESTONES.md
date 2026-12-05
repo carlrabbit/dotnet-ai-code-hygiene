@@ -275,10 +275,10 @@ Primary milestone: `docs/milestones/M0036-hygiene-test-architecture.md`.
 Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.
 
 ## M0038 — Local-first Workbench Deployment and Removal of Self-updating
-**State:** implementation delivered; A2 focused correction ready; ordinary review pending
+**State:** implemented; A2 accepted in ordinary review; A3 documentation polish applied; merge pending
 **Mode:** AI-executed; ordinary PR review
 
-Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. No machine-specific paths in public source, no real installation mutation in milestone validation. M0037 and M0034 reconciliation remain independent.
+Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. A3 adds concise discovery pointers to existing skills and corrects Hygiene agent help and README prerequisites. No machine-specific paths in public source, no real installation mutation in milestone validation. M0037 and M0034 reconciliation remain independent.
 
 Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
 Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.

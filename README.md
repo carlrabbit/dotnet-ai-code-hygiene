@@ -1,6 +1,6 @@
 # .NET AI Workbench
 
-This repository keeps the historical GitHub name `carlrabbit/dotnet-ai-code-hygiene` and builds the `DotNetAiWorkbench.slnx` monorepo. The workbench provides three commands: `dotnet autoformat` (mechanical C# formatting), `dotnet hygiene` (transitional semantic review and repository lifecycle), and `agenttrace` (local event recording). Hygiene delegates formatting to Autoformat. The three tools share one workbench version. Supported development environments use Windows 11, PowerShell, Git and the .NET 11 SDK.
+This repository keeps the historical GitHub name `carlrabbit/dotnet-ai-code-hygiene` and builds the `DotNetAiWorkbench.slnx` monorepo. The workbench provides three commands: `dotnet autoformat` (mechanical C# formatting), `dotnet hygiene` (transitional semantic review and repository lifecycle), and `agenttrace` (local event recording). Hygiene delegates formatting to Autoformat. The three tools share one workbench version. Supported development environments use Windows 11, PowerShell 7, Git and the .NET 11 SDK.
 
 The normal distribution mechanism is a local deployment from committed source. NuGet packages are the fallback distribution mechanism and the intended route for a proper public release; preparation is explicit; the tools never discover or install updates to themselves.
 
