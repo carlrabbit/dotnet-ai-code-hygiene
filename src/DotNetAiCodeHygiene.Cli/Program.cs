@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.CommandLine.Invocation;
 using System.Diagnostics;
 using System.Reflection;
@@ -6,6 +7,8 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.ExecutionMetrics;
+using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 namespace DotNetAiCodeHygiene.Cli;
 
@@ -33,22 +36,86 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         }
     }
 
-    private HygieneEngine Engine() => new(invocation.WorkingDirectory, null, null, invocation.Dependencies);
+    private readonly MetricsCommandOptions metrics = new("dotnet-hygiene", ProductVersion());
+    private ExecutionScope? metricsScope;
+    // Known output-bearing options, captured at composition so protection reads their parsed values, never raw tokens.
+    private Option<string?>? auditReportDirectoryOption;
+    private Option<string?>? auditRunOption;
+    private Option<string?>? handoffFileOption;
+    private Option<string>? skillTargetOption;
+    private HygieneDependencies Deps() => invocation.Dependencies with { Metrics = metricsScope };
+
+    private HygieneEngine Engine() => new(invocation.WorkingDirectory, null, null, Deps());
 
     private async Task<int> RunAsync(string[] args)
     {
         RootCommand root = Build();
         ParseResult parsed = root.Parse(args);
         if (parsed.Errors.Count > 0) { foreach (var error in parsed.Errors) { Error.WriteLine(error.Message); } return 2; }
+        // One command-scoped boundary: the existing exit mapping runs inside it, so the recorded exit is the actual mapped exit.
+        return await metrics.ExecuteAsync(
+            parsed,
+            OperationName(parsed),
+            () => ProtectedOutputs(parsed).Directories,
+            () => ProtectedOutputs(parsed).Files,
+            metricsInvocation =>
+            {
+                metricsScope = metricsInvocation.Root;
+                return InvokeMappedAsync(parsed);
+            },
+            Error);
+    }
+
+    /// <summary>
+    /// Protected locations for --metrics, from the parsed values of this invocation's known output options: the working
+    /// directory, its actual Git worktree root, audit report and run directories, the skill target root, and the review handoff file.
+    /// </summary>
+    private (string[] Directories, string[] Files) ProtectedOutputs(ParseResult parsed)
+    {
+        string cwd = invocation.WorkingDirectory;
+        var directories = new List<string> { Path.GetFullPath(cwd) };
+        string? worktree = ExecutionReportDestination.WorktreeRootOf(cwd);
+        if (worktree is not null) { directories.Add(worktree); }
+        AddDirectory(directories, parsed, auditReportDirectoryOption, cwd);
+        AddDirectory(directories, parsed, auditRunOption, cwd);
+        if (skillTargetOption is not null && parsed.GetValue(skillTargetOption) is string target) { directories.Add(Path.GetFullPath(target, cwd)); }
+
+        var files = new List<string>();
+        if (handoffFileOption is not null && parsed.GetValue(handoffFileOption) is string handoff) { files.Add(Path.GetFullPath(handoff, cwd)); }
+        return (directories.ToArray(), files.ToArray());
+    }
+
+    private static void AddDirectory(List<string> directories, ParseResult parsed, Option<string?>? option, string cwd)
+    {
+        if (option is not null && parsed.GetValue(option) is string value && value.Length > 0) { directories.Add(Path.GetFullPath(value, cwd)); }
+    }
+
+    private async Task<int> InvokeMappedAsync(ParseResult parsed)
+    {
         try { return await parsed.InvokeAsync(new InvocationConfiguration { Output = Out, Error = Error }); }
         catch (ArgumentException e) { Error.WriteLine(e.Message); return 2; }
         catch (ProductException e) { Error.WriteLine(e.Message); return 3; }
         catch (EnvironmentException e) { Error.WriteLine(e.Message); return 4; }
         catch (Exception e) { Error.WriteLine(e.Message); return 1; }
     }
+
+    /// <summary>Stable dotted command path (for example rewrite.normalize), never the raw command line.</summary>
+    private static string OperationName(ParseResult parsed)
+    {
+        var names = new List<string>();
+        CommandResult? current = parsed.CommandResult;
+        while (current is not null && current.Parent is not null)
+        {
+            names.Insert(0, current.Command.Name);
+            current = current.Parent as CommandResult;
+        }
+
+        return names.Count == 0 ? "root" : string.Join('.', names);
+    }
     private RootCommand Build()
     {
         var root = new RootCommand("Deterministic .NET hygiene, formatting, and normalization tools.");
+        metrics.AddTo(root);
         // The product version is reported by the product assembly, not the entry assembly of the host process.
         if (!root.Options.OfType<VersionOption>().Any()) { root.Options.Add(new VersionOption("--version")); }
         foreach (VersionOption version in root.Options.OfType<VersionOption>())
@@ -62,30 +129,32 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         var denyAudit = new Option<bool>("--deny-explicit-task") { Description = "Decline the exhaustive audit authorization question without scanning." };
         var auditDirectory = new Option<string?>("--report-dir") { Description = "Local destination for this audit report." };
         root.Options.Add(yoloAll); root.Options.Add(attestAudit); root.Options.Add(denyAudit); root.Options.Add(auditDirectory);
+        auditReportDirectoryOption = auditDirectory;
         root.SetAction(parse => Run(() => parse.GetValue(yoloAll)
             ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? "text")
             : parse.GetValue(attestAudit) || parse.GetValue(denyAudit) || parse.GetValue(auditDirectory) is not null
                 ? throw new ArgumentException("--attest-explicit-task, --deny-explicit-task, and --report-dir require --yolo-all.")
                 : RunAutonomous(parse.GetValue(output) ?? "text")));
         var audit = new Command("audit", "Continue report-only collection for an exhaustive read-only audit.");
-        var auditRun = new Option<string>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
+        var auditRun = new Option<string?>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
+        auditRunOption = auditRun;
         var auditNext = new Command("next", "Emit the next bounded semantic assessment work order."); auditNext.Options.Add(auditRun); auditNext.Options.Add(output);
         auditNext.SetAction(parse => Run(() =>
         {
-            AuditNextWork work = new ReadOnlyAuditEngine(invocation.WorkingDirectory, invocation.Dependencies).Next(parse.GetValue(auditRun)!);
+            AuditNextWork work = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Next(parse.GetValue(auditRun)!);
             Out.WriteLine(JsonSerializer.Serialize(work, Json)); return 0;
         }));
         var auditFile = new Option<string>("--file") { Required = true, Description = "JSON file containing caller-produced semantic judgments." };
         var auditRecord = new Command("record", "Validate and record semantic judgments for this audit only."); auditRecord.Options.Add(auditRun); auditRecord.Options.Add(auditFile); auditRecord.Options.Add(output);
         auditRecord.SetAction(parse => Run(() =>
         {
-            int count = new ReadOnlyAuditEngine(invocation.WorkingDirectory, invocation.Dependencies).Record(parse.GetValue(auditRun)!, parse.GetValue(auditFile)!);
+            int count = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Record(parse.GetValue(auditRun)!, parse.GetValue(auditFile)!);
             Out.WriteLine(parse.GetValue(output) == "json" ? JsonSerializer.Serialize(new { status = "recorded", judgmentCount = count }, Json) : $"Recorded {count} audit judgments."); return 0;
         }));
         var auditFinish = new Command("finish", "Write or refresh the audit JSON and Markdown reports."); auditFinish.Options.Add(auditRun); auditFinish.Options.Add(output);
         auditFinish.SetAction(parse => Run(() =>
         {
-            string status = new ReadOnlyAuditEngine(invocation.WorkingDirectory, invocation.Dependencies).Finish(parse.GetValue(auditRun)!);
+            string status = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Finish(parse.GetValue(auditRun)!);
             if (parse.GetValue(output) == "json")
             {
                 Out.WriteLine(JsonSerializer.Serialize(new { status, run = parse.GetValue(auditRun), reportJson = Path.Combine(parse.GetValue(auditRun)!, "report.json"), reportMarkdown = Path.Combine(parse.GetValue(auditRun)!, "report.md") }, Json));
@@ -170,6 +239,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         expand.Arguments.Add(expandHandle); expand.Options.Add(expandOffset); expand.Options.Add(output);
         expand.SetAction(parse => Run(() => RenderReview(Engine().ExpandReview(parse.GetValue(expandHandle)!, parse.GetValue(expandOffset)), parse.GetValue(output) ?? "text")));
         var handoffHandle = new Argument<string>("batch-handle"); var handoffFile = new Option<string?>("--file");
+        handoffFileOption = handoffFile;
         var handoffOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output." };
         var handoff = new Command("handoff", "Create a durable, transport-neutral frontier-review request.");
         handoff.Arguments.Add(handoffHandle); handoff.Options.Add(handoffFile); handoff.Options.Add(handoffOffset); handoff.Options.Add(output);
@@ -186,7 +256,11 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             return 0;
         }));
         review.Subcommands.Add(accept); review.Subcommands.Add(decide); review.Subcommands.Add(expand); review.Subcommands.Add(handoff); root.Subcommands.Add(review);
-        root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene")));
+        // The root wrapper owns the single metrics reservation for skill commands too, so the group receives no wrapper of its own.
+        AgentSkillCommandGroup skills = AgentSkillCommand.CreateGroup(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null);
+        skillTargetOption = skills.TargetOption;
+        root.Subcommands.Add(skills.Command);
+        // Skill actions are measured by the root wrapper in RunAsync; passing metrics here would reserve the same report twice.
         return root;
     }
     internal int Run(Func<int> action)
@@ -284,7 +358,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
 
             return 3;
         }
-        string run = new ReadOnlyAuditEngine(invocation.WorkingDirectory, invocation.Dependencies).Start(reportDirectory, ToolVersion);
+        string run = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Start(reportDirectory, ToolVersion);
         if (output == "json")
         {
             Out.WriteLine(JsonSerializer.Serialize(new { status = "collecting", auditDirectory = run, authorization = "affirmative caller assertion; identity is not authenticated", next = $"dotnet hygiene audit next --run \"{run}\"" }, Json));
@@ -301,7 +375,9 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
     private sealed record WorkOrderFile(string Path, string CurrentContentSha256, IReadOnlyList<WorkOrderItem> Items);
     private sealed record AutonomousUpdateResult(int ExitCode, object? RevalidatedLifecycle, string Message, bool Handoff = false);
     private object? releaseUpdateState;
-    private string ToolVersion => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+    private string ToolVersion => ProductVersion();
+
+    private static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     private AutonomousUpdateResult TryUpdateInstalledTool()
     {
@@ -376,7 +452,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             var request = new { root, invocationDirectory, tempRoot, packageId, version = candidate.ToString(), manifest = scope.ManifestPath, installPath = scope.ToolPath, shim = scope.ShimPath, parentProcessId = Environment.ProcessId, previousVersion = installed.ToString() };
             File.WriteAllText(requestPath, JsonSerializer.Serialize(request, Json), new System.Text.UTF8Encoding(false));
             File.WriteAllText(helperPath, UpdateHelperScript, new System.Text.UTF8Encoding(false));
-            invocation.Dependencies.StartDetached(invocationDirectory, "-NoProfile", "-NonInteractive", "-File", helperPath, requestPath);
+            Deps().StartDetached(invocationDirectory, "-NoProfile", "-NonInteractive", "-File", helperPath, requestPath);
             handoffStarted = true;
             return new(0, null, "A stable release is available. The updater will wait for this process to exit, update the tool, restart it, and revalidate the lifecycle.", Handoff: true);
         }
@@ -463,7 +539,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     private int RunAutonomousLifecycle(string output, bool explicitBootstrap = false)
     {
         var engine = Engine();
-        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(engine.Root);
+        RepositoryBoundary repository = Deps().RepositoryFor(engine.Root);
         using var transaction = new AutonomousGitCheckpoint(repository);
         try { return RunAutonomousLifecycleCore(output, engine, transaction, explicitBootstrap); }
         catch (Exception error)
@@ -495,7 +571,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Bootstrap failed during restricted formatting. No baseline was accepted or installed as complete.");
                 return 0;
             }
-            RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
+            RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -520,7 +596,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             return 0;
         }
 
-        try { new ProfileManager(engine.Root).ValidateForUpdate(); }
+        try { new ProfileManager(engine.Root, null, Deps().EffectiveFor(engine.Root)).ValidateForUpdate(); }
         catch (ProductException error)
         {
             var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
@@ -593,7 +669,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
                 WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
                 return 0;
             }
-            RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
+            RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
             transaction.Verify();
             RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
             transaction.Verify();
@@ -614,12 +690,12 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(failed, output, "Gate failed during restricted formatting. The gate is incomplete.");
             return 0;
         }
-        RewriteResult normalizedGate = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
+        RewriteResult normalizedGate = Deps().FormatterFor(engine.Root)("normalize", []);
         transaction.Verify();
         RewriteResult formattedGate = new("format", normalizedGate.TargetCount, 0, normalizedGate.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
         string[] changedPaths = normalizedGate.ChangedPaths.Concat(formattedGate.ChangedPaths).Distinct(StringComparer.Ordinal).ToArray();
-        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(engine.Root);
+        RepositoryBoundary repository = Deps().RepositoryFor(engine.Root);
         string[] changedSources = repository.Status().Select(entry => entry.Path).Where(path => path.EndsWith(".cs", StringComparison.Ordinal)).ToArray();
         string branch = repository.Branch();
         string defaultBase = RepositoryReferences.DefaultBase(repository);
@@ -700,7 +776,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle }, output, "Baseline preparation failed during restricted formatting.");
             return 0;
         }
-        RewriteResult normalized = invocation.Dependencies.FormatterFor(engine.Root)("normalize", []);
+        RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
         transaction.Verify();
         RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
         transaction.Verify();
@@ -1002,7 +1078,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
     {
         try
         {
-            ExternalCommandResult result = invocation.Dependencies.RunDotNet(root, environment, args);
+            ExternalCommandResult result = Deps().RunDotNet(root, environment, args);
             return (result.ExitCode, result.StandardOutput, result.StandardError);
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
@@ -1074,7 +1150,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
         // Manual formatter calls are the recovery boundary. Autonomous lifecycle
         // formatting uses the adapter directly after its own checkpoint/authorization.
         // HEAD and worktree facts come from the typed repository boundary of this command scope.
-        RepositoryBoundary repository = invocation.Dependencies.RepositoryFor(root);
+        RepositoryBoundary repository = Deps().RepositoryFor(root);
         string head;
         try { head = repository.Head(); }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { head = ""; }
@@ -1095,7 +1171,7 @@ Remove-Item -LiteralPath $request.tempRoot -Recurse -Force -ErrorAction Silently
             throw new ProductException("Mutating format and normalize commands require a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun.");
         }
 
-        RewriteResult r = invocation.Dependencies.FormatterFor(root)(command, paths);
+        RewriteResult r = Deps().FormatterFor(root)(command, paths);
         if (output == "json")
         {
             Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.TargetCount, r.ChangedCount, r.UnchangedCount, r.ChangedPaths, r.SelectedRuleIds }, Json));

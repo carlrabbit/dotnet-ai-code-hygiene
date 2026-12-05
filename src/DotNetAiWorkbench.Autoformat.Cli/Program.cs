@@ -3,8 +3,13 @@ using System.Reflection;
 using System.Text.Json;
 using DotNetAiWorkbench.AgentSkills;
 using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
+using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
+string toolVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+var metrics = new MetricsCommandOptions("dotnet-autoformat", toolVersion);
 var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.");
+metrics.AddTo(root);
 var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
 root.Options.Add(version);
@@ -16,30 +21,42 @@ foreach (string mode in new[] { "format", "normalize" })
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);
     command.Options.Add(output);
-    command.SetAction(parse => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text")));
+    command.SetAction(parse => metrics.Execute(parse, mode, RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
     root.Subcommands.Add(command);
 }
 var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy.");
 init.Options.Add(output);
-init.SetAction(parse => Run(() => Initialize(parse.GetValue(output) ?? "text")));
+init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
 root.Subcommands.Add(init);
 var defaultPaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);
-root.SetAction(parse => Run(() => parse.GetValue(version) ? ShowVersion() : Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text")));
-root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat")));
+root.SetAction(parse => parse.GetValue(version)
+    ? ShowVersion()
+    : metrics.Execute(parse, "normalize", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Render("normalize", parse.GetValue(defaultPaths) ?? [], parse.GetValue(defaultNoRestore), parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
+root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "dotnet-autoformat.SKILL.md", "dotnet-autoformat", "dotnet-autoformat"), metrics));
 return await root.Parse(args).InvokeAsync();
 
 static int ShowVersion() { Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0"); return 0; }
 static int Run(Func<int> action) { try { return action(); } catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; } }
-static int Render(string mode, string[] paths, bool noRestore, string output)
+static string[] NoFiles() => [];
+static string[] RepositoryOrWorkingDirectory()
+{
+    try { return [FindRoot()]; }
+    catch (ProductException) { return [Environment.CurrentDirectory]; }
+}
+static int Render(string mode, string[] paths, bool noRestore, string output, ExecutionScope scope)
 {
     ValidateOutput(output);
     string repo = FindRoot();
-    EnsurePolicy(repo);
-    RewriteResult result = new RewriteEngine(repo).Rewrite(mode, paths, noRestore);
+    using (ExecutionScope policy = scope.Child("policy.managedBlock", measureResources: false))
+    {
+        EnsurePolicy(repo);
+        policy.Finish(ExecutionOutcome.Complete);
+    }
+    RewriteResult result = new RewriteEngine(repo, scope).Rewrite(mode, paths, noRestore);
     var report = new { status = "complete", mode, targetCount = result.TargetCount, changedCount = result.ChangedCount, selectedPaths = result.SelectedPaths, changedPaths = result.ChangedPaths, phases = mode == "format" ? new[] { "sdk-whitespace" } : new[] { "csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout" }, selectedRules = result.SelectedRuleIds, notices = result.Notices };
     if (output == "json")
     {
@@ -57,12 +74,17 @@ static int Render(string mode, string[] paths, bool noRestore, string output)
 
     return 0;
 }
-static int Initialize(string output)
+static int Initialize(string output, ExecutionScope scope)
 {
     ValidateOutput(output);
     string repo = FindRoot();
     // One project-aware evaluation covers create, upgrade and validate; the outcome records what actually changed.
-    AutoformatPolicy.PolicyInitialization outcome = AutoformatPolicy.Initialize(repo);
+    AutoformatPolicy.PolicyInitialization outcome;
+    using (ExecutionScope policy = scope.Child("policy.initialize", measureResources: false))
+    {
+        outcome = AutoformatPolicy.Initialize(repo);
+        policy.Finish(ExecutionOutcome.Complete);
+    }
     string[] changedPaths = outcome == AutoformatPolicy.PolicyInitialization.Ready ? [] : [".editorconfig"];
     string status = outcome switch
     {
@@ -111,7 +133,6 @@ static void EnsurePolicy(string repo)
             throw new ProductException($"The managed Autoformat policy is missing or has drifted at '{key}'. Repair .editorconfig or rerun 'dotnet autoformat init' before formatting.");
         }
     }
-    AutoformatPolicy.ValidateEffectiveMechanicalSettings(repo);
 }
 static void ValidateOutput(string output)
 {

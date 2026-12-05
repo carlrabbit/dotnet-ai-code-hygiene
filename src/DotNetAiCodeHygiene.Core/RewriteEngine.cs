@@ -10,7 +10,9 @@ public sealed class RewriteEngine
 {
     internal static IReadOnlyList<string> ApprovedDiagnostics => AutoRewriteEngine.ApprovedDiagnostics;
     private readonly AutoRewriteEngine inner;
-    public RewriteEngine(string? cwd = null) => inner = new(cwd, requireCleanCheckpoint: false);
+    public RewriteEngine(string? cwd = null, DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope = null) => inner = scope is null
+        ? new(cwd, requireCleanCheckpoint: false)
+        : new(cwd, requireCleanCheckpoint: false, scope);
     internal RewriteEngine(string? cwd, Func<string, string, string[], string[], string, (int ExitCode, string Output)> phaseRunner)
         => inner = new(cwd, (workspace, phase, files, diagnostics, _, reportDirectory)
             => phaseRunner(workspace, phase, files, diagnostics, reportDirectory));

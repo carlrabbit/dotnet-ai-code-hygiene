@@ -207,6 +207,112 @@ public sealed class CliCommandUnitTests
         return new CommandOutcome(exitCode, standardOutput.ToString(), standardError.ToString());
     }
 
+    // Single reservation (MET-03): the root wrapper reserves the destination once; the skill subcommand adds no second reservation.
+    [Test]
+    public async Task SkillShowWithMetricsWritesOneRecordThroughTheRootWrapper()
+    {
+        string repo = NewRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "hygiene-metrics-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "skill", "show", "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsTrue();
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
+            await Assert.That(document.RootElement.GetProperty("operation").GetString()).IsEqualTo("skill.show");
+        }
+        finally
+        {
+            if (File.Exists(destination)) { File.Delete(destination); }
+            Delete(repo);
+        }
+    }
+
+    // Destination protection (MET-03): from a nested directory, the actual repository root is protected, not only the invocation directory.
+    [Test]
+    public async Task MetricsDestinationInsideTheRepositoryIsRejectedFromANestedDirectory()
+    {
+        string repo = NewRepository();
+        string destination = Path.Combine(repo, "tests", "metrics.json");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+            Directory.CreateDirectory(Path.Combine(repo, "tests"));
+
+            CommandOutcome result = await InvokeAsync(Path.Combine(repo, "src"), ControlledDependencies.UnbornCleanRepository(), "rules", "--output", "json", "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(2);
+            await Assert.That(File.Exists(destination)).IsFalse();
+        }
+        finally { Delete(repo); }
+    }
+
+    [Test]
+    public async Task ValidMetricsDestinationOutsideTheRepositoryIsWrittenFromANestedDirectory()
+    {
+        string repo = NewRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "hygiene-nested-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "src"));
+
+            CommandOutcome result = await InvokeAsync(Path.Combine(repo, "src"), ControlledDependencies.UnbornCleanRepository(), "rules", "--output", "json", "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
+            await Assert.That(document.RootElement.GetProperty("outcome").GetString()).IsEqualTo("complete");
+        }
+        finally
+        {
+            if (File.Exists(destination)) { File.Delete(destination); }
+            Delete(repo);
+        }
+    }
+
+    // Explicit audit output (MET-03): a destination inside the audit report directory is refused before the audit runs.
+    [Test]
+    public async Task MetricsDestinationInsideAnExplicitAuditReportDirectoryIsRejected()
+    {
+        string repo = NewRepository();
+        string report = Path.Combine(repo, "audit-report");
+        string destination = Path.Combine(report, "metrics.json");
+        try
+        {
+            Directory.CreateDirectory(report);
+
+            CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "--yolo-all", "--deny-explicit-task", "--report-dir", report, "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(2);
+            await Assert.That(File.Exists(destination)).IsFalse();
+        }
+        finally { Delete(repo); }
+    }
+
+    // Truthful failure (MET-01): a command that exits nonzero is recorded as failed with that exit code, and its stdout is unchanged.
+    [Test]
+    public async Task FailedCommandIsRecordedAsFailedWithItsActualExitCode()
+    {
+        string repo = NewRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "hygiene-failed-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            CommandOutcome plain = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "audit", "next", "--run", Path.Combine(repo, "missing-run"));
+            CommandOutcome result = await InvokeAsync(repo, ControlledDependencies.UnbornCleanRepository(), "audit", "next", "--run", Path.Combine(repo, "missing-run"), "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(plain.ExitCode);
+            await Assert.That(result.StandardOutput).IsEqualTo(plain.StandardOutput);
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllBytesAsync(destination));
+            await Assert.That(document.RootElement.GetProperty("outcome").GetString()).IsEqualTo("failed");
+            await Assert.That(document.RootElement.GetProperty("exitCode").GetInt32()).IsEqualTo(result.ExitCode);
+        }
+        finally
+        {
+            if (File.Exists(destination)) { File.Delete(destination); }
+            Delete(repo);
+        }
+    }
+
     private static string NewRepository() => ControlledDependencies.CreateRepository("cli-unit");
 
     private static void Delete(string path)

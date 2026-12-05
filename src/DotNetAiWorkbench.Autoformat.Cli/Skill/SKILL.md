@@ -32,4 +32,5 @@ Paths are repository files or folders. Explicit files must be `.cs` files, and p
 
 - Read the report's changed and selected counts and any notices. Inspect the Git diff before you commit or report success.
 - If a phase fails, the command reports the failure and leaves edits in the working tree. Do not assume the tree is clean or rerun blindly. List the changed paths and recover them explicitly with the user's agreement.
+- To measure a run, pass `--metrics <new-file>` with a path outside the repository. It writes one JSON execution record and a compact stderr summary; stdout and the exit code are unchanged. The file must not already exist.
 - A construct that must keep its written form can carry `// autoformat:retain <rule-id> -- <reason>`. Add one only for a real, specific reason, and never to avoid a change you have not examined.
