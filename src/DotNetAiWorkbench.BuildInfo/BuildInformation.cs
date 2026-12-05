@@ -12,10 +12,10 @@ namespace DotNetAiWorkbench.BuildInfo;
 /// </summary>
 internal static class BuildInformation
 {
-    /// <summary>The planner-authored root-help pointer shared by every workbench CLI (AGENT-HELP, M0038).</summary>
+    /// <summary>The planner-authored root-help pointer shared by every workbench CLI (AGENT-HELP, M0039).</summary>
     internal const string HelpPointer =
-        "Local workbench setup, deployment and hotfixes: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup\n" +
-        "Use --build-info to identify the running revision. Workbench updates are explicit operator actions; tools do not update themselves.";
+        "Local workbench setup and development deployment: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup\n" +
+        "Use --build-info to identify the running build. Workbench updates are explicit operator actions; tools do not update themselves.";
 
     /// <summary>Help text of the shared <c>--build-info</c> option.</summary>
     internal const string BuildInfoDescription = "Print the running tool's version, source revision and deployment identity as JSON.";

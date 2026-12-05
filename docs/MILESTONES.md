@@ -292,6 +292,15 @@ Retire all executable-managed package discovery/update/restart behavior, preserv
 Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
 Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.
 
+## M0039 — Two-channel workbench deployment and direct agent workflow
+**State:** COMPLETE — implemented and focused two-channel deployment check passed (2026-12-05)
+**Mode:** AI-executed; ordinary PR review
+
+Replace M0038 arbitrary revision pinning with default and shared dev channels, remove selection/activation scripts, explicitly migrate launcher protocol and simplify routine consumer instructions. Provide reusable declarative planner extension for direct AgentTrace usage and scoped Autoformat completion, with no executable integration or automatic adoption. Keep NuGet and product contracts unchanged; one focused disposable deployment check.
+
+Primary milestone: `docs/milestones/M0039-two-channel-workbench-and-planning-extension.md`.
+Planner-seeded ledger: `.execution/M0039-two-channel-workbench-and-planning-extension.md`.
+
 ## M0040 — Autoformat execution consolidation and processing architecture
 **State:** ready
 **Mode:** AI-executed; ordinary independent PR review

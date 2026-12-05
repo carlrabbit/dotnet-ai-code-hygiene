@@ -7,7 +7,7 @@ description: Format C# source with the dotnet autoformat tool inside a Git repos
 
 `dotnet autoformat` (tool package `DotNetAiWorkbench.Autoformat.Tool`) applies the workbench's fixed mechanical C# formatting to a Git repository: a managed `.editorconfig` policy, C# syntax and readability canonicalization, and SDK style and whitespace passes. It is an independent mutator. It does not run semantic review and does not read Hygiene profiles, approvals or review state.
 
-Use `dotnet autoformat --build-info` to identify the executing workbench revision. For local setup, session pinning, deployment and authorized hotfixes, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup). Follow the workbench revision and hotfix authority specified by your milestone.
+Use `dotnet autoformat --build-info` to diagnose the executing workbench build. Ordinary work uses the installed default; no version selection is required. For setup or explicitly authorized workbench development, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup).
 
 Use it when the user asks you to format or normalize C# source, or to establish the formatting policy. Do not use it to review code quality or to inspect a diff; read the repository and its Git diff for that.
 

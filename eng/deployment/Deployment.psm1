@@ -1,22 +1,31 @@
 #requires -Version 7.0
-# Local workbench deployment lifecycle (M0038). Entry scripts in eng/ select an explicit operation; the product behavior
-# lives in the native launcher and the published CLIs. Everything here is local: no package feed, no release version, no
-# persistent environment or PATH change. Requires PowerShell 7.
+# Local workbench deployment lifecycle (M0038; two fixed channels in M0039). Entry scripts in eng/ select an explicit
+# operation; the product behavior lives in the native launcher and the published CLIs. Everything here is local: no package
+# feed, no release version, no persistent environment or PATH change. Requires PowerShell 7.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Manifest and channel pointer schema.
 $script:SchemaVersion = 1
+# Installation protocol carried by the ownership marker (launcher compatibility), separate from the manifest/pointer schema.
+$script:InstallationProtocolVersion = 2
+$script:OwnerName = 'DotNetAiWorkbench'
 $script:RuntimeIdentifier = 'win-x64'
 $script:RevisionPattern = '^[0-9a-f]{40}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$'
 $script:Sha40Pattern = '^[0-9a-f]{40}$'
 $script:MarkerFileName = 'workbench-installation.json'
-$script:ActiveFileName = 'active.json'
 $script:ManifestFileName = 'manifest.json'
 $script:LockFileName = 'activation.lock'
 $script:LauncherProject = 'src/DotNetAiWorkbench.Launcher/DotNetAiWorkbench.Launcher.csproj'
 $script:LauncherFiles = @('DotNetAiWorkbench.Launcher.dll', 'DotNetAiWorkbench.Launcher.runtimeconfig.json', 'DotNetAiWorkbench.Launcher.deps.json')
 $script:LauncherApphost = 'DotNetAiWorkbench.Launcher.exe'
+
+# Exactly two fixed channels, each with one pointer file. There is no catalog and no revision selection.
+$script:ChannelPointers = [ordered]@{
+    default     = 'active.json'
+    development = 'dev.json'
+}
 
 # Stable entrypoint names and the product keys they dispatch to. Product projects come from the shared release registry.
 $script:Entrypoints = [ordered]@{
@@ -44,6 +53,23 @@ function Get-WorkbenchProducts {
             Entrypoint = $script:Entrypoints[$key]
         }
     }
+}
+
+function Get-WorkbenchPointerFileName {
+    <# The fixed pointer file that selects one channel's deployment. #>
+    param([Parameter(Mandatory)][ValidateSet('default', 'development')][string] $Channel)
+    $script:ChannelPointers[$Channel]
+}
+
+function Get-WorkbenchChannelSelection {
+    <#
+    WORKBENCH_DEV for launchers and status: unset or empty and 0 select the default channel, exactly 1 selects the development
+    channel, and any other value is a configuration error. The launcher implements the same rule.
+    #>
+    param([AllowNull()][AllowEmptyString()][string] $Value)
+    if ([string]::IsNullOrEmpty($Value) -or $Value -ceq '0') { return 'default' }
+    if ($Value -ceq '1') { return 'development' }
+    throw 'WORKBENCH_DEV must be unset, empty or 0 for the default channel, or 1 for the development channel. No channel was selected; correct the value.'
 }
 
 function Get-WorkbenchConfiguredRoot {
@@ -78,39 +104,69 @@ function Test-WorkbenchPathWithin {
     $p.StartsWith($c, [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Read-WorkbenchMarker {
+    <# The ownership marker as a hashtable of its top-level fields, or $null when it is not a JSON object. #>
+    param([Parameter(Mandatory)][string] $Marker)
+    try { $value = Get-Content -LiteralPath $Marker -Raw | ConvertFrom-Json } catch { return $null }
+    if ($value -isnot [pscustomobject]) { return $null }
+    $fields = @{}
+    foreach ($property in $value.PSObject.Properties) { $fields[$property.Name] = $property.Value }
+    $fields
+}
+
+function Assert-WorkbenchMarker {
+    <#
+    Accepts only the current installation protocol owned by this workbench. A protocol-1 root is refused with a fresh-root
+    migration instruction; nothing here modifies it.
+    #>
+    param([Parameter(Mandatory)][string] $Marker)
+    $fields = Read-WorkbenchMarker -Marker $Marker
+    if ($null -eq $fields -or $fields['owner'] -cne $script:OwnerName) {
+        throw 'The installation ownership marker is malformed or belongs to another tool. Correct the configured root; nothing was changed.'
+    }
+    if ($fields['schemaVersion'] -eq 1) {
+        throw 'WORKBENCH_HOME holds an installation of protocol 1 (M0038 revision-pinning launchers). Protocol 2 does not upgrade it in place; nothing was changed. Deploy from a clean committed checkout to a new absent or empty WORKBENCH_HOME, then replace the bin directory in your user PATH and clear WORKBENCH_REVISION. Leave the old root untouched until no tools are running.'
+    }
+    if ($fields['schemaVersion'] -ne $script:InstallationProtocolVersion) {
+        throw 'The installation ownership marker uses an unsupported protocol. Use a new absent or empty WORKBENCH_HOME; nothing was changed.'
+    }
+}
+
 function Assert-WorkbenchOwnedRoot {
-    <# Operations other than deploy require an initialized root that this workbench owns. #>
+    <# Operations other than deploy require an initialized root that this workbench owns at the current protocol. #>
     param([Parameter(Mandatory)][string] $Root)
     $marker = Join-Path $Root $script:MarkerFileName
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
         throw "WORKBENCH_HOME has no workbench ownership marker. Run eng/deploy.ps1 once to initialize an empty configured root, or correct WORKBENCH_HOME."
     }
-    $owner = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-    if ($owner.schemaVersion -ne $script:SchemaVersion -or $owner.owner -cne 'DotNetAiWorkbench') {
-        throw 'The installation ownership marker is malformed or belongs to another tool. Correct the configured root.'
-    }
+    Assert-WorkbenchMarker -Marker $marker
 }
 
 function Initialize-WorkbenchRoot {
-    <# Creates an absent or empty configured root, or accepts a root already owned by this workbench. Refuses anything else. #>
+    <#
+    Creates an absent or empty configured root, or accepts a root already owned by this protocol. The ownership marker is verified
+    before anything in an existing root is created or modified; a protocol-1 or foreign root is refused unchanged.
+    #>
     param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $SourceRoot)
     if ((Test-WorkbenchPathWithin -Path $Root -Container $SourceRoot) -or (Test-WorkbenchPathWithin -Path $SourceRoot -Container $Root)) {
         throw 'WORKBENCH_HOME must not overlap the workbench source checkout. Choose a separate local installation root.'
     }
+    $marker = Join-Path $Root $script:MarkerFileName
     if (Test-Path -LiteralPath $Root) {
         Assert-WorkbenchNoReparse -Path $Root
         $existing = @(Get-ChildItem -LiteralPath $Root -Force)
-        $marker = Join-Path $Root $script:MarkerFileName
-        if ($existing.Count -gt 0 -and -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+        if (Test-Path -LiteralPath $marker -PathType Leaf) {
+            Assert-WorkbenchMarker -Marker $marker
+        }
+        elseif ($existing.Count -gt 0) {
             throw 'WORKBENCH_HOME exists, is not empty and has no workbench ownership marker. Choose an absent or empty directory; nothing was changed.'
         }
     }
     foreach ($directory in @($Root, (Join-Path $Root 'bin'), (Join-Path $Root 'deployments'), (Join-Path $Root 'staging'))) {
         if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory | Out-Null }
     }
-    $marker = Join-Path $Root $script:MarkerFileName
     if (-not (Test-Path -LiteralPath $marker)) {
-        Write-WorkbenchUtf8 -Path $marker -Text (ConvertTo-Json -InputObject ([ordered]@{ schemaVersion = $script:SchemaVersion; owner = 'DotNetAiWorkbench'; kind = 'local-installation' }) -Compress)
+        Write-WorkbenchUtf8 -Path $marker -Text (ConvertTo-Json -InputObject ([ordered]@{ schemaVersion = $script:InstallationProtocolVersion; owner = $script:OwnerName; kind = 'local-installation' }) -Compress)
     }
 }
 
@@ -194,9 +250,9 @@ function Assert-WorkbenchBuildInfo {
 
 function Get-WorkbenchLauncherState {
     <#
-    Protocol-1 launcher compatibility (A2): the ownership marker's schemaVersion and owner plus the presence of the expected
-    installed launcher files. Returns 'fresh' (no launcher yet) or 'compatible' (reuse unchanged, no publish, no hash comparison).
-    Anything partial or unsupported stops deployment with a repair or new-root instruction.
+    Protocol-2 launcher compatibility: the ownership marker plus the presence of the expected installed launcher files.
+    Returns 'fresh' (no launcher yet) or 'compatible' (reuse unchanged, no publish, no hash comparison). Anything partial or
+    unsupported stops deployment with a repair or fresh-root instruction.
     #>
     param([Parameter(Mandatory)][string] $Root)
     $bin = Join-Path $Root 'bin'
@@ -206,10 +262,7 @@ function Get-WorkbenchLauncherState {
     if ($present.Count -ne $expected.Count) {
         throw 'The configured bin directory holds an incomplete launcher. Repair the bin directory, or reinitialize in a new WORKBENCH_HOME; nothing was changed.'
     }
-    $owner = Get-Content -LiteralPath (Join-Path $Root $script:MarkerFileName) -Raw | ConvertFrom-Json
-    if ($owner.schemaVersion -ne $script:SchemaVersion -or $owner.owner -cne 'DotNetAiWorkbench') {
-        throw 'The installed launcher uses an unsupported protocol for this checkout. Reinitialize in a new WORKBENCH_HOME; nothing was changed.'
-    }
+    Assert-WorkbenchMarker -Marker (Join-Path $Root $script:MarkerFileName)
     'compatible'
 }
 
@@ -243,11 +296,15 @@ function New-WorkbenchManifest {
 
 function Invoke-WorkbenchDeploy {
     <#
-    Builds one complete immutable three-tool deployment from the clean committed source checkout of $SourceRoot. The
-    result is published to deployments/<id> only after every apphost is built and verified; activation is separate unless
-    -Activate is supplied, and failures leave the prior active selection unchanged.
+    Builds one complete immutable three-tool deployment from the clean committed source checkout of $SourceRoot and, only after
+    every apphost is built and verified, atomically replaces the pointer of exactly one channel. The default channel and the
+    development channel are independent; the process's WORKBENCH_DEV selector is never consulted. A failure leaves every
+    pointer unchanged.
     #>
-    param([Parameter(Mandatory)][string] $SourceRoot, [switch] $Activate, [switch] $SmokeFailBeforePublication)
+    param(
+        [Parameter(Mandatory)][string] $SourceRoot,
+        [ValidateSet('default', 'development')][string] $Channel = 'default'
+    )
     $root = Get-WorkbenchConfiguredRoot
     Initialize-WorkbenchRoot -Root $root -SourceRoot $SourceRoot
     $identity = Get-WorkbenchSourceIdentity -SourceRoot $SourceRoot
@@ -294,9 +351,7 @@ function Invoke-WorkbenchDeploy {
         $manifest = New-WorkbenchManifest -DeploymentId $deploymentId -Sha $sha -Version $version
         Write-WorkbenchUtf8 -Path (Join-Path $staging $script:ManifestFileName) -Text (ConvertTo-Json -InputObject $manifest -Depth 6)
 
-        if ($SmokeFailBeforePublication) { throw 'Injected publication failure for the deployment smoke; the staged deployment was removed and the active selection is unchanged.' }
-
-        # Publication: a same-volume rename. Every apphost was verified above, so the published directory is complete.
+        # Publication of the complete deployment: a same-volume rename. Every apphost was verified above.
         [IO.Directory]::Move($staging, $finalDirectory)
         Remove-Item -LiteralPath $launcherStaging -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -307,15 +362,15 @@ function Invoke-WorkbenchDeploy {
         throw
     }
 
-    $previous = $null
-    if ($Activate) { $previous = Set-WorkbenchActiveDeployment -Root $root -DeploymentId $deploymentId }
+    # Only the explicitly targeted channel pointer changes, after the complete deployment exists.
+    $previous = Set-WorkbenchPointer -Root $root -Channel $Channel -DeploymentId $deploymentId
     [pscustomobject]@{
         Root = $root
+        Channel = $Channel
         DeploymentId = $deploymentId
         SourceRevision = $sha
         Version = $version
-        Activated = [bool]$Activate
-        PreviousActive = $previous
+        PreviousDeployment = $previous
         LauncherState = $launcherState
     }
 }
@@ -346,33 +401,42 @@ function Test-WorkbenchDeployment {
     $manifest
 }
 
-function Get-WorkbenchActiveDeploymentId {
-    <# The active pointer: $null when absent; throws when present but unreadable or invalid. #>
-    param([Parameter(Mandatory)][string] $Root)
-    $pointer = Join-Path $Root $script:ActiveFileName
+function Get-WorkbenchChannelDeploymentId {
+    <# A channel's selected deployment: $null when its pointer is absent; throws when present but unreadable or invalid. #>
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][ValidateSet('default', 'development')][string] $Channel)
+    $pointer = Join-Path $Root (Get-WorkbenchPointerFileName -Channel $Channel)
     if (-not (Test-Path -LiteralPath $pointer -PathType Leaf)) { return $null }
-    try { $active = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json } catch { throw 'The active deployment pointer is unreadable.' }
-    if ($active.schemaVersion -ne $script:SchemaVersion -or [string]$active.deploymentId -notmatch $script:RevisionPattern) {
-        throw 'The active deployment pointer is invalid.'
+    try {
+        $selected = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json
+        $schema = $selected.schemaVersion
+        $id = [string]$selected.deploymentId
     }
-    [string]$active.deploymentId
+    catch { throw "The $Channel deployment pointer is unreadable." }
+    if ($schema -ne $script:SchemaVersion -or $id -notmatch $script:RevisionPattern) {
+        throw "The $Channel deployment pointer is invalid."
+    }
+    $id
 }
 
-function Set-WorkbenchActiveDeployment {
+function Set-WorkbenchPointer {
     <#
-    Explicit activation. Validates the complete candidate first, serializes writers with an installation-local lock, and
-    atomically replaces active.json through a same-directory temporary file. Returns the previous active ID, if any.
+    Replaces one channel pointer after validating the complete candidate. Writers are serialized by an installation-local lock and
+    the pointer is replaced atomically through a same-directory temporary file. Returns the previously selected ID of that channel.
     #>
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $DeploymentId)
+    param(
+        [Parameter(Mandatory)][string] $Root,
+        [Parameter(Mandatory)][ValidateSet('default', 'development')][string] $Channel,
+        [Parameter(Mandatory)][string] $DeploymentId
+    )
     Assert-WorkbenchOwnedRoot -Root $Root
     $null = Test-WorkbenchDeployment -Root $Root -DeploymentId $DeploymentId
     $lock = Enter-WorkbenchLock -Root $Root
     try
     {
         $previous = $null
-        try { $previous = Get-WorkbenchActiveDeploymentId -Root $Root } catch { $previous = $null }
-        $pointer = Join-Path $Root $script:ActiveFileName
-        $temporary = Join-Path $Root ("active.$([guid]::NewGuid().ToString('N')).tmp")
+        try { $previous = Get-WorkbenchChannelDeploymentId -Root $Root -Channel $Channel } catch { $previous = $null }
+        $pointer = Join-Path $Root (Get-WorkbenchPointerFileName -Channel $Channel)
+        $temporary = Join-Path $Root ("pointer.$([guid]::NewGuid().ToString('N')).tmp")
         Write-WorkbenchUtf8 -Path $temporary -Text (ConvertTo-Json -InputObject ([ordered]@{ schemaVersion = $script:SchemaVersion; deploymentId = $DeploymentId }) -Compress)
         # Readers that hold the pointer open briefly can refuse the replacement; retry under the installation lock.
         $replaced = $false
@@ -396,34 +460,12 @@ function Enter-WorkbenchLock {
     {
         try { return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
         catch [IO.IOException] {
-            if ([DateTime]::UtcNow -gt $deadline) { throw 'Another activation holds the installation lock; try again after it finishes.' }
+            if ([DateTime]::UtcNow -gt $deadline) { throw 'Another deployment holds the installation lock; try again after it finishes.' }
             Start-Sleep -Milliseconds 100
         }
     }
 }
 
-function Get-WorkbenchDeploymentSummaries {
-    <# Complete deployments with their recorded version and commit, read from their manifests only. #>
-    param([Parameter(Mandatory)][string] $Root)
-    $deployments = Join-Path $Root 'deployments'
-    if (-not (Test-Path -LiteralPath $deployments)) { return @() }
-    foreach ($directory in @(Get-ChildItem -LiteralPath $deployments -Directory))
-    {
-        $manifestPath = Join-Path $directory.FullName $script:ManifestFileName
-        if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { continue }
-        try { $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json } catch { continue }
-        if ($manifest.schemaVersion -ne $script:SchemaVersion -or $manifest.deploymentId -cne $directory.Name) { continue }
-        # Cheap completeness: every declared apphost must exist. Full identity verification runs on activation and use.
-        $complete = $true
-        foreach ($key in $script:Entrypoints.Keys) {
-            $relative = [string]$manifest.products.$key
-            if ([string]::IsNullOrEmpty($relative) -or -not (Test-Path -LiteralPath (Join-Path $directory.FullName ($relative -replace '/', [IO.Path]::DirectorySeparatorChar)) -PathType Leaf)) { $complete = $false }
-        }
-        if (-not $complete) { continue }
-        [pscustomobject]@{ DeploymentId = $directory.Name; Version = $manifest.version; SourceRevision = $manifest.sourceRevision }
-    }
-}
-
 Export-ModuleMember -Function Get-WorkbenchConfiguredRoot, Assert-WorkbenchOwnedRoot, Initialize-WorkbenchRoot, Invoke-WorkbenchDeploy,
-    Test-WorkbenchDeployment, Get-WorkbenchActiveDeploymentId, Set-WorkbenchActiveDeployment, Get-WorkbenchDeploymentSummaries,
+    Test-WorkbenchDeployment, Get-WorkbenchChannelDeploymentId, Get-WorkbenchChannelSelection, Get-WorkbenchPointerFileName,
     Get-WorkbenchProducts, Get-WorkbenchEntrypoints, Get-WorkbenchBuildInfo, Get-WorkbenchSourceIdentity
