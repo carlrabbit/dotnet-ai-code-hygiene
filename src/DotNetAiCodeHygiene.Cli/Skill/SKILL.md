@@ -46,4 +46,6 @@ A selected batch lists rule-specific questions. Answer each one independently, b
 
 `dotnet hygiene --yolo-all` is a separate exhaustive read-only audit. The first call asks whether the user explicitly tasked you. Pass `--attest-explicit-task` only if they did, and `--deny-explicit-task` if they did not. Then continue with `dotnet hygiene audit next`, `audit record` and `audit finish`, recording only judgments you actually made.
 
+To measure a command that supports it, pass `--metrics <new-file>` with a path outside the repository and the working directory. It writes one JSON execution record and a compact stderr summary; stdout and the exit code are unchanged.
+
 Exit code 0 means the command ran; check its reported status. Exit code 2 means an invalid invocation. Exit code 3 means an authorization or unusable state or safety prerequisite was not met. Exit code 4 means a required dependency is missing. Exit code 5 means an audit report is incomplete.

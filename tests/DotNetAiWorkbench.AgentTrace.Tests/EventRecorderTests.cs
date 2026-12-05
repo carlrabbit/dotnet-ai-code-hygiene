@@ -333,6 +333,99 @@ public sealed class EventRecorderTests
         await Assert.That(await File.ReadAllBytesAsync(databasePath)).IsEquivalentTo(sentinel);
     }
 
+    // Metrics destinations (MET-03): a destination inside the configured store, even when it lies outside the repository, is refused before the store is touched.
+    [Test]
+    public async Task MetricsDestinationInsideAnExternalConfiguredStoreIsRefused()
+    {
+        using var repo = new TemporaryRepository();
+        string store = Path.Combine(Path.GetTempPath(), "agenttrace-store-" + Guid.NewGuid().ToString("N"));
+        string destination = Path.Combine(store, "metrics.json");
+        try
+        {
+            Directory.CreateDirectory(store);
+            await repo.SetConfigAsync("jsonl", store);
+            ProcessResult result = await repo.Cli("mark", "--session", "guarded", "--note", "store-guard", "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsFalse();
+        }
+        finally { if (Directory.Exists(store)) { Directory.Delete(store, recursive: true); } }
+    }
+
+    // SQLite sidecars and the lock directory are protected even when the database file itself does not exist yet.
+    [Test]
+    public async Task MetricsDestinationOnASqliteSidecarIsRefused()
+    {
+        using var repo = new TemporaryRepository();
+        string store = Path.Combine(Path.GetTempPath(), "agenttrace-sqlite-" + Guid.NewGuid().ToString("N"));
+        string database = Path.Combine(store, "trace.db");
+        try
+        {
+            Directory.CreateDirectory(store);
+            Directory.CreateDirectory(database + ".locks");
+            await repo.SetConfigAsync("sqlite", database);
+            ProcessResult wal = await repo.Cli("mark", "--session", "guarded", "--note", "wal-guard", "--metrics", database + "-wal");
+            ProcessResult locks = await repo.Cli("mark", "--session", "guarded", "--note", "lock-guard", "--metrics", database + ".locks" + Path.DirectorySeparatorChar + "metrics.json");
+
+            await Assert.That(wal.ExitCode).IsNotEqualTo(0);
+            await Assert.That(locks.ExitCode).IsNotEqualTo(0);
+            await Assert.That(File.Exists(database + "-wal")).IsFalse();
+        }
+        finally { if (Directory.Exists(store)) { Directory.Delete(store, recursive: true); } }
+    }
+
+    // Privacy (MET-03/VAL-01): sensitive note text reaches the store but never the metrics record.
+    [Test]
+    public async Task MetricsRecordNeverContainsTheRecordedNoteText()
+    {
+        using var repo = new TemporaryRepository();
+        string sentinel = "SENTINEL-" + Guid.NewGuid().ToString("N");
+        string destination = Path.Combine(Path.GetTempPath(), "agenttrace-metrics-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            ProcessResult result = await repo.Cli("mark", "--session", "privacy", "--note", sentinel, "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(destination)).DoesNotContain(sentinel);
+        }
+        finally { if (File.Exists(destination)) { File.Delete(destination); } }
+    }
+
+    // MET-03: without --repo, a nested working directory resolves the real repository root, so a metrics destination inside that repository is refused.
+    [Test]
+    public async Task MetricsDestinationInsideTheRepositoryIsRefusedFromANestedDirectoryWithoutRepo()
+    {
+        using var repo = new TemporaryRepository();
+        string nested = Path.Combine(repo.Path, "src");
+        string testsDirectory = Path.Combine(repo.Path, "tests");
+        string destination = Path.Combine(testsDirectory, "metrics.json");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(testsDirectory);
+
+        ProcessResult result = await repo.CliFrom(nested, "mark", "--session", "nested", "--note", "nested-guard", "--metrics", destination);
+
+        await Assert.That(result.ExitCode).IsNotEqualTo(0);
+        await Assert.That(File.Exists(destination)).IsFalse();
+    }
+
+    // MET-03: an explicit export output file must not be the same file as the metrics destination.
+    [Test]
+    public async Task ExportOutputCollidingWithMetricsDestinationIsRefused()
+    {
+        using var repo = new TemporaryRepository();
+        string destination = Path.Combine(Path.GetTempPath(), "agenttrace-collision-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            await repo.Cli("mark", "--session", "collide", "--note", "seed");
+            ProcessResult result = await repo.Cli("export", "--session", "collide", "--out", destination, "--metrics", destination);
+
+            await Assert.That(result.ExitCode).IsNotEqualTo(0);
+            await Assert.That(File.Exists(destination)).IsFalse();
+        }
+        finally { if (File.Exists(destination)) { File.Delete(destination); } }
+    }
+
     [Test]
     public async Task ModelProjectionUsesExactFingerprintAndKeepsUnmatchedEnd()
     {
@@ -376,9 +469,14 @@ internal sealed class TemporaryRepository : IDisposable
 
     public Task<ProcessResult> Cli(params string[] args) => RunAsync("dotnet", [_cli, .. args, "--repo", Path]);
 
-    private async Task<ProcessResult> RunAsync(string executable, string[] args)
+    /// <summary>Runs the CLI from a given working directory without --repo, so repository discovery is exercised.</summary>
+    public Task<ProcessResult> CliFrom(string workingDirectory, params string[] args) => RunAsync("dotnet", [_cli, .. args], workingDirectory);
+
+    private Task<ProcessResult> RunAsync(string executable, string[] args) => RunAsync(executable, args, Path);
+
+    private async Task<ProcessResult> RunAsync(string executable, string[] args, string workingDirectory)
     {
-        var info = new ProcessStartInfo(executable) { WorkingDirectory = Path, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(executable) { WorkingDirectory = workingDirectory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string argument in args)
         {
             info.ArgumentList.Add(argument);

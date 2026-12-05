@@ -1,0 +1,18 @@
+{
+    "target":  "workbench",
+    "architecture":  "baseline",
+    "revision":  "d10f24acd2177212848a8c58259734ee8aa76dd3",
+    "scope":  "",
+    "startedUtc":  "2026-12-03T08:08:30.5804306Z",
+    "checkoutMs":  1016.3,
+    "checkoutExitCode":  0,
+    "headAfterCheckout":  "d10f24acd2177212848a8c58259734ee8aa76dd3",
+    "initMs":  14784.5,
+    "initExitCode":  0,
+    "checkpointHead":  "47da0a89dfe99bf3b13c01d2df6949d2c1b1b8fa",
+    "checkpointPolicyBytes":  1243,
+    "normalizeMs":  298987.4,
+    "normalizeExitCode":  0,
+    "changedFilesIndicator":  122,
+    "finishedUtc":  "2026-12-03T08:13:49.8224796Z"
+}

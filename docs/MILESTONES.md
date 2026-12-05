@@ -274,11 +274,20 @@ Establish project-local Unit/Interop/Gate/Release/Stress ownership; separate Hyg
 Primary milestone: `docs/milestones/M0036-hygiene-test-architecture.md`.
 Planner-seeded ledger: `.execution/M0036-hygiene-test-architecture.md`.
 
+## M0037 — Workbench Execution Metrics and Autoformat Execution Architecture
+**State:** implementing; A1 bounded continuation after draft PR #66
+**Mode:** AI-executed; no formal human acceptance gate
+
+One shared opt-in execution record across Autoformat, Hygiene and AgentTrace, with monotonic hierarchical timing, workload, scoped CPU/memory/I/O and honest availability. Correct Autoformat discovery, assignment, solution batching, project acquisition, restore ownership and redundant file processing; bounded SDK consolidation decision. Comparable before/after runs on disposable Workbench and YADG A4 baselines; preserve M0034 review and existing release/test ownership. No hard timing gate, new published tool or telemetry service.
+
+Primary milestone: `docs/milestones/M0037-execution-metrics-autoformat-architecture.md`.
+Planner-seeded ledger: `.execution/M0037-execution-metrics-autoformat-architecture.md`.
+
 ## M0038 — Local-first Workbench Deployment and Removal of Self-updating
-**State:** implemented; A2 accepted in ordinary review; A3 documentation polish applied; merge pending
+**State:** implemented; A2 accepted and A3 applied; A4 integration prepared, focused checks pending
 **Mode:** AI-executed; ordinary PR review
 
-Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. A3 adds concise discovery pointers to existing skills and corrects Hygiene agent help and README prerequisites. No machine-specific paths in public source, no real installation mutation in milestone validation. M0037 and M0034 reconciliation remain independent.
+Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. A3 adds concise discovery pointers to existing skills and corrects Hygiene agent help and README prerequisites. No machine-specific paths in public source, no real installation mutation in milestone validation. A4 integrates the merged M0037 metrics/Autoformat and guide 1.2.0 plus the M0034 documentation reconciliation; only focused combined verification remains.
 
 Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
 Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.

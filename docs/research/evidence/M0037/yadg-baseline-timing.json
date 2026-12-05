@@ -1,0 +1,21 @@
+{
+    "target":  "yadg",
+    "architecture":  "baseline",
+    "revision":  "c3701b40c8c937f3136fb946dd92fa0fc46e31b7",
+    "scope":  "src tests",
+    "startedUtc":  "2026-12-03T06:33:40.8296049Z",
+    "checkoutMs":  636.9,
+    "checkoutExitCode":  0,
+    "headAfterCheckout":  "c3701b40c8c937f3136fb946dd92fa0fc46e31b7",
+    "submodulesMs":  2637.1,
+    "submodulesExitCode":  0,
+    "submoduleStatus":  " cbb84ee62df8c9680a6d1b597d388b18c7b6e862 third-party/DiagramForge (v1.1.0-121-gcbb84ee)",
+    "initMs":  21265.4,
+    "initExitCode":  0,
+    "checkpointHead":  "e34c9f41ad57275bf3ae21d27d1bd1eb056448c7",
+    "checkpointPolicyBytes":  1214,
+    "normalizeMs":  122649.4,
+    "normalizeExitCode":  0,
+    "changedFilesIndicator":  39,
+    "finishedUtc":  "2026-12-03T06:36:14.0438578Z"
+}

@@ -1,11 +1,22 @@
+using DotNetAiWorkbench.ExecutionMetrics;
 using System.Text;
 using System.Text.Json;
 
 namespace DotNetAiWorkbench.AgentTrace;
 
-internal sealed class TraceService(string? repo)
+internal sealed class TraceService
 {
-    private readonly (string Root, ITraceStore Store) _repository = TraceRepository.Open(repo);
+    private readonly DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope;
+    private readonly (string Root, ITraceStore Store) _repository;
+
+    public TraceService(string? repo, DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope = null)
+    {
+        this.scope = scope;
+        using var open = scope?.Child("store.open");
+        _repository = TraceRepository.Open(repo);
+        open?.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Complete);
+    }
+
     private static DateTimeOffset Now() => DateTimeOffset.UtcNow;
 
     public void RecordMarker(string session, string? actor, string type, string? note = null)
@@ -61,7 +72,13 @@ internal sealed class TraceService(string? repo)
         Append(NewEvent(session, actor, "operation-" + edge) with { Kind = kind, Name = name, Label = label, Status = status });
     }
 
-    public IReadOnlyList<StoredEvent> Events() => _repository.Store.ReadAll();
+    public IReadOnlyList<StoredEvent> Events()
+    {
+        using ExecutionScope? read = scope?.Child("store.read");
+        IReadOnlyList<StoredEvent> events = _repository.Store.ReadAll();
+        read?.Finish(ExecutionOutcome.Complete);
+        return events;
+    }
 
     private TraceEvent NewEvent(string session, string? actor, string type)
     {
@@ -76,8 +93,13 @@ internal sealed class TraceService(string? repo)
 
     private void Append(TraceEvent item)
     {
+        using ExecutionScope? lockSpan = scope?.Child("store.lock");
         using var sessionLock = new SessionLock(_repository.Store.LockDirectory, item.Session);
-        if (_repository.Store.Append(item))
+        lockSpan?.Finish(ExecutionOutcome.Complete);
+        using ExecutionScope? appendSpan = scope?.Child("store.append");
+        bool discarded = _repository.Store.Append(item);
+        appendSpan?.Finish(ExecutionOutcome.Complete);
+        if (discarded)
         {
             Console.Error.WriteLine("AgentTrace warning: discarded an incomplete malformed JSONL tail before appending; prior complete records were preserved.");
         }

@@ -28,11 +28,17 @@ internal static class BuildInformation
     internal static string Version(Assembly assembly) =>
         assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
+    /// <summary>Source revision embedded into the running product, or null when unavailable.</summary>
+    internal static string? SourceRevision(Assembly assembly) => Metadata(assembly, SourceRevisionKey);
+
+    /// <summary>Deployment identity embedded into the running product, or null for an ordinary build.</summary>
+    internal static string? DeploymentId(Assembly assembly) => Metadata(assembly, DeploymentIdKey);
+
     /// <summary>The JSON build-info document (indented, camelCase, no other stdout) for one product.</summary>
     internal static string Json(string tool, Assembly assembly)
     {
-        string? deploymentId = Metadata(assembly, DeploymentIdKey);
-        string? sourceRevision = Metadata(assembly, SourceRevisionKey);
+        string? deploymentId = DeploymentId(assembly);
+        string? sourceRevision = SourceRevision(assembly);
         bool verified = deploymentId is not null && sourceRevision is not null && Metadata(assembly, SourceStateKey) == "clean";
         return JsonSerializer.Serialize(new
         {

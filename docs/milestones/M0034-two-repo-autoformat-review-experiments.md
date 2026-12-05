@@ -1,7 +1,7 @@
 # Milestone — M0034: Two-Repository Autoformat Review Experiments
 
 **ID:** M0034  
-**State:** A4 ready — owner-authorized final-layout newline and logical-operator correction; prior A3 integrated, PR #60 reviewed; corrected regeneration deferred; M0034 not closed.
+**State:** A4 merged (PRs #61/#62). A4 regeneration performed 2026-12-02 on fresh baselines with new draft experiment PRs (workbench [#63](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/63), YADG [#30](https://github.com/carlrabbit/yadg/pull/30)); AWAITING HUMAN REVIEW; REVIEW-01 pending; M0034 not closed. Retired closed experiment branches are recorded in the ledger's CORR-07 A4 regeneration record.
 **Type:** investigation with bounded product correction  
 **Planning base:** workbench `main` at `33f438a3c4507ea5ad86ac12bb587adacc682273`  
 **Methodology:** pinned Agentic Project Guides **1.1.1** in `.guide/system/` and project `docs/PROJECT-GUIDANCE.md`  
