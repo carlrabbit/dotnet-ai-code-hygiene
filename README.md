@@ -6,30 +6,36 @@ The normal distribution mechanism is a local deployment from committed source. N
 
 ## Local workbench setup
 
-### Configure the workstation once
+### Workstation setup (operator only)
 
-Choose an ordinary local, user-owned directory for the workbench source clone and a separate local installation root outside all source and consumer worktrees. Clone the [workbench repository](https://github.com/carlrabbit/dotnet-ai-code-hygiene) into the chosen source directory (or use an existing checkout). In PowerShell, replace the two placeholders below with your own absolute paths. Do not copy these values into a project repository, shared document or issue.
+Use Windows 11, PowerShell 7, Git and the .NET 11 SDK. Choose an ordinary local source checkout and a separate local installation root outside all source and consumer worktrees. Clone the [workbench repository](https://github.com/carlrabbit/dotnet-ai-code-hygiene) or reuse your clean checkout. Set the following machine-local variables (replace placeholders):
 
 ```powershell
 $env:WORKBENCH_SOURCE = '<absolute path to workbench checkout>'
-$env:WORKBENCH_HOME = '<absolute path to local installation root>'
+$env:WORKBENCH_HOME = '<absolute path to installation root>'
 ```
 
-Set these two variables in your user environment if they should persist across shells. The installation root must be absent, empty, or already owned by the workbench. Use a normal local directory, not a network share or redirected junction. No administrative install is needed. This is a trusted local developer installation, not a tamper-resistant package manager. Choose and maintain the root yourself; the workbench never changes your persistent environment or PATH.
-
-From a clean committed source checkout, build and explicitly activate the first deployment:
+The root must be absent, empty or owned by the current installation protocol. Set these values in your user environment for independent shells; do not track actual paths. No administrative install is needed. From clean updated main:
 
 ```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1') -Activate
+& (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1')
 $env:Path = "$(Join-Path $env:WORKBENCH_HOME 'bin');$env:Path"
 & (Join-Path $env:WORKBENCH_SOURCE 'eng/status.ps1')
 ```
 
-The PATH assignment affects only this PowerShell process and its children. To make the commands available in future independent shells, add the resolved installation's `bin` directory to your user PATH using Windows environment settings and open a fresh shell. Keep actual paths local.
+Add the configured bin directory to user PATH once, and open a fresh shell. The script does not change persistent environment or PATH. Migration from the earlier revision-pinning installation: use a new absent or empty installation root, deploy main there, replace the old workbench bin entry in user PATH and clear obsolete WORKBENCH_REVISION settings. Keep the old root untouched until no tools are running and you decide to remove it. An old protocol installation cannot be upgraded in place by deploy. No automatic migration or removal.
 
-### Use the workbench from any consumer repository
+### Ordinary use
 
-From the consumer repository, verify command resolution before doing mutating work:
+Run the installed commands directly from your project. All three use the current default workbench. Users and planners do not select, pin or report revisions as part of normal work. The operator maintains the installation.
+
+```powershell
+dotnet autoformat --help
+dotnet hygiene --help
+agenttrace --help
+```
+
+Use these read-only commands if you need to diagnose which build is executing:
 
 ```powershell
 dotnet autoformat --build-info
@@ -37,48 +43,34 @@ dotnet hygiene --build-info
 agenttrace --build-info
 ```
 
-All three should report the same deployment ID, full source revision and workbench version. Each also provides `--help` and the scalar `--version`. No copy of the workbench source, executable, or tool manifest is required in a consumer repository. Project-local configuration and optional synchronized agent skills remain local to the consumer.
+All three should identify the same deployment in the selected channel. No consumer source copy, local tool manifest or mandatory skill sync is required. See [planning extension](#planning-for-workbench-usage) for planner responsibilities.
 
-For a milestone, pin the effective deployment before work begins:
+### Update the default workbench (operator only)
 
-```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/use.ps1')
-dotnet autoformat --build-info
-```
-
-Record the deployment ID and source revision in the milestone handoff or existing AgentTrace notes. The selection applies to this shell and its child processes. If your agent executes commands in independent shells, set the same revision in each shell or provide the environment to the agent process before starting it. Do not assume one command's environment survives a separate invocation. An explicit but invalid revision fails rather than falling back to another tool. The ordinary commands below are then available from the consumer directory.
-
-### Deploy a newer revision or roll back
-
-Update the workbench source checkout deliberately through the normal Git workflow, and ensure it is clean. Deployment does not fetch, switch branches, increment versions, pack, publish, or run release qualification. The following commands build a complete candidate, inspect it and explicitly select it:
+Update the source checkout to the desired clean committed main revision using the normal Git workflow, then run:
 
 ```powershell
 & (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1')
 & (Join-Path $env:WORKBENCH_SOURCE 'eng/status.ps1')
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/activate.ps1') -Revision '<candidate deployment ID>'
 ```
 
-The deploy command returns a new deployment ID. The default does not change until activation. `-Activate` on deploy combines these two explicit steps. Activation is an operator decision; it does not change already-pinned sessions or running processes. To roll back, run the same activate command with a previous complete deployment ID. A failed build or activation leaves the previous default unchanged. Old deployments are not automatically deleted. Activate serially as the operator. Compatible installed launchers are reused unchanged across source checkouts and hotfix deployments; they are not rebuilt on ordinary deploys.
+Deploy builds all three tools and makes the complete result the default in one explicit operation. It does not fetch, switch branches, increment versions, pack, publish or run release qualification. A failed deployment leaves the previous selected version unchanged. No separate activation step. To restore an earlier main revision, deploy again from a clean checkout of that known-good commit. Running processes keep their already-selected executable; later invocations follow the current channel. Old build directories are not selectable through the launcher and are not automatically deleted; an operator may remove unused ones when no commands are running. No automatic rollback or retained-version management.
 
-### Fix a workbench defect during a consumer milestone
+### Workbench development (exceptional)
 
-An implementer may correct an unambiguous workbench defect or a narrow gap within already settled policy. Create a separate branch/worktree of the workbench, implement the correction there, run focused workbench checks and commit the correction. Keep consumer source and workbench changes in separate repositories and PRs. For example, from the configured workbench checkout, choose an unused local worktree path outside the installation and consumer worktrees:
+There is one shared development channel, separate from the default. An explicitly authorized workbench developer can build from a clean committed development branch/worktree:
 
 ```powershell
-$hotfix = '<absolute path to separate hotfix worktree>'
-git -C $env:WORKBENCH_SOURCE worktree add -b fix/<topic> $hotfix <approved-workbench-commit>
-# Implement, validate and commit the correction in $hotfix.
-& (Join-Path $hotfix 'eng/deploy.ps1')
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/use.ps1') -Revision '<hotfix deployment ID>'
+& (Join-Path $hotfixWorktree 'eng/deploy.ps1') -Dev
+$env:WORKBENCH_DEV = '1'
+dotnet autoformat --build-info
+# Run only the authorized development or hotfix task.
+Remove-Item Env:\WORKBENCH_DEV
 ```
 
-Replace the branch topic, base commit and returned deployment ID with actual values. Continue in the consumer repository in the pinned shell. If necessary, explicitly synchronize relevant existing skills using the selected tools; never overwrite local edits automatically. Rerun the affected consumer task and checks, submit the separate workbench PR, and disclose that PR and effective deployment ID in the consumer handoff. New policy, architecture or unclear behavior requires a planner decision. Do not use `-Activate` for an unreviewed hotfix, and do not activate a shared default merely because a PR was merged.
+Here $hotfixWorktree is the local path of the authorized clean workbench worktree. Deploy -Dev changes only the development channel; it never changes the default. The environment selector chooses development only when set to 1; unset, empty or 0 chooses the default. Other values are configuration errors. Selecting development before it has been deployed fails with an instruction to deploy it; it never silently falls back. Set the selector only in development processes, not the persistent user environment. Independent shells need their own selector. Both channels are deliberately mutable: the next invocation sees the latest deployment of its channel. Coordinate development-channel updates serially; no per-agent versions. Ordinary consumer milestones do not prescribe hotfixes, channel selection or version pinning.
 
-To leave the override and use the current default:
-
-```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/use.ps1') -Clear
-```
+A workbench defect can be fixed in a separately authorized workbench branch and PR; use the dev channel to test it without changing the default, disclose the fix to the consumer reviewer if relevant, then return to default use. New policy and architecture remain planner decisions. A merge does not itself deploy anything.
 
 ### Diagnose command conflicts and migrate an existing installation
 
@@ -104,9 +96,11 @@ Inspect ancestor manifests and any previously configured tool paths too; a PATH 
 
 If an older installation shadows the launcher, correct your user PATH or explicitly uninstall only the conflicting workbench package in its original scope. For example, if the global listing shows the old Hygiene package, an authorized operator can run `dotnet tool uninstall --global DotNetAiCodeHygiene.Tool`. For a local manifest use `dotnet tool uninstall --local <workbench-package-id> --tool-manifest <manifest-path>` only after confirming the manifest and reviewing its change; for a tool path use `dotnet tool uninstall --tool-path <old-tool-path> <workbench-package-id>`. Preserve unrelated packages and local configuration. Do not remove installations automatically. Use the direct configured launcher until conflicts are resolved. Recheck all three build-info outputs; do not proceed with an unexpected revision.
 
-Missing configuration, missing or invalid deployments and inconsistent launcher metadata are errors with actionable diagnostics. Restore a complete deployment or select a known good one explicitly. For implementation and verification details see [Engineering](docs/ENGINEERING.md#local-workbench-deployment-m0038) and [Architecture](docs/ARCHITECTURE.md#local-workbench-deployment-architecture).
+Missing configuration or selected channel, invalid deployments and incompatible launchers are errors with actionable diagnostics. Redeploy the intended channel from a known-good committed checkout, or correct local setup. For implementation and verification details see [Engineering](docs/ENGINEERING.md#local-workbench-deployment-m0039) and [Architecture](docs/ARCHITECTURE.md#local-workbench-deployment-architecture).
 
 ## Local AgentTrace
+
+Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Use the installed CLI and its skill to record actual development commands and outcomes; do not create wrappers, hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
 
 `agenttrace` is an independent local append-only event recorder. It has no agent hooks, process runner, transcript/model integration, MCP client, background service, or Autoformat/Hygiene dependency. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions:
 
@@ -230,6 +224,10 @@ Optional NuGet distribution is separate from local deployment. Maintainers prepa
 
 The pre-1.0 planning policy is in [Project Guidance](docs/PROJECT-GUIDANCE.md), with the rationale in [Semantic Rule Portfolio Strategy](docs/research/SEMANTIC-RULE-PORTFOLIO-STRATEGY.md). Rule development favors broad agent-implemented candidate portfolios followed by consolidation; it does not preserve experimental rule contracts for compatibility. Deterministic candidate and handoff contracts are tested, but invented fixed-label LLM judgments are not treated as repeatable semantic regression tests.
 
+## Planning for workbench usage
+
+The provider's [planning extension](docs/planning-extension/EXTENSION.md) explains when and how planners prescribe existing workbench operations in a consumer milestone. It is declarative Markdown for Agentic Project Guides 1.2.0, not executable integration. When a project explicitly adopts it, copy the file at an approved provider commit to `.guide/extensions/dotnet-ai-workbench/EXTENSION.md`, record that commit and any local modifications in its provenance, and add `{"id":"dotnet-ai-workbench","version":"0.1.0"}` to the project's schema-2 `planningExtensions` array in `.guide-profile.json`. Preserve existing registrations. Select tool scopes and local skills during adoption. The planner resolves the extension into ordinary milestone authority and concrete prompt instructions; the implementer uses the tools directly. No automatic activation, installer or registry.
+
 ## Self-Contained Agent Skills
 
 Each executable carries one canonical, portable [Agent Skills](https://agentskills.io/specification) `SKILL.md` describing when and how to use it. The skill is embedded in the executable, so no separate skill package, registry or source checkout is needed. The same bytes are served by two commands:
@@ -250,7 +248,7 @@ agenttrace skill sync --target .agents/skills
 - A locally edited skill, or an unowned or differently owned skill with the same name, makes sync fail with exit code 3 and changes nothing. Inspect the target, then rerun with `--force` to replace only that skill's `SKILL.md` and ownership record. Sibling skills and unrelated files in the same folder are preserved.
 - Symbolic links and junctions at the skill directory or its managed files are refused. An invalid target or a file in the way exits with code 2.
 
-Skill distribution is intentionally limited to these embedded skills. There is no skill registry, agent auto-detection, global installation, background synchronization, plugin or hook. Installing a skill is an explicit local write to the target you name.
+Skill distribution is intentionally limited to these embedded skills. There is no skill registry, agent auto-detection, global installation, background synchronization or executable plugin/hook. The planning extension above is a separate, explicitly adopted Markdown document. Installing a skill is an explicit local write to the target you name.
 
 ## Deferred Work
 

@@ -143,7 +143,7 @@ M0025 targets product/package version:
 0.12.0
 ```
 
-The package exposes the canonical `dotnet hygiene` namespace through `ToolCommandName=dotnet-hygiene`; the legacy bare `hygiene` command is not supported. Automatic release updates must resolve the invoking tool installation safely, including ancestor local-tool manifests, and must not select another installation found on `PATH`. Baseline approval is an external caller assertion bound to the inspected report hash and current repository/policy snapshot; a profile marker alone is not approval.
+The package exposes the canonical `dotnet hygiene` namespace through `ToolCommandName=dotnet-hygiene`; the legacy bare `hygiene` command is not supported. Executable self-update and automatic release discovery were removed by M0038. M0039 provides explicit local default/development deployment; NuGet release preparation and publication remain explicit. Baseline approval is an external caller assertion bound to the inspected report hash and current repository/policy snapshot; a profile marker alone is not approval.
 
 Installed-tool validation remains required for M0025 because its rule catalog, review work orders, persisted acceptance semantics, and CLI behavior change.
 
@@ -178,3 +178,7 @@ M0011 does not add:
 - public plugin architecture;
 - sampling/rubric configuration parameters;
 - repository-wide defect-rate/confidence reporting.
+
+## Workbench planning extension
+
+The provider-authored [planning extension](planning-extension/EXTENSION.md) describes explicit consumer adoption and planner-resolved agent operations. It does not add a product runtime integration.

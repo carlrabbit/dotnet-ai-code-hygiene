@@ -12,9 +12,9 @@
     <UseAppHost>true</UseAppHost>
     <InvariantGlobalization>true</InvariantGlobalization>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <!-- The launcher protocol has its own fixed version: it is installed once and never follows workbench release versions. -->
-    <Version>1.0.0</Version>
-    <InformationalVersion>1.0.0</InformationalVersion>
+    <!-- The launcher is installation protocol 2 (M0039): it has its own fixed version, installed once and never following workbench release versions. -->
+    <Version>2.0.0</Version>
+    <InformationalVersion>2.0.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>
