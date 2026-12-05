@@ -291,3 +291,12 @@ Retire all executable-managed package discovery/update/restart behavior, preserv
 
 Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
 Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.
+
+## M0040 — Autoformat execution consolidation and processing architecture
+**State:** ready
+**Mode:** AI-executed; ordinary independent PR review
+
+Retire IDE0004/IDE0005 and migrate managed policy; derive one combined SDK invocation per necessary workspace, preserve format-only behavior, narrow selected-file policy acquisition, share effective syntax context, parallelize local processing and measure representative disposable runs. Retain Roslyn and SDK rule ownership; no Biome/Razor implementation yet. Independent of M0039; reconcile index on integration.
+
+Primary milestone: `docs/milestones/M0040-autoformat-execution-consolidation.md`.
+Planner-seeded ledger: `.execution/M0040-autoformat-execution-consolidation.md`.
