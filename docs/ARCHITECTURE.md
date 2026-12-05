@@ -292,26 +292,23 @@ Ownership is local conflict detection, not authorization. `--force` is scoped to
 
 ## Local workbench deployment architecture
 
-The workbench's normal consumer distribution is local binary deployment, not package installation. The deployment manager is explicitly invoked from a workbench source checkout; the product CLIs are not deployment managers and never discover, install or restart for newer releases.
+The workbench's local distribution is an explicitly updated default channel and an optional shared development channel. The three product CLIs never discover or install updates. They remain independent of distribution except for compiled build provenance.
 
 ```text
-configured source checkout (clean committed Git revision)
-  -> SDK publish (framework-dependent native apphosts; one directory per tool)
-  -> private staging under WORKBENCH_HOME
-  -> complete immutable deployments/<id>/ (relative-path manifest, compiled provenance)
-  -> explicit activation (atomic active.json pointer)
-configured bin/ native launchers
-  -> validated WORKBENCH_REVISION override, otherwise active.json
-  -> absolute selected product apphost
+clean committed source checkout
+  -> SDK publish (one complete immutable directory per deployment)
+  -> default deploy: atomically replace active.json
+  -> dev deploy:     atomically replace dev.json
+bin/ native launchers
+  -> WORKBENCH_DEV == 1: dev.json; otherwise active.json (valid 0/unset/empty)
+  -> selected deployment manifest -> absolute product apphost
 ```
 
-The existing common tool registry is the source of product project identities for both deployment and optional release. All tools publish from one source commit; never mix independently resolved tool revisions or overwrite files of a completed deployment. A deployment ID includes full source SHA and a unique suffix, not a semantic version increment. A manifest records ID, source commit, version, schema and relative executable locations. Build-info embeds the same provenance in each product; it is not inferred from PATH or an environment label. Do not include machine-specific paths in the manifest or build-info.
+Use the existing common registry, staging/publish and manifest schema 1. Deployment ID (full source SHA + unique suffix) identifies a build, not a public selection input. Both pointers use the same schema-1 JSON shape, each naming one complete deployment. Separate fixed pointer filenames, no arbitrary revision override, no channel catalog. Deploy changes exactly one channel, only after all three apphosts are built and verified; it does not consult the calling process's selection. It never overwrites a completed directory. Keep old directories until an operator elects to remove unused ones; no automatic deletion while commands might run. Recovery is an explicit redeploy of known-good source, not historical revision activation.
 
-Installation is anchored to the explicitly configured, trusted local root. Basic checks prevent accidental source overlap and reuse of obviously unrelated directories. This is not a security or tamper-resistance boundary; no adversarial manifest or filesystem protection is promised. The installed launcher protocol is identified by the existing ownership marker's schemaVersion (1) and owner, with expected launcher files present. Compatible launchers are reused unchanged across checkout paths and source revisions; publish them only for a fresh installation. An incomplete launcher or unsupported protocol requires explicit repair or a fresh root. The stable native launchers in bin dispatch by executable name and selected product path, inherit cwd, environment and streams, wait in the foreground and return the product exit code. Complete candidate checks are performed on deployment/activation, not every invocation. Missing/invalid selected state produces stderr diagnostics and nonzero exit; no fallback to another binary or source build. Normal execution never writes deployment state.
+Installation protocol 2 uses the existing ownership marker with schemaVersion 2 and owner DotNetAiWorkbench; manifest and pointer schemas remain 1. A protocol-1 launcher is not compatible. Deploy rejects an older root without modifying it; the documented one-time operator migration uses a fresh root and updates local configuration/PATH. Reuse protocol-2 launcher files across checkouts. No self-update, in-place launcher replacement or migration service. Retain basic accidental-overwrite safeguards, trusted local filesystem assumptions, and current foreground argument/cwd/stdio/exit forwarding. Only selected product resolution per invocation, no full verification of all products per command. Invalid selector or absent selected channel fails explicitly on stderr with exit 70; never fall back. The default does not require the dev pointer. The dev channel is shared/mutable: concurrent workbench development coordination is an operator concern, not a new isolation mechanism. Running processes retain the already chosen executable.
 
-Activation is an explicit serial operator operation and atomically publishes a pointer only after validating the complete candidate. Simultaneous activation writers are not a supported operating requirement. Running commands retain their chosen revision. Session overrides are process-local and inherited only by children; a pinned session does not follow later activation. No automatic cleanup, restart, polling, fetch or activation on merge. Failure leaves an earlier complete default usable; rollback selects a previous complete revision. A separate hotfix worktree publishes a candidate without mutating the shared default. The operator owns explicit activation; planner owns material semantics.
-
-The release infrastructure below is the fallback and intended public distribution path, not a prerequisite for local deployments. It retains explicit package qualification and publication, with the same no-self-update rule in the resulting binaries.
+Product version, build-info, metrics provenance, profile lifecycle, AgentTrace storage and command contracts, Autoformat policy and NuGet release qualification remain unchanged. No new executable, background service, agent integration or plugin runtime. The provider planning extension is plain Markdown; consumer adoption is explicit and independent of deployment.
 
 ## Workbench release architecture
 
