@@ -3,7 +3,7 @@
 > Planner-seeded operational inventory. The milestone is authoritative.
 
 **Milestone:** docs/milestones/M0038-local-workbench-deployment.md
-**Updated:** 2026-12-05 A4 integration prepared; focused verification pending
+**Updated:** 2026-12-05 A4 focused verification complete; all 12 effective obligations accepted
 
 ## Planned obligations
 

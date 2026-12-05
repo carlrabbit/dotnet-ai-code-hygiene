@@ -284,10 +284,10 @@ Primary milestone: `docs/milestones/M0037-execution-metrics-autoformat-architect
 Planner-seeded ledger: `.execution/M0037-execution-metrics-autoformat-architecture.md`.
 
 ## M0038 — Local-first Workbench Deployment and Removal of Self-updating
-**State:** implemented; A2 accepted and A3 applied; A4 integration prepared, focused checks pending
+**State:** COMPLETE — A4 integration verified and accepted (2026-12-05)
 **Mode:** AI-executed; ordinary PR review
 
-Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. A3 adds concise discovery pointers to existing skills and corrects Hygiene agent help and README prerequisites. No machine-specific paths in public source, no real installation mutation in milestone validation. A4 integrates the merged M0037 metrics/Autoformat and guide 1.2.0 plus the M0034 documentation reconciliation; only focused combined verification remains.
+Retire all executable-managed package discovery/update/restart behavior, preserve repository-profile lifecycle, and introduce explicitly configured machine-local immutable three-tool deployments, stable PATH commands, explicit activation/rollback and session-scoped hotfix candidates. NuGet remains the explicit fallback and intended public release path. A1 supplies planner-authored README/engineering/architecture and CLI help text; existing skills remain tool-specific. A2 adopts trusted-local 80/20 assurance, fixes protocol-based launcher reuse across worktrees and narrows correction verification. A3 adds concise discovery pointers to existing skills and corrects Hygiene agent help and README prerequisites. No machine-specific paths in public source, no real installation mutation in milestone validation. A4 integrates the merged M0037 metrics/Autoformat and guide 1.2.0 plus the M0034 documentation reconciliation; focused combined verification passed.
 
 Primary milestone: `docs/milestones/M0038-local-workbench-deployment.md`.
 Planner-seeded ledger: `.execution/M0038-local-workbench-deployment.md`.

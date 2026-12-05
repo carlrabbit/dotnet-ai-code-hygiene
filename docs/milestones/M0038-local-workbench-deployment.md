@@ -1,12 +1,12 @@
 # Milestone — Local-first workbench deployment and removal of self-updating
 
 **ID:** M0038-local-workbench-deployment
-**State:** ready — A4 integration verification pending; A2/A3 accepted before integration
+**State:** COMPLETE — A4 integration verification accepted (2026-12-05)
 **Amendments:** A1 (2026-12-04): planner-authored workflow and help; narrower documentation integration obligations. A2 (2026-12-04): trusted-local risk model, simplified acceptance and focused corrections after implementation review. A3 (2026-12-05): planner-authored documentation polish following acceptance. A4 (2026-12-05): integrate merged M0037 and M0034 documentation; verify the combined command/metrics/deployment boundary.
 **Type:** migration
 **Mode:** AI-executed; ordinary independent PR review, no additional formal human acceptance gate
 **Planning baseline:** main at `d10f24acd2177212848a8c58259734ee8aa76dd3`; Agentic Project Guides 1.1.1 (pinned revision 29589dc860a57b077a619a52cfe33f9f933713b8, base + cli-tool).
-**Executor:** established Windows 11 / PowerShell / .NET 11 SDK / Git implementation workstation. PR #65 (M0037 execution metrics and Autoformat architecture) and #64 (M0034 documentation) are independently open. Do not reuse M0037's ID or modify its branches. Reconcile index and overlapping CLI/engineering changes when integrating, preserving its actual metrics contract if present. No dependency on M0037 to implement or verify this capability.
+**Executor:** established Windows 11 / PowerShell / .NET 11 SDK / Git implementation workstation. At original planning, PR #65 (M0037 execution metrics and Autoformat architecture) and #64 (M0034 documentation) were independently open; both have since been merged and reconciled by A4. Do not reuse M0037's ID or modify its branches. Reconcile index and overlapping CLI/engineering changes when integrating, preserving its actual metrics contract if present. No dependency on M0037 to implement or verify this capability.
 
 ## Goal and target capability
 
