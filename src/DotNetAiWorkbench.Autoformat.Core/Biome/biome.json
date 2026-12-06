@@ -1,0 +1,226 @@
+{
+    "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+    "root": true,
+    "files": {
+        "includes": [
+            "**/*.{js,jS,Js,JS}",
+            "**/*.{jsx,jsX,jSx,jSX,Jsx,JsX,JSx,JSX}",
+            "**/*.{mjs,mjS,mJs,mJS,Mjs,MjS,MJs,MJS}",
+            "**/*.{cjs,cjS,cJs,cJS,Cjs,CjS,CJs,CJS}",
+            "**/*.{ts,tS,Ts,TS}",
+            "**/*.{tsx,tsX,tSx,tSX,Tsx,TsX,TSx,TSX}",
+            "**/*.{mts,mtS,mTs,mTS,Mts,MtS,MTs,MTS}",
+            "**/*.{cts,ctS,cTs,cTS,Cts,CtS,CTs,CTS}",
+            "**/*.{json,jsoN,jsOn,jsON,jSon,jSoN,jSOn,jSON,Json,JsoN,JsOn,JsON,JSon,JSoN,JSOn,JSON}",
+            "**/*.{jsonc,jsonC,jsoNc,jsoNC,jsOnc,jsOnC,jsONc,jsONC,jSonc,jSonC,jSoNc,jSoNC,jSOnc,jSOnC,jSONc,jSONC,Jsonc,JsonC,JsoNc,JsoNC,JsOnc,JsOnC,JsONc,JsONC,JSonc,JSonC,JSoNc,JSoNC,JSOnc,JSOnC,JSONc,JSONC}",
+            "**/*.{css,csS,cSs,cSS,Css,CsS,CSs,CSS}",
+            "**/*.{scss,scsS,scSs,scSS,sCss,sCsS,sCSs,sCSS,Scss,ScsS,ScSs,ScSS,SCss,SCsS,SCSs,SCSS}",
+            "**/*.{html,htmL,htMl,htML,hTml,hTmL,hTMl,hTML,Html,HtmL,HtMl,HtML,HTml,HTmL,HTMl,HTML}",
+            "**/*.{md,mD,Md,MD}",
+            "**/*.{yaml,yamL,yaMl,yaML,yAml,yAmL,yAMl,yAML,Yaml,YamL,YaMl,YaML,YAml,YAmL,YAMl,YAML}",
+            "**/*.{yml,ymL,yMl,yML,Yml,YmL,YMl,YML}"
+        ],
+        "ignoreUnknown": false,
+        "maxSize": 1048576
+    },
+    "vcs": {
+        "enabled": false
+    },
+    "formatter": {
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineWidth": 120,
+        "lineEnding": "lf",
+        "expand": "always",
+        "bracketSpacing": true,
+        "attributePosition": "multiline",
+        "useEditorconfig": false,
+        "formatWithErrors": false
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double",
+            "jsxQuoteStyle": "double",
+            "semicolons": "always",
+            "trailingCommas": "all",
+            "arrowParentheses": "always",
+            "bracketSameLine": false,
+            "expand": "always",
+            "attributePosition": "multiline"
+        }
+    },
+    "json": {
+        "formatter": {
+            "enabled": true,
+            "expand": "always",
+            "trailingCommas": "none"
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "css": {
+        "formatter": {
+            "enabled": true,
+            "quoteStyle": "double"
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "html": {
+        "experimentalFullSupportEnabled": true,
+        "formatter": {
+            "enabled": true
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "markdown": {
+        "formatter": {
+            "enabled": true,
+            "proseWrap": "never",
+            "formatEmbeds": false
+        },
+        "linter": {
+            "enabled": false
+        },
+        "analyzeEmbeds": false
+    },
+    "yaml": {
+        "formatter": {
+            "enabled": true,
+            "indentWidth": 4,
+            "lineWidth": 120,
+            "lineEnding": "lf",
+            "quoteStyle": "double"
+        },
+        "linter": {
+            "enabled": false
+        }
+    },
+    "linter": {
+        "enabled": true,
+        "includes": [
+            "**/*.{js,jS,Js,JS}",
+            "**/*.{jsx,jsX,jSx,jSX,Jsx,JsX,JSx,JSX}",
+            "**/*.{mjs,mjS,mJs,mJS,Mjs,MjS,MJs,MJS}",
+            "**/*.{cjs,cjS,cJs,cJS,Cjs,CjS,CJs,CJS}",
+            "**/*.{ts,tS,Ts,TS}",
+            "**/*.{tsx,tsX,tSx,tSX,Tsx,TsX,TSx,TSX}",
+            "**/*.{mts,mtS,mTs,mTS,Mts,MtS,MTs,MTS}",
+            "**/*.{cts,ctS,cTs,cTS,Cts,CtS,CTs,CTS}"
+        ],
+        "rules": {
+            "preset": "none",
+            "style": {
+                "useConst": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useImportType": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useAsConstAssertion": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "noInferrableTypes": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useEnumInitializers": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useTemplate": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useExponentiationOperator": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useNumberNamespace": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useShorthandAssign": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useBlockStatements": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useCollapsedIf": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "noUselessElse": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useArrayLiterals": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useConsistentArrayType": {
+                    "level": "warn",
+                    "fix": "safe",
+                    "options": {
+                        "syntax": "shorthand"
+                    }
+                }
+            },
+            "complexity": {
+                "useOptionalChain": {
+                    "level": "warn",
+                    "fix": "safe"
+                }
+            },
+            "suspicious": {
+                "noVar": {
+                    "level": "warn",
+                    "fix": "safe"
+                }
+            }
+        }
+    },
+    "assist": {
+        "enabled": true,
+        "includes": [
+            "**/*.{js,jS,Js,JS}",
+            "**/*.{jsx,jsX,jSx,jSX,Jsx,JsX,JSx,JSX}",
+            "**/*.{mjs,mjS,mJs,mJS,Mjs,MjS,MJs,MJS}",
+            "**/*.{cjs,cjS,cJs,cJS,Cjs,CjS,CJs,CJS}",
+            "**/*.{ts,tS,Ts,TS}",
+            "**/*.{tsx,tsX,tSx,tSX,Tsx,TsX,TSx,TSX}",
+            "**/*.{mts,mtS,mTs,mTS,Mts,MtS,MTs,MTS}",
+            "**/*.{cts,ctS,cTs,cTS,Cts,CtS,CTs,CTS}"
+        ],
+        "actions": {
+            "preset": "none",
+            "source": {
+                "organizeImports": {
+                    "level": "on",
+                    "options": {
+                        "sortBareImports": false
+                    }
+                }
+            }
+        }
+    }
+}

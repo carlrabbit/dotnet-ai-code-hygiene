@@ -1,4 +1,5 @@
 using DotNetAiCodeHygiene.Core;
+using DotNetAiWorkbench.Autoformat.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
@@ -22,6 +23,6 @@ public sealed class M0010CapabilityTests
     public async Task SDKFormatterUsesFixedApprovedDiagnosticInventory()
     {
         string[] expected = ["IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0037"];
-        await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(expected);
+        await Assert.That(AutoformatPolicy.ApprovedDiagnostics).IsEquivalentTo(expected);
     }
 }

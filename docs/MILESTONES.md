@@ -318,3 +318,12 @@ Hook-first recording with the existing manual vocabulary and stores, minimal sou
 
 Primary milestone: `docs/milestones/M0041-agenttrace-native-hooks.md`.
 Planner-seeded ledger: `.execution/M0041-agenttrace-native-hooks.md`.
+
+## M0042 — Opt-in Biome integration
+**State:** COMPLETE — A3 accepted on PR #71; planner integration reconciliation with M0041, localized follow-ups recorded; release qualification deferred.
+**Mode:** AI-executed; ordinary PR review
+
+Standalone Autoformat integrates project-local Biome for frontend/document languages, explicit root policy, curated JS/TS fixes, native formatting, shared selection/reporting and no C# acquisition for non-C# paths. No bundled dependency, Razor or convergence gate. Independent of M0041; preserve both index entries.
+
+Primary milestone: `docs/milestones/M0042-biome-integration.md`.
+Planner-seeded ledger: `.execution/M0042-biome-integration.md`.

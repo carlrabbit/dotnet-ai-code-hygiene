@@ -14,14 +14,20 @@ internal sealed class RepositorySession : IDisposable
     private readonly Lazy<Dictionary<string, (Project Project, Document Document)[]>> ownerIndex;
     private readonly Lazy<RepositoryInventory> inventory;
     private readonly ExecutionScope scope;
+    private readonly HashSet<string> pruned;
 
     /// <summary>The single pruned walk of the repository: C# candidates and SDK project candidates, both sorted ordinally.</summary>
     private sealed record RepositoryInventory(string[] Sources, string[] ProjectFiles);
 
+    /// <summary>
+    /// One C# discovery policy for every mode: .git, bin, obj and node_modules are pruned (an installed JavaScript package tree is never a
+    /// project source), so standalone formatting and Hygiene's C# delegation discover the same sources.
+    /// </summary>
     internal RepositorySession(string root, ExecutionScope? scope = null)
     {
         Root = Path.GetFullPath(root);
         this.scope = scope ?? ExecutionInvocation.Disabled.Root;
+        pruned = new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules" };
         workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         inventory = new Lazy<RepositoryInventory>(BuildInventory, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -45,9 +51,9 @@ internal sealed class RepositorySession : IDisposable
     internal IReadOnlyList<Project> Projects => projects.Value;
 
     /// <summary>
-    /// Resolves C# source targets from the command-scoped inventory, which is walked at most once per command. With no
-    /// paths, every inventoried source is a target; a directory target selects the inventoried sources beneath it.
-    /// An explicit file is resolved directly and never requires the repository inventory.
+    /// Resolves C# source targets. With no paths, every inventoried source is a target. Explicit inputs are validated first (containment,
+    /// reparse points and existence), so a rejected input never starts a walk. Explicit files are resolved directly; selected folders are
+    /// normalized into disjoint scopes (see <see cref="SourcesBeneath"/>).
     /// </summary>
     internal string[] ResolveTargets(string[] paths)
     {
@@ -59,7 +65,8 @@ internal sealed class RepositorySession : IDisposable
         }
         else
         {
-            var chosen = new List<string>();
+            var explicitFiles = new List<string>();
+            var directories = new List<string>();
 
             foreach (string raw in paths)
             {
@@ -83,18 +90,19 @@ internal sealed class RepositorySession : IDisposable
                         throw new ProductException($"Unsupported explicit file: {raw}");
                     }
 
-                    chosen.Add(full);
+                    explicitFiles.Add(full);
                 }
                 else if (Directory.Exists(full))
                 {
-                    chosen.AddRange(InventorySourcesBeneath(full));
+                    directories.Add(full);
                 }
                 else
                 {
                     throw new ProductException($"Target does not exist: {raw}");
                 }
             }
-            files = chosen;
+
+            files = explicitFiles.Concat(SourcesBeneath(directories));
         }
 
         string[] resolved = files.Select(Path.GetFullPath).Distinct(PathComparer)
@@ -104,24 +112,65 @@ internal sealed class RepositorySession : IDisposable
         return resolved;
     }
 
-    private IEnumerable<string> InventorySourcesBeneath(string directory)
+    /// <summary>
+    /// The C# sources beneath the selected folders. Excluded folders (for example an installed node_modules subtree) are skipped before any
+    /// walk. A folder covered by another selected ancestor is dropped, using a separator boundary, so overlapping selections never walk the same
+    /// subtree twice. Selecting the repository root uses the single inventory and never starts a separate root walk.
+    /// </summary>
+    private IEnumerable<string> SourcesBeneath(List<string> directories)
     {
-        string prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return inventory.Value.Sources.Where(source => source.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        var scopes = new List<string>();
+        foreach (string directory in directories.Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))).Distinct(PathComparer).OrderBy(d => d.Length).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            if (Excluded(directory)) { continue; }
+            if (scopes.Any(ancestor => IsBeneath(directory, ancestor))) { continue; }
+            scopes.Add(directory);
+        }
+
+        if (scopes.Any(scope => PathComparer.Equals(scope, Root))) { return inventory.Value.Sources; }
+        return scopes.SelectMany(WalkSourcesBeneath).ToArray();
+    }
+
+    /// <summary>Whether a full path is strictly below an ancestor directory, compared with Windows path semantics and a separator boundary.</summary>
+    private static bool IsBeneath(string path, string ancestor) => path.StartsWith(ancestor + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The C# sources beneath one folder: a pruned walk of that subtree only, recorded as its own discovery span.</summary>
+    private string[] WalkSourcesBeneath(string directory)
+    {
+        using ExecutionScope walk = scope.Child("directoryDiscovery");
+        var sources = new List<string>();
+        long directories = 0, files = 0;
+        Walk(Path.GetFullPath(directory), (file, isProject) => { if (!isProject) { sources.Add(file); } }, ref directories, ref files);
+        walk.AddWorkload("directoriesTraversed", directories);
+        walk.AddWorkload("filesEnumerated", files);
+        walk.Finish(ExecutionOutcome.Complete);
+        return sources.ToArray();
     }
 
     /// <summary>
-    /// The one pruned walk of the repository for this command. .git, bin and obj are never descended into, reparse points
-    /// are not traversed, and traversal volume is recorded as workload so repeated discovery is observable.
+    /// The one pruned walk of the repository for this command. Pruned directories are never descended into, reparse points are not
+    /// traversed, and traversal volume is recorded as workload so repeated discovery is observable.
     /// </summary>
     private RepositoryInventory BuildInventory()
     {
         using ExecutionScope walk = scope.Child("repositoryInventory");
         var sources = new List<string>();
         var projectFiles = new List<string>();
-        var pending = new Stack<string>();
-        pending.Push(Root);
         long directories = 0, files = 0;
+        Walk(Root, (file, isProject) => { if (isProject) { projectFiles.Add(file); } else { sources.Add(file); } }, ref directories, ref files);
+        walk.AddWorkload("directoriesTraversed", directories);
+        walk.AddWorkload("filesEnumerated", files);
+        walk.AddCount("sourceCandidates", sources.Count);
+        walk.AddCount("projectCandidates", projectFiles.Count);
+        walk.Finish(ExecutionOutcome.Complete);
+        return new RepositoryInventory(sources.Order(StringComparer.Ordinal).ToArray(), projectFiles.Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>Visits the C# sources and SDK project candidates under a start directory, skipping pruned folders and reparse points.</summary>
+    private void Walk(string start, Action<string, bool> visit, ref long directories, ref long files)
+    {
+        var pending = new Stack<string>();
+        pending.Push(start);
         while (pending.Count > 0)
         {
             string directory = pending.Pop();
@@ -133,27 +182,16 @@ internal sealed class RepositorySession : IDisposable
                 bool isSource = extension.Equals(".cs", StringComparison.OrdinalIgnoreCase);
                 bool isProject = extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase);
                 // Symbolic links and other reparse points are never inventoried, so they are neither read nor evaluated.
-                if ((isSource || isProject) && !IsReparsePoint(file))
-                {
-                    if (isSource) { sources.Add(file); } else { projectFiles.Add(file); }
-                }
+                if ((isSource || isProject) && !IsReparsePoint(file)) { visit(file, isProject); }
             }
 
             foreach (string child in Directory.EnumerateDirectories(directory, "*", SearchOption.TopDirectoryOnly))
             {
-                string name = Path.GetFileName(child);
-                if (name is ".git" or "bin" or "obj") { continue; }
+                if (pruned.Contains(Path.GetFileName(child))) { continue; }
                 if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) { continue; }
                 pending.Push(child);
             }
         }
-
-        walk.AddWorkload("directoriesTraversed", directories);
-        walk.AddWorkload("filesEnumerated", files);
-        walk.AddCount("sourceCandidates", sources.Count);
-        walk.AddCount("projectCandidates", projectFiles.Count);
-        walk.Finish(ExecutionOutcome.Complete);
-        return new RepositoryInventory(sources.Order(StringComparer.Ordinal).ToArray(), projectFiles.Order(StringComparer.Ordinal).ToArray());
     }
 
     private static bool GeneratedSource(string path)
@@ -293,7 +331,7 @@ internal sealed class RepositorySession : IDisposable
     internal string Relative(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
     internal bool WithinRoot(string path) => Path.GetFullPath(path).Equals(Root, StringComparison.OrdinalIgnoreCase)
         || Path.GetFullPath(path).StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    private bool Excluded(string path) => Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(x => x is ".git" or "bin" or "obj");
+    private bool Excluded(string path) => Path.GetRelativePath(Root, path).Split(Path.DirectorySeparatorChar).Any(pruned.Contains);
 
     /// <summary>True when the path, or any directory between it and the repository root, is a reparse point.</summary>
     private bool ReachesThroughReparsePoint(string path)

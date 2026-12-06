@@ -177,6 +177,23 @@ dotnet autoformat normalize --no-restore
 To record local execution metrics for one run, pass `--metrics <new-file>` (the file must not exist and must be outside the repository and working directory). The file receives one versioned JSON record and a short stderr summary; stdout and the exit code are unchanged. Deployed binaries include their embedded source revision and deployment ID in the record, matching `--build-info`. See [docs/specs/EXECUTION-METRICS.md](docs/specs/EXECUTION-METRICS.md).
 
 `init` establishes or validates Autoformat's fixed .NET 11 mechanical EditorConfig policy and does not normalize source. A repository initialized with a previous managed policy block runs `dotnet autoformat init` explicitly to migrate it (retired IDE0004 and IDE0005 severities are removed); commit that policy change before a standalone `format` or `normalize` run. Default mode and `normalize` apply the nine opinionated modernization families, run one combined SDK invocation per batch (SDK whitespace plus the approved style diagnostics; unused-import and unnecessary-cast removal are not performed), then apply the final readability layout. Source-local retain exceptions are respected throughout. `format` remains SDK whitespace-only. Mutating runs perform one explicit dependency restore per batch root before formatting; pass `--no-restore` to skip that restore explicitly. Every formatter invocation mutates source in place; `--check` and `--changed` are rejected. Autoformat has no check-only command because a simulated formatter duplicates SDK/project execution and can drift from the real write path. To verify without changing a working repository, run Autoformat in a disposable clean checkout and inspect its Git diff. Autoformat does not read Hygiene profiles, approvals or review state. Mutating runs require a clean Git checkpoint; inspect partial edits after formatter failures. If initialization reports conflicting or malformed policy, resolve the `.editorconfig` ownership conflict without deleting unrelated settings.
+### Opt-in Biome (JS/TS, JSON, CSS/SCSS, HTML, Markdown, YAML)
+
+Biome is an explicitly adopted, project-local dependency of the repository being formatted; the workbench does not distribute it. Adopt it once at the repository root and commit the result:
+
+```powershell
+dotnet autoformat init --biome
+bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10
+git add biome.json package.json bun.lock
+git commit -m "Adopt Biome formatting policy"
+dotnet autoformat format src/app.ts assets/site.css
+dotnet autoformat normalize
+```
+
+`init --biome` creates only the canonical root `biome.json` and never touches `.editorconfig`. An existing, different `biome.json`, a `biome.jsonc`, or both are refused without changes, with reconciliation instructions. Supported Biome is exactly the 2.6.x line at patch 10 or later, resolved only from the repository-local native package on Windows x64 or arm64; Autoformat never installs Biome, never invokes Bun to format, and never falls back to PATH. `format` applies Biome formatting only. `normalize` also applies a curated JS/TS mechanical rule set (`let`/`var` to `const`, `import type`, optional chaining, enum initializers, array shorthand and similar) plus import organization. Those fixes include rewrites Biome classifies as unsafe, so review the diff and use a native `biome-ignore` comment for a local exception. Razor, semantic type checking and a Biome distribution are out of scope.
+
+Explicit paths resolve from the repository root, not from the directory you run the command in. Mixed selections run C# first and Biome second under one checkpoint, and a standalone folder run skips `node_modules`. Native Biome diagnostics are printed as notices; a clean run prints none. Native execution was verified on Windows x64 only; the arm64 layout is resolved but was not executed.
+
 ## First Bootstrap
 
 In a Git repository with a known, clean `HEAD`, ask an implementation agent to run `dotnet hygiene` and follow the emitted steps. On first use, the tool initializes Autoformat's mechanical policy, installs the Hygiene `dotnet-11` v3 analysis profile, and applies Autoformat normalization over eligible repository C# projects. It writes a baseline report under `.hygiene/reports/` with changed paths and observed validation. The report remains **approval-required** until an authorized external approver reviews and accepts the baseline. The tool cannot determine who has that authority.

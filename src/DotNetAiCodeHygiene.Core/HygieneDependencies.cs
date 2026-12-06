@@ -42,7 +42,7 @@ internal sealed record HygieneDependencies(
     /// Typed formatter operation outcomes for one repository root: <c>command, paths → result</c>. Controlled tests supply the
     /// changed paths and counts they specify; production delegates to the standalone Autoformat engine.
     /// </summary>
-    internal Func<string, string[], RewriteResult> FormatterFor(string root) => Formatter?.Invoke(root) ?? ((command, paths) => new RewriteEngine(root, Metrics).Rewrite(command, paths));
+    internal Func<string, string[], RewriteResult> FormatterFor(string root) => Formatter?.Invoke(root) ?? ((command, paths) => HygieneFormatting.Run(root, command, paths, Metrics));
 
     /// <summary>Runs one <c>dotnet</c> SDK command (formatter verification) in this scope.</summary>
     internal ExternalCommandResult RunDotNet(string workingDirectory, params string[] arguments)

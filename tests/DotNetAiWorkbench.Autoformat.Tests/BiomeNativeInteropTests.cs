@@ -1,0 +1,264 @@
+using System.Diagnostics;
+using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
+
+namespace DotNetAiWorkbench.Autoformat.Tests;
+
+/// <summary>
+/// Real native Biome interoperability. It needs an externally provisioned fixture: a committed Git repository whose root carries the
+/// canonical adopted biome.json, a package.json declaring the exact fixture version 2.6.10, and an installed node_modules/@biomejs tree
+/// (for example `bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10`). The test clones it into a scratch directory, so the
+/// fixture itself is never mutated. Without AUTOFORMAT_BIOME_FIXTURE the test is skipped with that reason.
+/// </summary>
+public sealed class BiomeNativeInteropTests
+{
+    private const string FixtureVariable = "AUTOFORMAT_BIOME_FIXTURE";
+
+    [Test]
+    public async Task NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            WriteFixtureSources(root);
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "matrix");
+            string head = Git(root, "rev-parse", "HEAD").Trim();
+            Dictionary<string, string> untouched = Read(root, "dist/bundle.js", "vendor/lib.js", "src/app.min.js", "package-lock.json", "src/keep.generated.ts", "src/biome-keep.ts");
+
+            RewriteResult normalized = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(string.Join("|", normalized.ExecutedPhases)).IsEqualTo("biome-check");
+            await Assert.That(normalized.SelectedPaths.Contains("src/sample.ts")).IsTrue();
+            await Assert.That(normalized.SelectedPaths.Contains("src/UPPER.TS")).IsTrue();
+            await Assert.That(normalized.SelectedPaths.Contains("-dash.yml")).IsTrue();
+            await Assert.That(normalized.SelectedPaths.Contains("src/with space.ts")).IsTrue();
+            await Assert.That(normalized.SelectedPaths.Any(path => path.StartsWith("dist/", StringComparison.Ordinal) || path.StartsWith("vendor/", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(normalized.SelectedPaths.Contains("package-lock.json")).IsFalse();
+            await Assert.That(normalized.SelectedPaths.Contains("src/app.min.js")).IsFalse();
+            await Assert.That(normalized.SelectedPaths.Contains("src/keep.generated.ts")).IsFalse();
+
+            string sample = await File.ReadAllTextAsync(Path.Combine(root, "src", "sample.ts"));
+            await Assert.That(sample).Contains("const legacy = 1;");
+            await Assert.That(sample).Contains("const constant = 2;");
+            await Assert.That(sample).Contains("import type { Foo } from \"./foo\";");
+            await Assert.That(sample).Contains("Green = 5,");
+            await Assert.That(sample).Contains("const unusedVariable = 3;");
+            await Assert.That(sample).Contains("as any");
+            await Assert.That(sample).Contains("    ");
+            await Assert.That(sample).DoesNotContain("\r");
+
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "UPPER.TS"))).Contains("const upper = 1;");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "biome-keep.ts"))).Contains("let kept = 1;");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "data.json"))).Contains("    \"a\": 1");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "styles.scss"))).Contains("color");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "page.html"))).Contains("var a = 1;");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "readme.md"))).Contains("const   x=1");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "config.yaml"))).Contains("    - a");
+            foreach (string name in new[] { "src/x.js", "src/x.jsx", "src/x.mjs", "src/x.cjs", "src/x.mts", "src/x.cts", "src/x.tsx" })
+            {
+                await Assert.That(normalized.SelectedPaths.Contains(name)).IsTrue();
+                await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)))).Contains("const a = 1;");
+            }
+
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.jsonc"))).Contains("    \"a\": 1");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.css"))).Contains("color: red;");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.yml"))).Contains("k: v");
+
+            foreach (KeyValuePair<string, string> entry in untouched)
+            {
+                await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, entry.Key))).IsEqualTo(entry.Value);
+            }
+
+            await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
+            await Assert.That(Git(root, "diff", "--cached", "--name-only").Trim()).IsEqualTo("");
+
+            // The modernization candidates of src/modern.ts are really rewritten by normalize (native evidence, not configuration parsing).
+            string modern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
+            await Assert.That(modern).Contains("const ok = obj?.a;");
+            await Assert.That(modern).Contains("list: number[]");
+            await Assert.That(modern).Contains("import type { Foo2 } from \"./foo2\";");
+            await Assert.That(modern).Contains("import { alpha, zeta } from \"./named\";");
+            int bEffect = modern.IndexOf("import \"./b-effect\";", StringComparison.Ordinal), aEffect = modern.IndexOf("import \"./a-effect\";", StringComparison.Ordinal);
+            await Assert.That(bEffect).IsGreaterThan(-1);
+            await Assert.That(aEffect).IsGreaterThan(bEffect);
+            // Unused locals and imports are preserved: the policy never enables the unused-declaration rules.
+            await Assert.That(modern).Contains("const unusedLocal = 1;");
+            await Assert.That(modern).Contains("import { unusedImport } from \"./unused\";");
+
+            // Format-only runs the formatter alone: the same committed baseline keeps every modernization candidate.
+            Git(root, "reset", "--hard", "-q", head);
+            RewriteResult formatted = AutoformatCoordinator.Run(root, "format", ["src/modern.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(string.Join("|", formatted.ExecutedPhases)).IsEqualTo("biome-format");
+            await Assert.That(formatted.SelectedRuleIds.Count).IsEqualTo(0);
+            string formattedModern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
+            await Assert.That(formattedModern).Contains("const ok = obj && obj.a;");
+            await Assert.That(formattedModern).Contains("list: Array<number>");
+            await Assert.That(formattedModern).Contains("import { Foo2 } from \"./foo2\";");
+            await Assert.That(formattedModern).Contains("import { zeta, alpha } from \"./named\";");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task NativeParseFailureFailsTheRunTruthfullyAndLeavesTheSourceUnchanged()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src"));
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "broken.ts"), "const = ;\n");
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "broken");
+            ProductException? error = null;
+            try { AutoformatCoordinator.Run(root, "normalize", ["src/broken.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
+            catch (ProductException observed) { error = observed; }
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("exited with code 1");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "broken.ts"))).IsEqualTo("const = ;\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task NativeRunRefusesAnOversizedSelectedSourceBeforeAnyWrite()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "small.ts"), "let small = 1;\n");
+            await File.WriteAllTextAsync(Path.Combine(root, "huge.ts"), "let big = 1;\n" + new string(' ', (int)BiomePolicy.MaxSourceBytes + 1));
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "oversized");
+            ProductException? error = null;
+            try { AutoformatCoordinator.Run(root, "format", ["small.ts", "huge.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
+            catch (ProductException observed) { error = observed; }
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("native 1048576-byte limit");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "small.ts"))).IsEqualTo("let small = 1;\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    private static string FixtureOrSkip()
+    {
+        string? fixture = Environment.GetEnvironmentVariable(FixtureVariable);
+        if (string.IsNullOrWhiteSpace(fixture))
+        {
+            Skip.Test($"Set {FixtureVariable} to a committed, Biome-2.6.10-adopted fixture repository that ignores node_modules (bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10, then dotnet autoformat init --biome) to run native interoperability.");
+        }
+
+        return fixture!;
+    }
+
+    /// <summary>Clones the committed fixture and copies its installed Biome package tree, so native execution happens in scratch only.</summary>
+    private static string CloneFixture(string fixture)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "biome-native-" + Guid.NewGuid().ToString("N"));
+        Process.Start(new ProcessStartInfo("git", ["clone", "--no-hardlinks", "-q", fixture, root]) { UseShellExecute = false })!.WaitForExit();
+        Git(root, "config", "core.autocrlf", "false");
+        Git(root, "config", "user.email", "fixture@example.invalid");
+        Git(root, "config", "user.name", "fixture");
+        string sourceModules = Path.Combine(fixture, "node_modules", "@biomejs");
+        if (!Directory.Exists(sourceModules)) { throw new InvalidOperationException($"{FixtureVariable} has no node_modules/@biomejs installation."); }
+        CopyTree(sourceModules, Path.Combine(root, "node_modules", "@biomejs"));
+        return root;
+    }
+
+    private static void WriteFixtureSources(string root)
+    {
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        Directory.CreateDirectory(Path.Combine(root, "dist"));
+        Directory.CreateDirectory(Path.Combine(root, "vendor"));
+        File.WriteAllText(Path.Combine(root, "src", "sample.ts"), """
+            import type { Foo } from "./foo";
+            import { bar } from "./bar";
+            var legacy = 1;
+            let constant = 2;
+            export enum Color { Red, Green = 5, Blue }
+            export function run(input: string, obj?: { a?: { b: number } }) {
+              const unusedVariable = 3;
+              const maybe = obj?.a?.b;
+              const val = (input as any);
+              return [legacy, constant, maybe, val, bar] as const;
+            }
+
+            """);
+        // Modernization candidates the native policy really rewrites under normalize: optional chaining, a type-only import used
+        // in a type position, Array<T> shorthand, unsorted named specifiers, and side-effect imports whose order must remain.
+        File.WriteAllText(Path.Combine(root, "src", "modern.ts"), """
+            import { zeta, alpha } from "./named";
+            import "./b-effect";
+            import "./a-effect";
+            import { Foo2 } from "./foo2";
+            import { unusedImport } from "./unused";
+            export function pick(obj: { a?: number } | undefined, list: Array<number>, t: Foo2) {
+              const unusedLocal = 1;
+              const ok = obj && obj.a;
+              return [ok, list, t, zeta, alpha];
+            }
+
+            """);
+        File.WriteAllText(Path.Combine(root, "src", "UPPER.TS"), "let upper = 1;\n");
+        File.WriteAllText(Path.Combine(root, "src", "with space.ts"), "let spaced = 1;\n");
+        File.WriteAllText(Path.Combine(root, "-dash.yml"), "key:   value\n");
+        File.WriteAllText(Path.Combine(root, "src", "biome-keep.ts"), "// biome-ignore lint/style/useConst: native suppression fixture\nlet kept = 1;\n");
+        File.WriteAllText(Path.Combine(root, "data.json"), "{\"a\":1}\n");
+        File.WriteAllText(Path.Combine(root, "styles.scss"), "$v:red;.a{.b{color:$v}}\n");
+        File.WriteAllText(Path.Combine(root, "page.html"), "<!doctype html><html><body><script>var a = 1;</script></body></html>\n");
+        File.WriteAllText(Path.Combine(root, "readme.md"), "# Title\n\n```js\nconst   x=1\n```\n");
+        File.WriteAllText(Path.Combine(root, "config.yaml"), "key:   value\nlist:\n- a\n- b\n");
+        File.WriteAllText(Path.Combine(root, "dist", "bundle.js"), "var   bundle=1\n");
+        File.WriteAllText(Path.Combine(root, "vendor", "lib.js"), "var   lib=1\n");
+        File.WriteAllText(Path.Combine(root, "src", "app.min.js"), "var   min=1\n");
+        File.WriteAllText(Path.Combine(root, "package-lock.json"), "{\"lock\":1}\n");
+        File.WriteAllText(Path.Combine(root, "src", "keep.generated.ts"), "var   generated=1\n");
+        // One unformatted file per remaining supported extension (the JS/TS family, JSONC, CSS, YML), so every extension is exercised.
+        foreach (string name in new[] { "x.js", "x.jsx", "x.mjs", "x.cjs", "x.mts", "x.cts", "x.tsx" })
+        {
+            File.WriteAllText(Path.Combine(root, "src", name), "let a=1\n");
+        }
+        File.WriteAllText(Path.Combine(root, "x.jsonc"), "{\"a\":1}\n");
+        File.WriteAllText(Path.Combine(root, "x.css"), "a{color:red}\n");
+        File.WriteAllText(Path.Combine(root, "x.yml"), "k:   v\n");
+    }
+
+    private static Dictionary<string, string> Read(string root, params string[] relatives)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string relative in relatives) { result[relative] = File.ReadAllText(Path.Combine(root, relative)); }
+        return result;
+    }
+
+    private static void CopyTree(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
+
+    private static string Git(string root, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
+        using Process process = Process.Start(start)!;
+        string output = process.StandardOutput.ReadToEnd();
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0) { throw new InvalidOperationException("git " + string.Join(' ', arguments) + " failed: " + error); }
+        return output;
+    }
+
+    private static void DeleteTree(string root)
+    {
+        if (!Directory.Exists(root)) { return; }
+        foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) { File.SetAttributes(path, FileAttributes.Normal); }
+        Directory.Delete(root, true);
+    }
+}
