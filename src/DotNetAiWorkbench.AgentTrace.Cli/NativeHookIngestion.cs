@@ -98,6 +98,11 @@ internal static class NativeHookRecorder
         string? toolUseId = OptionalString(payload, "tool_use_id");
         string? invocation = toolUseId is null ? null : Invocation(nativeSession, agentId, toolUseId);
         string? command = ShellCommand(source, toolName, payload["tool_input"] as JsonObject);
+        if (command is not null && IsDirectAgentTraceInvocation(command))
+        {
+            // The agent's own bookkeeping through the CLI is not product work; every shell edge skips it before fingerprinting.
+            return null;
+        }
 
         if (eventName == "PreToolUse")
         {
@@ -127,6 +132,57 @@ internal static class NativeHookRecorder
 
         string? text = OptionalRaw(toolInput, "command");
         return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    /// <summary>
+    /// Recognizes only a straightforward direct invocation of the AgentTrace executable: an optional leading PowerShell call operator,
+    /// then a bare or quoted executable name, or a fully qualified path ending in agenttrace/agenttrace.exe. Any compound, redirected,
+    /// piped, substituted or multi-line text is ambiguous and stays observed. Arguments are never inspected.
+    /// </summary>
+    private static bool IsDirectAgentTraceInvocation(string command)
+    {
+        string text = command.Trim();
+        if (text.StartsWith('&'))
+        {
+            if (text.Length < 2 || !char.IsWhiteSpace(text[1]))
+            {
+                return false;
+            }
+
+            text = text[1..].TrimStart();
+        }
+
+        if (text.Length == 0 || text.IndexOfAny([';', '&', '|', '<', '>', '`', '\n', '\r']) >= 0 || text.Contains("$(", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string executable;
+        if (text[0] is '"' or '\'')
+        {
+            int close = text.IndexOf(text[0], 1);
+            if (close < 0 || (close + 1 < text.Length && !char.IsWhiteSpace(text[close + 1])))
+            {
+                return false;
+            }
+
+            executable = text[1..close];
+        }
+        else
+        {
+            int space = text.IndexOfAny([' ', '\t']);
+            executable = space < 0 ? text : text[..space];
+        }
+
+        return IsAgentTraceExecutable(executable);
+    }
+
+    private static bool IsAgentTraceExecutable(string executable)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string name = executable.Split(['\\', '/']).Last();
+        bool named = name.Equals("agenttrace", comparison) || name.Equals("agenttrace.exe", comparison);
+        return named && (executable == name || Path.IsPathFullyQualified(executable));
     }
 
     private static string OperationKind(string toolName) => toolName switch

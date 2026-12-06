@@ -416,6 +416,172 @@ public sealed class NativeHookTests
         await Assert.That(status.Stdout.Contains(Path.Combine(codexHome, "hooks.json"), StringComparison.OrdinalIgnoreCase)).IsTrue();
     }
 
+    [Test]
+    public async Task DirectAgentTraceInvocationsAreSkippedOnEveryShellEdgeForBothProviders()
+    {
+        using var fx = new HookFixture();
+        string quotedPath = "\"" + Path.Combine(Path.GetTempPath(), "tools", "agenttrace.exe") + "\"";
+        string[] direct = ["agenttrace report --session x", "agenttrace.exe status", quotedPath + " export --session x", "& agenttrace report", "'agenttrace' status", "  agenttrace status  "];
+        foreach (string runtime in new[] { "claude", "codex" })
+        {
+            string repo = fx.NewRepo("direct-" + runtime);
+            var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "direct-" + runtime };
+            ProcessResult start = await fx.Ingest(runtime, HookFixture.Payload(runtime, "sessionStart", repo), repo, env);
+            await Assert.That(start.ExitCode).IsEqualTo(0);
+
+            for (int i = 0; i < direct.Length; i++)
+            {
+                JsonObject pre = ShellEdge(runtime, runtime == "claude" ? "preBashOk" : "preShell", repo, direct[i], "toolu_direct_" + i);
+                JsonObject post = ShellEdge(runtime, runtime == "claude" ? "postBashOk" : "postShell", repo, direct[i], "toolu_direct_" + i);
+                foreach (JsonObject payload in new[] { pre, post })
+                {
+                    ProcessResult result = await fx.Ingest(runtime, payload, repo, env);
+                    await Assert.That(result.ExitCode).IsEqualTo(0);
+                    await Assert.That(result.Stdout).IsEqualTo("");
+                }
+            }
+
+            if (runtime == "claude")
+            {
+                ProcessResult failure = await fx.Ingest(runtime, ShellEdge(runtime, "postBashFailure", repo, direct[0], "toolu_direct_failure"), repo, env);
+                await Assert.That(failure.ExitCode).IsEqualTo(0);
+            }
+
+            using JsonDocument export = await fx.Export(repo, "direct-" + runtime);
+            JsonElement root = export.RootElement;
+            await Assert.That(root.GetProperty("events").GetArrayLength()).IsEqualTo(1);
+            await Assert.That(root.GetProperty("events")[0].GetProperty("type").GetString()).IsEqualTo("start");
+            await Assert.That(root.GetProperty("derived").GetProperty("commands").GetArrayLength()).IsEqualTo(0);
+            await Assert.That(root.GetProperty("derived").GetProperty("unmatchedCommandStarts").GetArrayLength()).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task ComparableOrCompoundShellTextStaysObservedOnBothProviders()
+    {
+        using var fx = new HookFixture();
+        string quotedPath = "\"" + Path.Combine(Path.GetTempPath(), "tools", "agenttrace.exe") + "\"";
+        string[] observed =
+        [
+            "agenttrace-helper report", "git log -- agenttrace", "dotnet run agenttrace", "agenttrace.exe.bak status",
+            "agenttrace report && dotnet build", "agenttrace report; dotnet build", "agenttrace report | more", "agenttrace report > out.txt",
+            "agenttrace report\ndotnet build", "& agenttrace report && dotnet build", "&agenttrace report", "./agenttrace report",
+            "tools/agenttrace.exe status", "\"relative/agenttrace.exe\" status", quotedPath + "x status"
+        ];
+        foreach (string runtime in new[] { "claude", "codex" })
+        {
+            string repo = fx.NewRepo("observed-" + runtime);
+            var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "observed-" + runtime };
+            for (int i = 0; i < observed.Length; i++)
+            {
+                ProcessResult result = await fx.Ingest(runtime, ShellEdge(runtime, runtime == "claude" ? "preBashOk" : "preShell", repo, observed[i], "toolu_observed_" + i), repo, env);
+                await Assert.That(result.ExitCode).IsEqualTo(0);
+            }
+
+            using JsonDocument export = await fx.Export(repo, "observed-" + runtime);
+            JsonElement events = export.RootElement.GetProperty("events");
+            await Assert.That(events.GetArrayLength()).IsEqualTo(observed.Length);
+            for (int i = 0; i < events.GetArrayLength(); i++)
+            {
+                await Assert.That(events[i].GetProperty("type").GetString()).IsEqualTo("command-start");
+            }
+
+            await Assert.That(export.RootElement.GetProperty("derived").GetProperty("unmatchedCommandStarts").GetArrayLength()).IsEqualTo(observed.Length);
+        }
+
+        string captureRepo = fx.NewRepo("observed-capture");
+        var captureEnv = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "observed-capture", ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
+        ProcessResult captured = await fx.Ingest("claude", ShellEdge("claude", "preBashOk", captureRepo, "agenttrace report && dotnet build", "toolu_capture"), captureRepo, captureEnv);
+        await Assert.That(captured.ExitCode).IsEqualTo(0);
+        using JsonDocument capturedExport = await fx.Export(captureRepo, "observed-capture");
+        await Assert.That(capturedExport.RootElement.GetProperty("events")[0].GetProperty("commandText").GetString()).IsEqualTo("agenttrace report && dotnet build");
+    }
+
+    [Test]
+    public async Task DirectInvocationSkipLeavesSurroundingCommandsPairedByInvocation()
+    {
+        using var fx = new HookFixture();
+        string repo = fx.NewRepo("pairing-app");
+        var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "pairing" };
+        JsonObject[] sequence =
+        [
+            ShellEdge("claude", "preBashOk", repo, "dotnet build", "toolu_ordinary"),
+            ShellEdge("claude", "preBashOk", repo, "agenttrace report", "toolu_direct"),
+            ShellEdge("claude", "postBashFailure", repo, "agenttrace report", "toolu_direct"),
+            ShellEdge("claude", "postBashOk", repo, "dotnet build", "toolu_ordinary")
+        ];
+        foreach (JsonObject payload in sequence)
+        {
+            ProcessResult result = await fx.Ingest("claude", payload, repo, env);
+            await Assert.That(result.ExitCode).IsEqualTo(0);
+        }
+
+        using JsonDocument export = await fx.Export(repo, "pairing");
+        JsonElement root = export.RootElement;
+        JsonElement events = root.GetProperty("events");
+        await Assert.That(events.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(events[0].GetProperty("type").GetString()).IsEqualTo("command-start");
+        await Assert.That(events[1].GetProperty("type").GetString()).IsEqualTo("command-end");
+        JsonElement derived = root.GetProperty("derived");
+        JsonElement commands = derived.GetProperty("commands");
+        await Assert.That(commands.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(commands[0].GetProperty("startIndex").GetInt32()).IsEqualTo(0);
+        await Assert.That(commands[0].GetProperty("endIndex").GetInt32()).IsEqualTo(1);
+        await Assert.That(derived.GetProperty("unmatchedCommandStarts").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(derived.GetProperty("unmatchedCommandEnds").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ReportAttributesHookObservedEntriesAndKeepsManualWordingUnchanged()
+    {
+        using var fx = new HookFixture();
+        string repo = fx.NewRepo("attribution-app");
+        var hook = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "attrib", ["AGENTTRACE_ACTOR"] = "agent-y", ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
+
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", repo), repo, hook)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "preBashOk", repo, "hook-only-step", "toolu_h1"), repo, hook)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "postBashOk", repo, "hook-orphan-step", "toolu_h2"), repo, hook)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "preRead", repo), repo, hook)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "start", "--session", "attrib", "--actor", "agent-y", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "end", "--session", "attrib", "--actor", "agent-y", "--command", "dotnet test", "--exit-code", "0")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "operation", "start", "--session", "attrib", "--actor", "agent-y", "--kind", "external", "--name", "svc")).ExitCode).IsEqualTo(0);
+
+        ProcessResult report = await fx.Cli(repo, "report", "--session", "attrib", "--repo", repo);
+        await Assert.That(report.ExitCode).IsEqualTo(0);
+        string[] lines = report.Stdout.Split('\n');
+
+        string[] unmatchedStarts = lines.Where(line => line.StartsWith("- unmatched start:", StringComparison.Ordinal)).ToArray();
+        await Assert.That(unmatchedStarts.Length).IsEqualTo(2);
+        await Assert.That(unmatchedStarts.Single(line => line.Contains("hook-only-step", StringComparison.Ordinal)).Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(unmatchedStarts.Single(line => line.Contains("dotnet build", StringComparison.Ordinal)).Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
+
+        string[] unmatchedEnds = lines.Where(line => line.StartsWith("- unmatched end:", StringComparison.Ordinal)).ToArray();
+        await Assert.That(unmatchedEnds.Length).IsEqualTo(2);
+        await Assert.That(unmatchedEnds.Count(line => line.Contains("; hook-observed claude;", StringComparison.Ordinal))).IsEqualTo(1);
+
+        string read = lines.Single(line => line.StartsWith("- unmatched declared file-read start:", StringComparison.Ordinal));
+        await Assert.That(read.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
+        string external = lines.Single(line => line.StartsWith("- unmatched declared external start:", StringComparison.Ordinal));
+        await Assert.That(external.Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
+
+        string hookCommand = lines.Single(line => line.Contains("command start: hook-only-step", StringComparison.Ordinal));
+        await Assert.That(hookCommand.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
+        string manualCommand = lines.Single(line => line.Contains("command start: dotnet build", StringComparison.Ordinal));
+        await Assert.That(manualCommand.Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
+        string lifecycle = lines.Single(line => line.Contains("start annotation", StringComparison.Ordinal));
+        await Assert.That(lifecycle.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
+
+        await Assert.That(report.Stdout.Contains("(manual=3, hook-observed=4)", StringComparison.Ordinal)).IsTrue();
+    }
+
+    private static JsonObject ShellEdge(string runtime, string name, string repo, string command, string toolUseId)
+    {
+        JsonObject payload = HookFixture.Payload(runtime, name, repo);
+        payload["tool_input"]!.AsObject()["command"] = command;
+        payload["tool_use_id"] = toolUseId;
+        return payload;
+    }
+
     private static JsonObject ExpectedGroup(string runtime) => new()
     {
         ["hooks"] = new JsonArray(new JsonObject

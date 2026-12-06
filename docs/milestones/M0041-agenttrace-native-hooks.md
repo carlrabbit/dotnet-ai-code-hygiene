@@ -1,7 +1,7 @@
 # Milestone — AgentTrace native Claude Code and Codex hooks
 
 **ID:** M0041-agenttrace-native-hooks
-**State:** ready — A1 review corrections (deterministic scope delivered; field testing and release qualification deferred)
+**State:** complete — A1 review corrections delivered (deterministic scope; field testing and release qualification deferred)
 **Type:** feature
 **Mode:** AI-executed; ordinary PR review, no formal human gate.
 **Planning baseline:** main at `b76e06741ae51600762b1c1edf483d4fcf94f72a`; Agentic Project Guides 1.2.0, base + cli-tool. Independent of M0040 / PR #69; preserve both milestone index entries on integration.
@@ -91,7 +91,35 @@ Validation: run affected AgentTrace tests (complete existing AgentTrace validato
 
 ### A1 completion (implementer fills in)
 
-Pending.
+### A1 completion (implementer fills in)
+
+**Outcome:** COMPLETE for the A1 review corrections (deterministic scope). Delivered on PR #70 (`planning/m0041-agenttrace-native-hooks`); not merged. Real-world verification remains deferred and is not a blocker.
+
+**Corrections**
+
+- Straightforward direct AgentTrace CLI invocations are excluded from hook observation on PreToolUse, PostToolUse and Claude PostToolUseFailure shell edges, before fingerprinting. The contract in `NativeHookIngestion.cs` recognizes an optional leading PowerShell call operator `&`, then a bare or quoted `agenttrace` or `agenttrace.exe` (case-insensitive on Windows), or a fully qualified path ending in those names. Compound, redirected, piped, substituted or multi-line text stays observed. Arguments are never scanned, no shell parser was introduced, and no other executable names are excluded.
+- Hook-observed unmatched command and declared-operation entries, and hook-observed command and lifecycle timeline entries, carry `hook-observed <source>` through the existing `HookTag` helper. Manual wording is unchanged.
+- The planner's README, embedded skill and provider extension texts were preserved. The README states the direct-invocation boundary.
+
+**Integration**
+
+- `origin/main` merged into the PR branch. Shared conflicts in `docs/MILESTONES.md` and `docs/PROJECT-GUIDANCE.md` were resolved by keeping the M0040 and M0041 sections in order. No M0040 code or scope changed.
+
+**Regression tests (A1, new)**
+
+- `DirectAgentTraceInvocationsAreSkippedOnEveryShellEdgeForBothProviders`: quoted, path, `&`, single-quoted, padded and bare variants are skipped on pre, post and Claude failure edges for both providers.
+- `ComparableOrCompoundShellTextStaysObservedOnBothProviders`: look-alike names, compound, redirected, piped and multi-line text, relative paths and malformed quoting stay observed; explicit capture exposes compound command text.
+- `DirectInvocationSkipLeavesSurroundingCommandsPairedByInvocation`: a skipped direct invocation does not disturb invocation pairing of surrounding commands.
+- `ReportAttributesHookObservedEntriesAndKeepsManualWordingUnchanged`: mixed-source unmatched, lifecycle and timeline entries, with manual wording unchanged.
+
+**Validation (A1 results, recorded separately from the historical evidence above)**
+
+- `eng/agenttrace/validate.ps1`, complete run once after corrections: 31 passed, 0 failed (EventRecorderTests 17, NativeHookTests 14).
+- `eng/agentskills/validate.ps1`: 36 passed, 0 failed.
+- `eng/validate-readme.ps1`: passed.
+- No live agent session, hook installation into user configuration, deployment, full workbench suite or release qualification was run.
+
+**Ledger:** AC-01, AC-02, AC-03, AC-06 and DOC-01 reconciled to complete, with original evidence retained. AC-04 and AC-05 are unchanged.
 
 ## Original implementation completion note (historical, before A1)
 

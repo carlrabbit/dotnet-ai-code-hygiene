@@ -248,13 +248,13 @@ internal sealed class TraceService
         foreach (int index in p.UnmatchedCommandStarts)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched start: {DisplayCommand(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{(item.Sensitive ? "; sensitive hash" : "")}");
+            b.AppendLine($"- unmatched start: {DisplayCommand(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}{(item.Sensitive ? "; sensitive hash" : "")}");
         }
 
         foreach (int index in p.UnmatchedCommandEnds)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched end: {FingerprintLabel(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}; reported {item.Status ?? (item.ExitCode is int code ? $"exit {code}" : "outcome unspecified")}");
+            b.AppendLine($"- unmatched end: {FingerprintLabel(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}; reported {item.Status ?? (item.ExitCode is int code ? $"exit {code}" : "outcome unspecified")}");
         }
 
         b.AppendLine(markdown ? "\n## Repeated command identities\n" : "Repeated command identities:");
@@ -274,13 +274,13 @@ internal sealed class TraceService
         foreach (int index in p.UnmatchedOperationStarts)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched declared {item.Kind} start: {item.Name}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}");
+            b.AppendLine($"- unmatched declared {item.Kind} start: {item.Name}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}");
         }
 
         foreach (int index in p.UnmatchedOperationEnds)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched declared {item.Kind} end: {item.Name}; status={item.Status}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}");
+            b.AppendLine($"- unmatched declared {item.Kind} end: {item.Name}; status={item.Status}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}");
         }
 
         foreach (int index in p.UnmatchedPauses)
@@ -343,12 +343,12 @@ internal sealed class TraceService
         string label = LabelText(item.Label);
         return item.Type switch
         {
-            "command-start" => $"command start: {DisplayCommand(item)}{(item.Sensitive ? "" : $"; fingerprint={item.CommandFingerprint}")}; actor={actor}{label}{(item.Sensitive ? "; sensitive" : "")}",
-            "command-end" => $"command end: {FingerprintLabel(item)}; actor={actor}{label}; {item.Status ?? (item.ExitCode is int code ? $"reported exit {code}" : "outcome unspecified")}{(item.ExitCode is int exitCode ? $" (exit {exitCode})" : "")}{(item.Sensitive ? "; sensitive" : "")}",
+            "command-start" => $"command start: {DisplayCommand(item)}{(item.Sensitive ? "" : $"; fingerprint={item.CommandFingerprint}")}; actor={actor}{label}{HookTag(item)}{(item.Sensitive ? "; sensitive" : "")}",
+            "command-end" => $"command end: {FingerprintLabel(item)}; actor={actor}{label}{HookTag(item)}; {item.Status ?? (item.ExitCode is int code ? $"reported exit {code}" : "outcome unspecified")}{(item.ExitCode is int exitCode ? $" (exit {exitCode})" : "")}{(item.Sensitive ? "; sensitive" : "")}",
             "operation-start" => $"declared {item.Kind} start: {item.Name}; actor={actor}{label} ({Origin(item)})",
             "operation-end" => $"declared {item.Kind} end: {item.Name}; actor={actor}{label}; {item.Status} ({Origin(item)})",
             "mark" => $"mark: {item.Note}; actor={actor}",
-            _ => $"{item.Type} annotation; actor={actor}{(item.Note is null ? "" : "; " + item.Note)}"
+            _ => $"{item.Type} annotation; actor={actor}{HookTag(item)}{(item.Note is null ? "" : "; " + item.Note)}"
         };
     }
 
