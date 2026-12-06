@@ -309,3 +309,12 @@ Retire IDE0004/IDE0005 and migrate managed policy; derive one combined SDK invoc
 
 Primary milestone: `docs/milestones/M0040-autoformat-execution-consolidation.md`.
 Planner-seeded ledger: `.execution/M0040-autoformat-execution-consolidation.md`.
+
+## M0041 — AgentTrace native Claude Code and Codex hooks
+**State:** complete — A1 review corrections delivered (original implementation and A1 corrections on PR #70; field testing and release qualification deferred)
+**Mode:** AI-executed; ordinary PR review
+
+Hook-first recording with the existing manual vocabulary and stores, minimal source/invocation metadata, explicit user registration, documented payload fixtures and deferred real-world agent testing. Independent of M0040; preserve both index entries.
+
+Primary milestone: `docs/milestones/M0041-agenttrace-native-hooks.md`.
+Planner-seeded ledger: `.execution/M0041-agenttrace-native-hooks.md`.

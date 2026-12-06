@@ -59,9 +59,9 @@ internal sealed class TraceService
 
     public void RecordOperation(string session, string? actor, string edge, string kind, string name, string? label, string? status)
     {
-        if (kind is not ("external" or "mcp"))
+        if (string.IsNullOrWhiteSpace(kind))
         {
-            throw new TraceException("--kind must be 'external' or 'mcp'.");
+            throw new TraceException("--kind must be a nonempty operation kind, such as 'external' or 'mcp'.");
         }
 
         if (edge == "end" && string.IsNullOrWhiteSpace(status))
@@ -70,6 +70,18 @@ internal sealed class TraceService
         }
 
         Append(NewEvent(session, actor, "operation-" + edge) with { Kind = kind, Name = name, Label = label, Status = status });
+    }
+
+    /// <summary>Appends one event already normalized by a native hook adapter. Routing, keys and sensitivity are decided by the caller.</summary>
+    public void RecordHookEvent(TraceEvent item)
+    {
+        ValidateCallerKey(item.Session, "session");
+        if (item.Actor is not null)
+        {
+            ValidateCallerKey(item.Actor, "actor");
+        }
+
+        Append(item);
     }
 
     public IReadOnlyList<StoredEvent> Events()
@@ -230,25 +242,25 @@ internal sealed class TraceService
             TraceEvent end = p.Events[pair.EndIndex].Event;
             string identity = DisplayCommand(start);
             string status = end.Status ?? (end.ExitCode is int code ? code == 0 ? "reported success" : "reported failure" : "outcome unspecified");
-            b.AppendLine($"- {identity}: {FmtDuration(pair.DurationMilliseconds, pair.ClockInvalid)}; {status}; actor={ActorLabel(start.Actor)}{LabelText(start.Label)}{(pair.Ambiguous ? "; AMBIGUOUS FIFO pairing" : "")}");
+            b.AppendLine($"- {identity}: {FmtDuration(pair.DurationMilliseconds, pair.ClockInvalid)}; {status}; actor={ActorLabel(start.Actor)}{LabelText(start.Label)}{(pair.Ambiguous ? "; AMBIGUOUS FIFO pairing" : "")}{HookTag(start)}");
         }
 
         foreach (int index in p.UnmatchedCommandStarts)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched start: {DisplayCommand(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{(item.Sensitive ? "; sensitive hash" : "")}");
+            b.AppendLine($"- unmatched start: {DisplayCommand(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}{(item.Sensitive ? "; sensitive hash" : "")}");
         }
 
         foreach (int index in p.UnmatchedCommandEnds)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched end: {FingerprintLabel(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}; reported {item.Status ?? (item.ExitCode is int code ? $"exit {code}" : "outcome unspecified")}");
+            b.AppendLine($"- unmatched end: {FingerprintLabel(item)}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}; reported {item.Status ?? (item.ExitCode is int code ? $"exit {code}" : "outcome unspecified")}");
         }
 
         b.AppendLine(markdown ? "\n## Repeated command identities\n" : "Repeated command identities:");
         foreach (var repeated in RepeatedCommands(p))
         {
-            b.AppendLine($"- {repeated.Identity}: {repeated.Count} recorded executions; known duration sum {Fmt(repeated.DurationMilliseconds)}; actor={ActorLabel(repeated.Actor)}{LabelText(repeated.Label)}. All activity is agent-reported.");
+            b.AppendLine($"- {repeated.Identity}: {repeated.Count} recorded executions; known duration sum {Fmt(repeated.DurationMilliseconds)}; actor={ActorLabel(repeated.Actor)}{LabelText(repeated.Label)}. {(HasHooks(p) ? "Agent-declared entries are agent-reported; hook-observed entries are observed at native hook boundaries." : "All activity is agent-reported.")}");
         }
 
         b.AppendLine(markdown ? "\n## Declared operations and markers\n" : "Declared operations and markers:");
@@ -256,19 +268,19 @@ internal sealed class TraceService
         {
             TraceEvent start = p.Events[pair.StartIndex].Event;
             TraceEvent end = p.Events[pair.EndIndex].Event;
-            b.AppendLine($"- declared {start.Kind}: {start.Name}; {FmtDuration(pair.DurationMilliseconds, pair.ClockInvalid)}; {end.Status}; actor={ActorLabel(start.Actor)}{LabelText(start.Label)}{(pair.Ambiguous ? "; AMBIGUOUS FIFO pairing" : "")}");
+            b.AppendLine($"- declared {start.Kind}: {start.Name}; {FmtDuration(pair.DurationMilliseconds, pair.ClockInvalid)}; {end.Status}; actor={ActorLabel(start.Actor)}{LabelText(start.Label)}{(pair.Ambiguous ? "; AMBIGUOUS FIFO pairing" : "")}{HookTag(start)}");
         }
 
         foreach (int index in p.UnmatchedOperationStarts)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched declared {item.Kind} start: {item.Name}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}");
+            b.AppendLine($"- unmatched declared {item.Kind} start: {item.Name}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}");
         }
 
         foreach (int index in p.UnmatchedOperationEnds)
         {
             TraceEvent item = p.Events[index].Event;
-            b.AppendLine($"- unmatched declared {item.Kind} end: {item.Name}; status={item.Status}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}");
+            b.AppendLine($"- unmatched declared {item.Kind} end: {item.Name}; status={item.Status}; actor={ActorLabel(item.Actor)}{LabelText(item.Label)}{HookTag(item)}");
         }
 
         foreach (int index in p.UnmatchedPauses)
@@ -292,6 +304,14 @@ internal sealed class TraceService
             return end.Status is "failed" or "interrupted" or "incomplete" || end.ExitCode is not null and not 0;
         });
         b.AppendLine($"\nSummary: {p.Events.Count} events; {p.Commands.Count} paired commands ({failed} reported failed/interrupted); {p.UnmatchedCommandStarts.Count} command start(s) missing an end; {p.UnmatchedCommandEnds.Count} unmatched command end(s); {p.Commands.Count(pair => pair.Ambiguous)} ambiguous FIFO pair(s); {CrossActorOverlaps(p, commandIntervals).Count} cross-actor command overlap(s).");
+        if (HasHooks(p))
+        {
+            int hookEvents = p.Events.Count(item => HookOrigin.IsHook(item.Event));
+            int manualEvents = p.Events.Count - hookEvents;
+            var sources = p.Events.Select(item => item.Event.Source ?? "manual").GroupBy(source => source, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}={group.Count()}");
+            b.AppendLine($"Event sources: {string.Join("; ", sources)} (manual={manualEvents}, hook-observed={hookEvents}). Hook-observed records are observations at documented native hook callbacks, not complete process monitoring.");
+        }
+
         b.AppendLine("Largest unattributed observed gaps:");
         foreach (var gap in gaps.OrderByDescending(interval => interval.End - interval.Start).Take(3))
         {
@@ -304,7 +324,15 @@ internal sealed class TraceService
         }
 
         b.AppendLine("Command durations are UTC timestamp differences across separate CLI calls, not continuously measured process runtimes.");
-        b.AppendLine("All command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands.");
+        if (HasHooks(p))
+        {
+            b.AppendLine("Hook-observed durations are differences between hook callback timestamps, not native process runtimes; hook-observed outcomes are the documented hook results, and native exit codes are never inferred.");
+            b.AppendLine("Manual command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands. Gaps can appear where hooks were not installed, were not trusted, or did not fire.");
+        }
+        else
+        {
+            b.AppendLine("All command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands.");
+        }
         b.AppendLine("Sensitive command hashes are unkeyed SHA-256 correlation values, not encryption or protection against guessing.");
         return b.ToString();
     }
@@ -315,12 +343,12 @@ internal sealed class TraceService
         string label = LabelText(item.Label);
         return item.Type switch
         {
-            "command-start" => $"command start: {DisplayCommand(item)}{(item.Sensitive ? "" : $"; fingerprint={item.CommandFingerprint}")}; actor={actor}{label}{(item.Sensitive ? "; sensitive" : "")}",
-            "command-end" => $"command end: {FingerprintLabel(item)}; actor={actor}{label}; {item.Status ?? (item.ExitCode is int code ? $"reported exit {code}" : "outcome unspecified")}{(item.ExitCode is int exitCode ? $" (exit {exitCode})" : "")}{(item.Sensitive ? "; sensitive" : "")}",
-            "operation-start" => $"declared {item.Kind} start: {item.Name}; actor={actor}{label} (agent-reported)",
-            "operation-end" => $"declared {item.Kind} end: {item.Name}; actor={actor}{label}; {item.Status} (agent-reported)",
+            "command-start" => $"command start: {DisplayCommand(item)}{(item.Sensitive ? "" : $"; fingerprint={item.CommandFingerprint}")}; actor={actor}{label}{HookTag(item)}{(item.Sensitive ? "; sensitive" : "")}",
+            "command-end" => $"command end: {FingerprintLabel(item)}; actor={actor}{label}{HookTag(item)}; {item.Status ?? (item.ExitCode is int code ? $"reported exit {code}" : "outcome unspecified")}{(item.ExitCode is int exitCode ? $" (exit {exitCode})" : "")}{(item.Sensitive ? "; sensitive" : "")}",
+            "operation-start" => $"declared {item.Kind} start: {item.Name}; actor={actor}{label} ({Origin(item)})",
+            "operation-end" => $"declared {item.Kind} end: {item.Name}; actor={actor}{label}; {item.Status} ({Origin(item)})",
             "mark" => $"mark: {item.Note}; actor={actor}",
-            _ => $"{item.Type} annotation; actor={actor}{(item.Note is null ? "" : "; " + item.Note)}"
+            _ => $"{item.Type} annotation; actor={actor}{HookTag(item)}{(item.Note is null ? "" : "; " + item.Note)}"
         };
     }
 
@@ -347,6 +375,9 @@ internal sealed class TraceService
     private static string DisplayCommand(TraceEvent item) => item.Sensitive ? FingerprintLabel(item) : item.CommandText ?? FingerprintLabel(item);
     private static string FingerprintLabel(TraceEvent item) => $"sha256:{item.CommandFingerprint}{(item.Sensitive ? " (sensitive)" : "")}";
     private static string ActorLabel(string? actor) => actor ?? "(unspecified)";
+    private static string Origin(TraceEvent item) => HookOrigin.IsHook(item) ? $"hook-observed {item.Source}" : "agent-reported";
+    private static string HookTag(TraceEvent item) => HookOrigin.IsHook(item) ? $"; hook-observed {item.Source}" : "";
+    private static bool HasHooks(EventProjection projection) => projection.Events.Any(item => HookOrigin.IsHook(item.Event));
     private static string LabelText(string? label) => label is null ? "" : $" label={label}";
     private static string Fmt(double milliseconds)
     {

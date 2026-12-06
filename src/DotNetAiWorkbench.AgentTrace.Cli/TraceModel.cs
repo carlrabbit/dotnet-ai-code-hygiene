@@ -21,6 +21,12 @@ internal sealed record TraceEvent
     public int? ExitCode { get; init; }
     public string? Status { get; init; }
     public string? Note { get; init; }
+
+    /// <summary>Absent for manual recording (historical and current). "claude" or "codex" marks a native hook observation.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>Opaque native correlation key for hook observations; null when the native payload carried no usable ID.</summary>
+    public string? InvocationId { get; init; }
 }
 
 internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
@@ -42,6 +48,15 @@ internal static class CommandFingerprint
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(exactCommandText))).ToLowerInvariant();
 }
 
+internal static class HookOrigin
+{
+    /// <summary>True for native hook observations. Manual and historical events carry no source and are never hook observations.</summary>
+    public static bool IsHook(TraceEvent item) => item.Source is "claude" or "codex";
+}
+
+/// <summary>Pairing identity. Manual events, hook invocations and compaction scopes never share a scope value.</summary>
+internal readonly record struct MatchKey(string Scope, string A, string B, string C, string D, string E);
+
 internal static class EventProjectionBuilder
 {
     public static EventProjection Build(IReadOnlyList<StoredEvent> source, string session)
@@ -53,8 +68,7 @@ internal static class EventProjectionBuilder
             events,
             e => e.Type == "command-start",
             e => e.Type == "command-end",
-            start => (start.CommandFingerprint ?? "", start.Actor ?? "", start.Label ?? ""),
-            end => (end.CommandFingerprint ?? "", end.Actor ?? "", end.Label ?? ""),
+            CommandKey,
             commands,
             unmatchedCommandStarts,
             unmatchedCommandEnds);
@@ -65,8 +79,7 @@ internal static class EventProjectionBuilder
             events,
             e => e.Type == "operation-start",
             e => e.Type == "operation-end",
-            start => (start.Kind ?? "", start.Name ?? "", start.Actor ?? "", start.Label ?? ""),
-            end => (end.Kind ?? "", end.Name ?? "", end.Actor ?? "", end.Label ?? ""),
+            OperationKey,
             operations,
             unmatchedOperationStarts,
             unmatchedOperationEnds);
@@ -77,8 +90,7 @@ internal static class EventProjectionBuilder
             events,
             e => e.Type == "pause",
             e => e.Type == "resume",
-            start => start.Actor ?? "",
-            end => end.Actor ?? "",
+            e => new MatchKey("pause", e.Actor ?? "", "", "", "", ""),
             pauses,
             unmatchedPauses,
             unmatchedResumes);
@@ -86,17 +98,43 @@ internal static class EventProjectionBuilder
         return new EventProjection(events, commands, unmatchedCommandStarts, unmatchedCommandEnds, operations, unmatchedOperationStarts, unmatchedOperationEnds, pauses, unmatchedPauses, unmatchedResumes);
     }
 
-    private static void Match<TKey>(
+    // Manual: fingerprint + actor + label (unchanged). Hook: exact native invocation within the logical session. Missing ID: never matches.
+    private static MatchKey CommandKey(TraceEvent item)
+        => HookOrigin.IsHook(item)
+            ? HookKey(item)
+            : new MatchKey("manual", item.CommandFingerprint ?? "", item.Actor ?? "", item.Label ?? "", "", "");
+
+    // Manual: kind + name + actor + label (unchanged). Hook tool operations: exact invocation. Compaction has no native tool ID,
+    // so it pairs FIFO by actor, kind and name inside the native-session scope carried in InvocationId.
+    private static MatchKey OperationKey(TraceEvent item)
+    {
+        if (!HookOrigin.IsHook(item))
+        {
+            return new MatchKey("manual", item.Kind ?? "", item.Name ?? "", item.Actor ?? "", item.Label ?? "", "");
+        }
+
+        if (item.Kind == "compaction")
+        {
+            return new MatchKey("fifo", item.Source!, item.InvocationId ?? Unpaired(), item.Kind, item.Name ?? "", item.Actor ?? "");
+        }
+
+        return HookKey(item);
+    }
+
+    private static MatchKey HookKey(TraceEvent item) => new("hook", item.Source!, item.InvocationId ?? Unpaired(), "", "", "");
+
+    private static string Unpaired() => "unpaired:" + Guid.NewGuid().ToString("N");
+
+    private static void Match(
         StoredEvent[] events,
         Func<TraceEvent, bool> isStart,
         Func<TraceEvent, bool> isEnd,
-        Func<TraceEvent, TKey> startKey,
-        Func<TraceEvent, TKey> endKey,
+        Func<TraceEvent, MatchKey> key,
         List<MatchedSpan> matches,
         List<int> unmatchedStarts,
-        List<int> unmatchedEnds) where TKey : notnull
+        List<int> unmatchedEnds)
     {
-        var queues = new Dictionary<TKey, Queue<int>>();
+        var queues = new Dictionary<MatchKey, Queue<int>>();
         var ambiguousStarts = new HashSet<int>();
         var pairedStarts = new HashSet<int>();
         var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(item => item.Sequence, item => item.index);
@@ -107,11 +145,11 @@ internal static class EventProjectionBuilder
             int currentIndex = indexBySequence[item.Sequence];
             if (isStart(current))
             {
-                TKey key = startKey(current);
-                if (!queues.TryGetValue(key, out Queue<int>? queue))
+                MatchKey startKey = key(current);
+                if (!queues.TryGetValue(startKey, out Queue<int>? queue))
                 {
                     queue = new Queue<int>();
-                    queues.Add(key, queue);
+                    queues.Add(startKey, queue);
                 }
 
                 if (queue.Count > 0)
@@ -133,7 +171,7 @@ internal static class EventProjectionBuilder
                 continue;
             }
 
-            TKey endIdentity = endKey(current);
+            MatchKey endIdentity = key(current);
             if (!queues.TryGetValue(endIdentity, out Queue<int>? pending) || pending.Count == 0)
             {
                 unmatchedEnds.Add(currentIndex);

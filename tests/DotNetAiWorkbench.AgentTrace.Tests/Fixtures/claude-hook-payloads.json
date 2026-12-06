@@ -1,0 +1,136 @@
+{
+  "sessionStart": {
+    "session_id": "claude-sess-1",
+    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SessionStart",
+    "source": "startup"
+  },
+  "sessionEnd": {
+    "session_id": "claude-sess-1",
+    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SessionEnd",
+    "reason": "other"
+  },
+  "preBashOk": {
+    "session_id": "claude-sess-1",
+    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "dotnet build", "description": "Build" },
+    "tool_use_id": "toolu_build"
+  },
+  "postBashOk": {
+    "session_id": "claude-sess-1",
+    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
+    "cwd": "{{CWD}}",
+    "permission_mode": "default",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "dotnet build", "description": "Build" },
+    "tool_response": { "stdout": "Build succeeded.", "stderr": "", "interrupted": false, "isImage": false },
+    "tool_use_id": "toolu_build",
+    "duration_ms": 1200
+  },
+  "preBashFail": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "dotnet test --no-build" },
+    "tool_use_id": "toolu_test"
+  },
+  "postBashFailure": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": { "command": "dotnet test --no-build" },
+    "tool_use_id": "toolu_test",
+    "error": "Exit code 1\nSENTINEL-ERROR-TEXT",
+    "is_interrupt": false,
+    "duration_ms": 4187
+  },
+  "preBashInterrupt": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "npm test" },
+    "tool_use_id": "toolu_interrupt"
+  },
+  "postBashInterrupt": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": { "command": "npm test" },
+    "tool_use_id": "toolu_interrupt",
+    "error": "Interrupted by user",
+    "is_interrupt": true
+  },
+  "preRead": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Read",
+    "tool_input": { "file_path": "{{CWD}}/src/Program.cs" },
+    "tool_use_id": "toolu_read"
+  },
+  "postRead": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Read",
+    "tool_input": { "file_path": "{{CWD}}/src/Program.cs" },
+    "tool_response": { "type": "text", "file": { "content": "SENTINEL-FILE-CONTENT" } },
+    "tool_use_id": "toolu_read"
+  },
+  "preMcp": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__example__lookup",
+    "tool_input": { "query": "SENTINEL-MCP-ARGUMENT" },
+    "tool_use_id": "toolu_mcp"
+  },
+  "preCompact": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreCompact",
+    "trigger": "auto",
+    "custom_instructions": null
+  },
+  "postCompact": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostCompact",
+    "trigger": "auto",
+    "compact_summary": "SENTINEL-COMPACT-SUMMARY"
+  },
+  "subagentStart": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SubagentStart",
+    "agent_id": "agent-abc123",
+    "agent_type": "Explore"
+  },
+  "subagentStop": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SubagentStop",
+    "stop_hook_active": false,
+    "agent_id": "agent-abc123",
+    "agent_type": "Explore",
+    "last_assistant_message": "SENTINEL-ASSISTANT-MESSAGE"
+  },
+  "preUserPrompt": {
+    "session_id": "claude-sess-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "SENTINEL-PROMPT-TEXT"
+  }
+}

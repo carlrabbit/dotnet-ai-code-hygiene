@@ -100,9 +100,9 @@ Missing configuration or selected channel, invalid deployments and incompatible 
 
 ## Local AgentTrace
 
-Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Use the installed CLI and its skill to record actual development commands and outcomes; do not create wrappers, hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
+Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Prefer installed native hooks for Claude Code and Codex; otherwise use the installed CLI and skill to record actual development commands and outcomes. Do not create consumer wrappers, custom hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
 
-`agenttrace` is an independent local append-only event recorder. It has no agent hooks, process runner, transcript/model integration, MCP client, background service, or Autoformat/Hygiene dependency. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions:
+`agenttrace` is an independent local append-only event recorder. It has no process runner, transcript or model integration, MCP client, background service, or Autoformat/Hygiene dependency. Its only automatic source is the explicitly installed native hook registration for Claude Code and Codex described under [Hook-first recording](#hook-first-recording); it never blocks or changes a runtime decision. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions. The following commands illustrate manual mode:
 
 ```powershell
 agenttrace start --session PR-45 --actor agent-a
@@ -126,6 +126,41 @@ For a sensitive command, pass `--sensitive` on both start and end. A `--label` i
 With no config, events append to JSONL under ignored `.agenttrace/sessions/`. Optional root `.agenttrace.json` can select JSONL or SQLite. Repository-relative and explicit absolute paths are supported; a shared local SQLite example is `{"schemaVersion":1,"storage":{"provider":"sqlite","path":"C:/AgentTrace/traces.db"}}`. Changing stores does not migrate or combine previous events. SQLite WAL is intended for a local database, not a shared network filesystem.
 
 Command durations are differences between separate UTC event timestamps; they include the interval between the agent's start and end logging calls and are not precise process-runtime measurements. Actor pauses are annotations that affect only that actor's interpreted coverage. Reports show observed event windows, pairing anomalies and unattributed gaps; these gaps are not model thinking time and do not prove no work occurred.
+
+### Hook-first recording
+
+For Claude Code and Codex, an operator can register AgentTrace as a native hook so that shell commands and tool operations are recorded at the documented hook callbacks, without per-command calls. Runtime lifecycle is observed automatically too; do not duplicate it with manual start/stop calls. Optional marks describe milestone outcomes independently of runtime termination. Straightforward direct AgentTrace CLI invocations are excluded from hook observation; compound shell commands remain outside that exclusion contract. Manual recording stays available for any other runtime and for repositories where hooks are not installed. Hook observations carry `source` `claude` or `codex` in exports; reports say which activity is hook-observed and which is agent-reported.
+
+**Operator installation (explicit, per user).** Registration writes only the handler groups AgentTrace owns and preserves all unrelated settings and hooks:
+
+```powershell
+agenttrace hooks install claude
+agenttrace hooks install codex
+agenttrace hooks status claude
+agenttrace hooks status codex
+```
+
+Run these commands only for the runtimes you use, after deploying the updated Workbench and confirming `agenttrace` resolves on the runtime's PATH. Claude uses `$env:CLAUDE_CONFIG_DIR\settings.json` if configured, otherwise `$HOME\.claude\settings.json`; Codex uses `$env:CODEX_HOME\hooks.json` if configured, otherwise `$HOME\.codex\hooks.json`. To remove registration, run `agenttrace hooks uninstall claude` or `agenttrace hooks uninstall codex`. If Codex already defines inline hooks in `config.toml`, reconcile those settings manually; AgentTrace does not edit TOML. Use `--config <absolute file>` to target a disposable or non-default file. Install is idempotent: a second install with nothing to add leaves the file byte-identical. A customized handler that runs `agenttrace ingest <runtime>`, invalid JSON, or an unexpected `hooks` shape is reported as a conflict and never overwritten. Each runtime's own trust and approval flow still applies: review the new hooks in the runtime before expecting them to run. `status` does not verify that trust or live execution.
+
+**Adoption (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. Other repositories are skipped without creating any files. Each callback is routed to the Git root of its payload's working directory, so a runtime that moves between repositories records each callback in the repository it reports.
+
+**Launch context (optional, inherited by the runtime).** Set keys before launching the runtime so that hook events from that launch share one logical session and actor. Without them the keys fall back to `<runtime>:<native session id>`, and subagents add their native agent identity to the actor.
+
+```powershell
+$env:AGENTTRACE_SESSION = 'M0041-field-test'
+$env:AGENTTRACE_ACTOR   = 'implementer-a'
+# Explicit operator opt-in: store full shell command text on command starts only.
+# $env:AGENTTRACE_CAPTURE_COMMANDS = '1'
+claude # or codex
+```
+
+Launch from the adopted repository. After the runtime exits, from that same repository run `agenttrace sessions` and `agenttrace report --session M0041-field-test`. For another repository, append `--repo` followed by its actual path. These PowerShell variables persist in the launching shell; clear them before unrelated work with `Remove-Item Env:AGENTTRACE_SESSION, Env:AGENTTRACE_ACTOR, Env:AGENTTRACE_CAPTURE_COMMANDS -ErrorAction SilentlyContinue`. Without launch keys, use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
+
+**Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. `AGENTTRACE_CAPTURE_COMMANDS=1` in the launch environment stores the full text on command starts only. Tool responses, error strings, prompts, file contents, patch text, transcript paths, arbitrary tool arguments and raw hook JSON are never persisted. Hooks never print decisions and never exit 2. A malformed supported payload or recorder failure exits 1 with a sanitized stderr message; the runtime is not blocked. Hooks are synchronous with a 5-second timeout.
+
+**Coverage limits.** Hook observation is not complete process monitoring. Background commands, cancellations before a hook fires, input rewrites, missing terminal hooks and runtime switches can leave gaps, which reports show as unmatched or unattributed. Claude `PostToolUseFailure` is used only for Claude. Codex `PostToolUse` means a result arrived and has no reliable native exit code, so its outcome is recorded as `observed-result`. Native exit codes are never inferred from text. Compaction pairs first in, first out by actor, scoped to the native session.
+
+**Field testing (deferred, not a milestone gate).** For one repository: install the hooks for the runtime you use, trust them in that runtime, launch it with `AGENTTRACE_SESSION` set, do ordinary work that runs shell commands and reads or edits files, then run `agenttrace report --session M0041-field-test` (or use the actual key listed by `agenttrace sessions`). Compare event counts, fingerprints or opted-in command text, and observed pairs with the work performed. Default fingerprint-only traces cannot display readable command text. Record gaps such as commands missing from the trace, unexpected manual/hook duplicates, or missing ends. Keep registration for ongoing use, or remove it with the matching uninstall command above. Report any dispatch or coverage problems; successful registration is not proof of actual runtime compatibility.
 
 ## Independent Autoformat
 
@@ -226,7 +261,7 @@ The pre-1.0 planning policy is in [Project Guidance](docs/PROJECT-GUIDANCE.md), 
 
 ## Planning for workbench usage
 
-The provider's [planning extension](docs/planning-extension/EXTENSION.md) explains when and how planners prescribe existing workbench operations in a consumer milestone. It is declarative Markdown for Agentic Project Guides 1.2.0, not executable integration. When a project explicitly adopts it, copy the file at an approved provider commit to `.guide/extensions/dotnet-ai-workbench/EXTENSION.md`, record that commit and any local modifications in its provenance, and add `{"id":"dotnet-ai-workbench","version":"0.1.0"}` to the project's schema-2 `planningExtensions` array in `.guide-profile.json`. Preserve existing registrations. Select tool scopes and local skills during adoption. The planner resolves the extension into ordinary milestone authority and concrete prompt instructions; the implementer uses the tools directly. No automatic activation, installer or registry.
+The provider's [planning extension](docs/planning-extension/EXTENSION.md) explains when and how planners prescribe existing workbench operations in a consumer milestone. It is declarative Markdown for Agentic Project Guides 1.2.0, not executable integration. When a project explicitly adopts it, copy the file at an approved provider commit to `.guide/extensions/dotnet-ai-workbench/EXTENSION.md`, record that commit and any local modifications in its provenance, and add `{"id":"dotnet-ai-workbench","version":"0.2.0"}` to the project's schema-2 `planningExtensions` array in `.guide-profile.json`. Preserve existing registrations. Select tool scopes and local skills during adoption. The planner resolves the extension into ordinary milestone authority and concrete prompt instructions; the implementer uses the tools directly. No automatic activation, installer or registry.
 
 ## Self-Contained Agent Skills
 
