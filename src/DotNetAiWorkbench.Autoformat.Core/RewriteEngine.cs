@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using DotNetAiWorkbench.ExecutionMetrics;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace DotNetAiWorkbench.Autoformat.Core;
 
@@ -62,10 +64,13 @@ public sealed class RewriteEngine
 
     public string Root => root;
 
+    /// <summary>The phase identifiers reported for a command (text, JSON and metrics share these names).</summary>
+    public static IReadOnlyList<string> PhasesFor(string command) => AutoformatPortfolio.Phases(command);
+
     /// <summary>
-    /// Standalone sequence: targets and effective facts, whole-repository policy validation (mutating runs only), clean Git
-    /// checkpoint, one batch plan, explicit restore of each distinct root (unless noRestore), modernization from the original
-    /// snapshot, SDK style and whitespace with --no-restore, then one final read/write pass per file.
+    /// Standalone sequence: targets and effective facts, effective policy validation of the selected eligible sources (mutating
+    /// runs only), clean Git checkpoint, one batch plan, explicit restore of each distinct root (unless noRestore), custom
+    /// modernization of each file (normalize), one SDK formatter invocation per batch, then one final read/write pass per file.
     /// </summary>
     public RewriteResult Rewrite(string command, string[] paths, bool noRestore = false)
     {
@@ -89,14 +94,6 @@ public sealed class RewriteEngine
     {
         using var session = new RepositorySession(root, rewriteSpan);
 
-        if (requireCleanCheckpoint)
-        {
-            // Standalone runs validate the managed effective policy across the whole repository, even for one explicit file.
-            using ExecutionScope policy = rewriteSpan.Child("policy.validate");
-            AutoformatPolicy.ValidateEffectiveMechanicalSettings(session);
-            policy.Finish(ExecutionOutcome.Complete);
-        }
-
         string[] targets;
         using (ExecutionScope discovery = rewriteSpan.Child("discovery"))
         {
@@ -113,9 +110,15 @@ public sealed class RewriteEngine
         }
         string[] eligible = assigned.Keys.Order(StringComparer.Ordinal).ToArray();
         string[] diagnostics = command == "normalize" ? ApprovedDiagnostics.ToArray() : [];
-        string[] selectedRules = command == "format"
-            ? ["format.csharp.sdk.whitespace"]
-            : ["canonicalize.csharp", .. CSharpCanonicalizer.Rules, "format.csharp.sdk.whitespace", .. ApprovedDiagnostics.Select(id => "sdk." + id)];
+        string[] selectedRules = AutoformatPortfolio.SelectedRuleIds(command).ToArray();
+
+        if (requireCleanCheckpoint)
+        {
+            // Standalone mutation validates the managed effective policy of the selected eligible sources only, before any restore or write.
+            using ExecutionScope policy = rewriteSpan.Child("policy.validate");
+            AutoformatPolicy.ValidateSelectedMechanicalSettings(session, eligible);
+            policy.Finish(ExecutionOutcome.Complete);
+        }
 
         rewriteSpan.AddCount("eligibleFiles", eligible.Length);
         // Invocation-level selected-file total, owned here and added exactly once per rewrite.
@@ -125,6 +128,8 @@ public sealed class RewriteEngine
             return new(command, 0, 0, 0, [], [], selectedRules, []);
         }
 
+        // Each eligible file uses its owning project's effective parse options for every custom syntax operation.
+        var parseOptions = eligible.ToDictionary(path => path, path => EffectiveParseOptions(assigned[path].Project), StringComparer.OrdinalIgnoreCase);
         var bytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         using (ExecutionScope snapshot = rewriteSpan.Child("sourceSnapshot"))
         {
@@ -183,98 +188,78 @@ public sealed class RewriteEngine
         {
             if (command == "normalize")
             {
+                // Phase csharp-canonicalization: per-file computation is parallel and owns its syntax snapshot; publication is ordered.
                 using ExecutionScope modernize = rewriteSpan.Child("modernize");
-                foreach (string path in eligible)
+                var modernized = new ModernizedFile[eligible.Length];
+                ComputeInParallel(eligible.Length, i =>
                 {
                     // The original snapshot is the only source of the pre-mutation bytes; no reread is needed.
-                    byte[] sourceBytes = bytes[path];
-                    string source;
-                    System.Text.Encoding sourceEncoding;
-                    using (var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true))
+                    modernized[i] = Modernize(bytes[eligible[i]], parseOptions[eligible[i]]);
+                });
+                for (int i = 0; i < eligible.Length; i++)
+                {
+                    string path = eligible[i];
+                    ModernizedFile result = modernized[i];
+                    retainedCommentIndentation[path] = result.Retained;
+                    notices.AddRange(result.Notices.Select(message => session.Relative(path) + ": " + message));
+                    if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
                     {
-                        source = reader.ReadToEnd();
-                        sourceEncoding = reader.CurrentEncoding;
-                    }
-                    retainedCommentIndentation[path] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source);
-
-                    bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                    // Production phase 1 (A3): custom modernizations only. No readability layout precedes the SDK phases.
-                    string normalized = CSharpCanonicalizer.Modernize(source, assigned[path].Project.ParseOptions as Microsoft.CodeAnalysis.CSharp.CSharpParseOptions, out IReadOnlyList<string> fileNotices);
-                    notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
-                    if (!string.Equals(source, normalized, StringComparison.Ordinal))
-                    {
-                        byte[] body = sourceEncoding.GetBytes(normalized);
-                        byte[] encoded = hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body;
-                        WriteSource(modernize, path, encoded);
+                        WriteSource(modernize, path, result.Encode());
                     }
                 }
                 modernize.Finish(ExecutionOutcome.Complete);
             }
             else
             {
-                foreach (string path in eligible)
+                var captured = new IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>[eligible.Length];
+                ComputeInParallel(eligible.Length, i =>
                 {
-                    retainedCommentIndentation[path] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(Decode(bytes[path]));
+                    (string text, _, _) = Decode(bytes[eligible[i]]);
+                    captured[i] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(text, parseOptions[eligible[i]]);
+                });
+                for (int i = 0; i < eligible.Length; i++)
+                {
+                    retainedCommentIndentation[eligible[i]] = captured[i];
                 }
             }
 
-            if (command == "normalize")
-            {
-                foreach ((string workspace, string[] files) in batches)
-                {
-                    string phaseReport = CreatePhaseReportDirectory(reportDirectory, "style", batchIndex++);
-                    (int styleExit, string output) = RunPhase(rewriteSpan, workspace, "style", files, diagnostics, noRestore: true, phaseReport);
-                    if (styleExit != 0) { throw Failure("style", styleExit, output, eligible, bytes); }
-                }
-            }
             foreach ((string workspace, string[] files) in batches)
             {
-                string phaseReport = CreatePhaseReportDirectory(reportDirectory, "whitespace", batchIndex++);
-                (int whitespaceExit, string output) = RunPhase(rewriteSpan, workspace, "whitespace", files, [], noRestore: true, phaseReport);
-                if (whitespaceExit != 0) { throw Failure("whitespace", whitespaceExit, output, eligible, bytes); }
+                // One SDK formatter process per batch. normalize: one combined root invocation; format: whitespace only.
+                string phase = command == "normalize" ? "sdk-combined" : "sdk-whitespace";
+                string phaseReport = CreatePhaseReportDirectory(reportDirectory, phase, batchIndex++);
+                (int exit, string output) = RunPhase(rewriteSpan, workspace, phase, files, command == "normalize" ? diagnostics : [], noRestore: true, phaseReport);
+                if (exit != 0) { throw Failure(phase, exit, output, eligible, bytes); }
             }
 
-            // One final pass per file after every SDK phase: a single read of the actual bytes, then the readability layout
-            // (normalize only), retained-comment restoration, the final long-line notice and one write when changed.
+            // Phase final-csharp-layout: fresh post-SDK bytes are read in order; the layout and retained-comment restoration are
+            // computed in parallel from each file's own snapshot, then published in path order.
             using (ExecutionScope final = rewriteSpan.Child("finalPass"))
             {
-                foreach (string path in eligible)
+                var current = new byte[eligible.Length][];
+                for (int i = 0; i < eligible.Length; i++)
                 {
-                    byte[] sourceBytes = ReadSource(final, path);
-                    string source;
-                    System.Text.Encoding sourceEncoding;
-                    using (var reader = new StreamReader(new MemoryStream(sourceBytes), detectEncodingFromByteOrderMarks: true))
+                    current[i] = ReadSource(final, eligible[i]);
+                }
+
+                var finalized = new FinalizedFile[eligible.Length];
+                ComputeInParallel(eligible.Length, i =>
+                {
+                    string path = eligible[i];
+                    finalized[i] = FinalizeFile(command, current[i], retainedCommentIndentation[path], parseOptions[path]);
+                });
+                for (int i = 0; i < eligible.Length; i++)
+                {
+                    string path = eligible[i];
+                    FinalizedFile result = finalized[i];
+                    if (result.LongLineNotice is not null)
                     {
-                        source = reader.ReadToEnd();
-                        sourceEncoding = reader.CurrentEncoding;
-                    }
-                    bool hadBom = sourceEncoding.GetPreamble().Length > 0 && sourceBytes.AsSpan().StartsWith(sourceEncoding.GetPreamble());
-                    string text = source;
-                    if (command == "normalize")
-                    {
-                        // Production phase 4 (A3): the single custom readability layout, after SDK style and whitespace.
-                        text = CSharpCanonicalizer.ApplyReadabilityLayout(text, out IReadOnlyList<string> fileNotices);
-                        notices.AddRange(fileNotices.Select(message => session.Relative(path) + ": " + message));
+                        notices.Add(session.Relative(path) + ": " + result.LongLineNotice);
                     }
 
-                    if (retainedCommentIndentation[path].Count > 0)
+                    if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
                     {
-                        text = CSharpCanonicalizer.RestoreRetainedCommentIndentation(text, retainedCommentIndentation[path]);
-                    }
-
-                    if (command == "normalize")
-                    {
-                        string? remaining = CSharpCanonicalizer.RemainingLongLineNotice(text);
-                        if (remaining is not null)
-                        {
-                            notices.Add(session.Relative(path) + ": " + remaining);
-                        }
-                    }
-
-                    if (!string.Equals(source, text, StringComparison.Ordinal))
-                    {
-                        byte[] body = sourceEncoding.GetBytes(text);
-                        WriteSource(final, path, hadBom ? sourceEncoding.GetPreamble().Concat(body).ToArray() : body);
+                        WriteSource(final, path, result.Encode());
                     }
                 }
                 final.Finish(ExecutionOutcome.Complete);
@@ -303,10 +288,92 @@ public sealed class RewriteEngine
         }
     }
 
-    private static string Decode(byte[] content)
+    /// <summary>The owning project's effective C# parse options (language version, preprocessor symbols, documentation mode).</summary>
+    private static CSharpParseOptions EffectiveParseOptions(Project project) =>
+        project.ParseOptions as CSharpParseOptions ?? new CSharpParseOptions(LanguageVersion.Default);
+
+    /// <summary>Decodes source bytes; the detected encoding and BOM presence are kept so the same bytes can be re-encoded.</summary>
+    private static (string Text, System.Text.Encoding Encoding, bool HadBom) Decode(byte[] content)
     {
         using var reader = new StreamReader(new MemoryStream(content), detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd();
+        string text = reader.ReadToEnd();
+        System.Text.Encoding encoding = reader.CurrentEncoding;
+        bool hadBom = encoding.GetPreamble().Length > 0 && content.AsSpan().StartsWith(encoding.GetPreamble());
+        return (text, encoding, hadBom);
+    }
+
+    /// <summary>Encodes text with the original encoding and, when the original had one, its byte order mark.</summary>
+    private static byte[] Encode(string text, System.Text.Encoding encoding, bool hadBom)
+    {
+        byte[] body = encoding.GetBytes(text);
+        return hadBom ? encoding.GetPreamble().Concat(body).ToArray() : body;
+    }
+
+    /// <summary>The line ending a file's layout uses: CRLF when the source contains one, otherwise LF.</summary>
+    private static string LayoutNewline(string source) => source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+    /// <summary>
+    /// Phase csharp-canonicalization for one file: one parse shared by retained-comment capture and modernization. Pure; it never
+    /// writes and never touches shared metrics.
+    /// </summary>
+    private static ModernizedFile Modernize(byte[] sourceBytes, CSharpParseOptions options)
+    {
+        (string source, System.Text.Encoding encoding, bool hadBom) = Decode(sourceBytes);
+        var tree = CSharpSyntaxTree.ParseText(source, options);
+        var root = tree.GetRoot();
+        IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source, root);
+        string text = CSharpCanonicalizer.ModernizeRoot(root, options, out IReadOnlyList<string> notices);
+        return new ModernizedFile(source, text, retained, notices, encoding, hadBom);
+    }
+
+    /// <summary>
+    /// The final pass for one file: the readability layout (normalize only), then retained-comment restoration, then the
+    /// remaining long-line notice. Pure; the layout parses the post-SDK bytes once and restoration reparses only the text the
+    /// layout produced, because that edit invalidated the earlier tree.
+    /// </summary>
+    private static FinalizedFile FinalizeFile(string command, byte[] sourceBytes, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained, CSharpParseOptions options)
+    {
+        (string source, System.Text.Encoding encoding, bool hadBom) = Decode(sourceBytes);
+        string text = source;
+        if (command == "normalize")
+        {
+            // Phase final-csharp-layout: the single custom readability layout, after the combined SDK phase.
+            text = CSharpCanonicalizer.LayoutRoot(CSharpSyntaxTree.ParseText(source, options).GetRoot(), LayoutNewline(source));
+        }
+
+        if (retained.Count > 0)
+        {
+            text = CSharpCanonicalizer.RestoreRetainedCommentIndentation(text, retained, options);
+        }
+
+        string? longLine = command == "normalize" ? CSharpCanonicalizer.RemainingLongLineNotice(text) : null;
+        return new FinalizedFile(source, text, encoding, hadBom, longLine);
+    }
+
+    /// <summary>
+    /// Runs a computation for each index with a bounded worker count (at most the processor count, minimum one). Each computation
+    /// writes only its own slot. Every computation completes; if any failed, the lowest-index failure is rethrown before the caller
+    /// publishes anything for the phase.
+    /// </summary>
+    private static void ComputeInParallel(int count, Action<int> compute)
+    {
+        var failures = new ExceptionDispatchInfo?[count];
+        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, index =>
+        {
+            try
+            {
+                compute(index);
+            }
+            catch (Exception error)
+            {
+                failures[index] = ExceptionDispatchInfo.Capture(error);
+            }
+        });
+
+        foreach (ExceptionDispatchInfo? failure in failures)
+        {
+            failure?.Throw();
+        }
     }
 
     /// <summary>
@@ -449,7 +516,9 @@ public sealed class RewriteEngine
 
     private (int ExitCode, string Output) RunPhase(ExecutionScope parent, string workspace, string phase, string[] files, string[] diagnostics, bool noRestore, string reportDirectory)
     {
-        using ExecutionScope phaseSpan = parent.Child("format." + phase);
+        // Metric names are ASCII letters, digits, '.' and '_'; phase identifiers use hyphens only in user-facing reports.
+        string metricPhase = phase.Replace('-', '_');
+        using ExecutionScope phaseSpan = parent.Child("format." + metricPhase);
         phaseSpan.AddCount("batchFiles", files.Length);
         phaseSpan.AddCount("diagnosticIds", diagnostics.Length);
         if (phaseRunner is not null)
@@ -462,23 +531,28 @@ public sealed class RewriteEngine
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         start.ArgumentList.Add("format");
         start.ArgumentList.Add(workspace);
-        start.ArgumentList.Add(phase);
+        // Format is whitespace only, through the SDK whitespace subcommand. Normalize uses the root command without a subcommand:
+        // the SDK runs its whitespace formatting and then only the allowlisted style diagnostics in one invocation.
+        if (phase == "sdk-whitespace") { start.ArgumentList.Add("whitespace"); }
         if (noRestore) { start.ArgumentList.Add("--no-restore"); }
-        start.ArgumentList.Add("--report");
-        start.ArgumentList.Add(reportDirectory);
+        if (diagnostics.Length > 0)
+        {
+            start.ArgumentList.Add("--diagnostics");
+            foreach (string diagnostic in diagnostics) { start.ArgumentList.Add(diagnostic); }
+            // Severity info admits the allowlisted diagnostics at their policy severity; the managed severities remain fixed.
+            start.ArgumentList.Add("--severity");
+            start.ArgumentList.Add("info");
+        }
         foreach (string file in files)
         {
             start.ArgumentList.Add("--include");
             start.ArgumentList.Add(Path.GetRelativePath(root, file).Replace('\\', '/'));
         }
-        if (diagnostics.Length > 0)
-        {
-            start.ArgumentList.Add("--diagnostics");
-            foreach (string diagnostic in diagnostics) { start.ArgumentList.Add(diagnostic); }
-        }
+        start.ArgumentList.Add("--report");
+        start.ArgumentList.Add(reportDirectory);
         try
         {
-            ObservedProcessResult result = ObservedProcess.Run(phaseSpan, "dotnet.format." + phase, start);
+            ObservedProcessResult result = ObservedProcess.Run(phaseSpan, "dotnet.format." + metricPhase, start);
             phaseSpan.Finish(result.ExitCode == 0 ? ExecutionOutcome.Complete : ExecutionOutcome.Failed, result.ExitCode);
             return (result.ExitCode, result.StandardOutput + Environment.NewLine + result.StandardError);
         }
@@ -578,5 +652,19 @@ public sealed class RewriteEngine
     {
         try { return Git(parent, workingDirectory, arguments); }
         catch (EnvironmentException) { return ""; }
+    }
+
+    /// <summary>A modernized file: the original decoded text, the modernized text, retained annotations and notices.</summary>
+    private sealed record ModernizedFile(string Source, string Text, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> Retained, IReadOnlyList<string> Notices, System.Text.Encoding Encoding, bool HadBom)
+    {
+        /// <summary>The bytes to publish for <see cref="Text"/>, in the original encoding.</summary>
+        public byte[] Encode() => RewriteEngine.Encode(Text, Encoding, HadBom);
+    }
+
+    /// <summary>A finalized file: the post-SDK text, the final text, its encoding and the remaining long-line notice.</summary>
+    private sealed record FinalizedFile(string Source, string Text, System.Text.Encoding Encoding, bool HadBom, string? LongLineNotice)
+    {
+        /// <summary>The bytes to publish for <see cref="Text"/>, in the original encoding.</summary>
+        public byte[] Encode() => RewriteEngine.Encode(Text, Encoding, HadBom);
     }
 }

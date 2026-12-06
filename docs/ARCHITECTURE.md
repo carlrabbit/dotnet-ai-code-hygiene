@@ -16,7 +16,7 @@ legacy check/bootstrap/update
 
 Autoformat format/normalize
 -> C# syntax/readability canonicalizer (normalize only)
--> approved SDK style pass, then whitespace (normalize only)
+-> one combined SDK invocation: whitespace plus approved style diagnostics (normalize); whitespace only (format)
 -> syntax layout stabilization (normalize only)
 -> clean Git checkpoint / HEAD and index verification
 -> explicit incomplete report on failure; agent-owned recovery
@@ -211,14 +211,15 @@ The SDK supplies whitespace formatting and allowlisted style fixes. Autoformat's
 
 ```text
 RewriteEngine
-  resolve eligible SDK project source
-  source-only syntax/readability canonicalization (normalize)
-  invoke approved dotnet format style/whitespace phases
-  reapply syntax layout rules after SDK whitespace (normalize)
+  resolve eligible SDK project source (explicit files use their nearest project first)
+  validate the effective policy of the selected eligible sources (standalone mutation)
+  source-only syntax/readability canonicalization (normalize; one parse shared per file, parallel computation)
+  invoke one combined root dotnet format per batch (normalize) or whitespace per batch (format)
+  reapply syntax layout rules on fresh post-SDK bytes (normalize; parallel computation, ordered publication)
   report syntax proposals, SDK changes, paths and notices
 ```
 
-`dotnet autoformat format` runs SDK whitespace formatting only. The default command and `normalize` apply all nine opinionated modernization families and readability rules, run approved SDK style and whitespace phases in solution/project batches, then reapply final syntax layout and retained-comment stabilization. It does not request target compilations, run builds/tests or require equivalence; the implementing agent repairs build consequences. Autoformat has one direct mutation path and no formatter check-only or changed-files mode. For read-only semantic inspection use `dotnet hygiene check`; for CI verification use a disposable clean checkout and inspect the mutator's Git diff.
+`dotnet autoformat format` runs SDK whitespace formatting only. The default command and `normalize` apply all nine opinionated modernization families and readability rules, run one combined SDK root invocation per batch (SDK whitespace plus the allowlisted style diagnostics IDE0011, IDE0036, IDE0040, IDE0090, IDE0034 and IDE0037; IDE0004 and IDE0005 are retired), then reapply final syntax layout and retained-comment stabilization. Custom syntax work uses each project's effective parse options. File-local computations run with a bounded worker count and their results are published in stable path order. It does not request target compilations, run builds/tests or require equivalence; the implementing agent repairs build consequences. Autoformat has one direct mutation path and no formatter check-only or changed-files mode. For read-only semantic inspection use `dotnet hygiene check`; for CI verification use a disposable clean checkout and inspect the mutator's Git diff.
 
 Mutating operations use a clean Git checkpoint and leave an inspectable worktree on failure:
 
@@ -228,8 +229,8 @@ resolve eligible targets (one pruned discovery that skips reparse points, one ow
 -> plan solution/project batches
 -> explicit dotnet restore per distinct root (unless --no-restore; failure stops before mutation)
 -> verify HEAD/index and selected sources are unchanged by restore
--> run SDK style and whitespace phases with --no-restore
--> single final read/write pass per file
+-> run the combined SDK phase (normalize) or whitespace phase (format) with --no-restore
+-> single final read/write pass per file (layout computed in parallel, published in path order)
 -> verify HEAD/index; report observed edits or incomplete state
 ```
 

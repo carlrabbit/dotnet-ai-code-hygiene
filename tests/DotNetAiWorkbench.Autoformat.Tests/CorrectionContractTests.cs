@@ -378,6 +378,130 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // M0040 (AC-02): the M0034 expanded revision migrates by removing only the two retired owned severities. Content outside the
+    // owned block, including a retired setting there, is preserved and no owned layout key is duplicated.
+    [Test]
+    public async Task ExpandedHistoricalBlockMigratesByRemovingOnlyRetiredSeveritiesAndPreservesOutsideContent()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string config = Path.Combine(root, ".editorconfig");
+            const string outside = "root = true\n# user-owned policy\ndotnet_diagnostic.IDE0004.severity = suggestion\n";
+            string expanded = Lf(PreviousBlock).Replace(AutoformatPolicy.EndMarker, "csharp_preserve_single_line_statements = false\ncsharp_preserve_single_line_blocks = false\ncsharp_new_line_before_members_in_anonymous_types = true\n" + AutoformatPolicy.EndMarker, StringComparison.Ordinal);
+            File.WriteAllText(config, outside + expanded + "\n");
+
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Upgraded);
+            string upgraded = Lf(File.ReadAllText(config));
+            await Assert.That(upgraded.StartsWith(outside, StringComparison.Ordinal)).IsTrue();
+            string block = upgraded[upgraded.IndexOf(AutoformatPolicy.StartMarker, StringComparison.Ordinal)..];
+            await Assert.That(block).DoesNotContain("dotnet_diagnostic.IDE0005.severity");
+            await Assert.That(block).DoesNotContain("dotnet_diagnostic.IDE0004.severity");
+            await Assert.That(block).Contains("dotnet_diagnostic.IDE0011.severity = error");
+            await Assert.That(CountOccurrences(upgraded, "csharp_preserve_single_line_statements")).IsEqualTo(1);
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // M0040 (AC-02): standalone formatting never migrates the block; a historical block gets an explicit init instruction and no write.
+    [Test]
+    public async Task StandalonePolicyCheckRequiresTheCurrentBlockAndNeverMigrates()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string config = Path.Combine(root, ".editorconfig");
+            string original = "root = true\n" + Lf(PreviousBlock) + "\n";
+            File.WriteAllText(config, original);
+
+            ProductException? error = null;
+            try { AutoformatPolicy.RequireCurrentManagedBlock(root); }
+            catch (ProductException caught) { error = caught; }
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("dotnet autoformat init");
+            await Assert.That(File.ReadAllText(config)).IsEqualTo(original);
+
+            _ = AutoformatPolicy.Initialize(root);
+            AutoformatPolicy.RequireCurrentManagedBlock(root);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // M0040 (AC-04): a mutation validates the effective policy of its selected sources only; an unrelated conflicting source is not evaluated.
+    [Test]
+    public async Task SelectedMutationValidatesOnlyTheSelectedSourcesEffectivePolicy()
+    {
+        string root = CreateRepository();
+        try
+        {
+            _ = AutoformatPolicy.Initialize(root);
+            string other = Path.Combine(root, "Other");
+            Directory.CreateDirectory(other);
+            File.WriteAllText(Path.Combine(other, ".editorconfig"), "[*.cs]\ncsharp_preserve_single_line_statements = true\n");
+            File.WriteAllText(Path.Combine(other, "Unrelated.cs"), "class Unrelated {}\n");
+
+            using var session = new RepositorySession(root);
+            AutoformatPolicy.ValidateSelectedMechanicalSettings(session, [Path.Combine(root, "Fixture.cs")]);
+
+            ProductException? conflict = null;
+            try { AutoformatPolicy.ValidateSelectedMechanicalSettings(session, [Path.Combine(other, "Unrelated.cs")]); }
+            catch (ProductException error) { conflict = error; }
+            await Assert.That(conflict).IsNotNull();
+            await Assert.That(conflict!.Message).Contains("csharp_preserve_single_line_statements");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // M0040 (AC-04): an explicit file owned by its nearest project opens only that project, not every project in the repository.
+    [Test]
+    public async Task ExplicitFileAcquisitionOpensOnlyTheNearestProject()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string nested = Path.Combine(root, "Second");
+            Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(nested, "Second.cs"), "class Second {}\n");
+
+            using var session = new RepositorySession(root);
+            string file = Path.Combine(root, "Fixture.cs");
+            var assigned = session.AssignTargets(session.ResolveTargets([file]), [file]);
+            await Assert.That(assigned.Count).IsEqualTo(1);
+            await Assert.That(session.Workspace.CurrentSolution.Projects.Count()).IsEqualTo(1);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // M0040 (AC-06): bounded parallel computation publishes notices in stable path order, and a repeat run changes nothing.
+    [Test]
+    public async Task ParallelFileProcessingPublishesNoticesInStablePathOrder()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string literal = new string('x', 150);
+            var files = new List<string>();
+            for (int i = 7; i >= 0; i--)
+            {
+                string file = Path.Combine(root, $"Long{i:D2}.cs");
+                await File.WriteAllTextAsync(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+                files.Add(file);
+            }
+
+            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty));
+            RewriteResult first = engine.Rewrite("normalize", files.ToArray());
+            string[] noticePaths = first.Notices.Select(notice => notice[..notice.IndexOf(':')]).ToArray();
+            await Assert.That(string.Join(",", noticePaths)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(i => $"Long{i:D2}.cs")));
+            await Assert.That(string.Join(",", first.ChangedPaths)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(i => $"Long{i:D2}.cs")));
+
+            RewriteResult second = engine.Rewrite("normalize", files.ToArray());
+            await Assert.That(second.ChangedCount).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
     // Policy (CORR-02): an ambiguous managed block with an owned key conflict is rejected without writing.
     [Test]
     public async Task AmbiguousManagedBlockIsRejectedWithoutChangingTheFile()
@@ -453,6 +577,7 @@ public sealed class CorrectionContractTests
     {
         const string fixture = """
             using System;
+            using System.Text;
 
             public sealed class Probe
             {
@@ -464,6 +589,7 @@ public sealed class CorrectionContractTests
                     var items = new int[4];
                     items[0] = value;
                     Configure(firstValue, "text", secondValue > 0);
+                    string protectedName = (string)Describe(value, 0, 0);
                     Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
                     Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));
                     bool allowed = a || b && c;
@@ -519,6 +645,8 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "fixture input");
             _ = AutoformatPolicy.Initialize(root);
+            // Retired severities and an unrelated enabled SDK diagnostic (IDE0049 has an available simplification) live outside the managed block.
+            File.AppendAllText(Path.Combine(root, ".editorconfig"), "dotnet_diagnostic.IDE0049.severity = warning\ndotnet_diagnostic.IDE0004.severity = warning\ndotnet_diagnostic.IDE0005.severity = warning\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "policy checkpoint");
             using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
@@ -559,9 +687,16 @@ public sealed class CorrectionContractTests
             // directive keeps its statement on its own line, and the retained annotation sits directly above its statement
             // with no blank line inserted at the boundary.
             await Assert.That(text).Contains("        Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));\n");
-            await Assert.That(text).Contains("        #if DEBUG\n        Work();\n#endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
+            // M0040: the combined root invocation (whitespace then allowlisted style) indents the closing directive with its opening one.
+            await Assert.That(text).Contains("        #if DEBUG\n        Work();\n        #endif\n        // autoformat:retain readability.visual-block -- keep this adjacent statement\n        Work();");
             await Assert.That(text).Contains("        bool allowed = a\n            || b && c;\n\n        Console.WriteLine(allowed);");
             await Assert.That(text).Contains("        Console.WriteLine(\n            a\n                || b && c\n        );\n\n        Console.WriteLine(d);");
+
+            // M0040 protected cases: the unused using, the identity cast and the unrelated IDE0049 candidate are not consumed by the
+            // retired or unselected rules, while the six allowlisted diagnostics still applied above.
+            await Assert.That(text).Contains("using System;\nusing System.Text;\n");
+            await Assert.That(text).Contains("string protectedName = (string)Describe(value, 0, 0);");
+            await Assert.That(text).Contains("System.IO.Path.Combine(\"dir\", \"report.json\")");
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");
@@ -574,6 +709,8 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+
+    private static int CountOccurrences(string text, string value) => (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
 
     /// <summary>Newline-normalized text for comparing canonical output with LF expectations; the product output keeps the input's endings.</summary>
     private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -783,7 +920,7 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
-    // Partial failure (AUTO-04): a style mutation before a failing whitespace phase stays inspectable and is named, never reverted.
+    // Partial failure (AUTO-04): a combined SDK mutation that then fails stays inspectable and is named, never reverted.
     [Test]
     public async Task PartialStyleFailureLeavesTheMutationInspectableAndNamesTheFile()
     {
@@ -794,8 +931,8 @@ public sealed class CorrectionContractTests
             await File.WriteAllTextAsync(file, "class Fixture {}\n");
             var engine = new RewriteEngine(root, (_, phase, _, _, _, _) =>
             {
-                if (phase == "style") { File.WriteAllText(file, "class StyleMutated { }\n"); return (0, string.Empty); }
-                return (1, "whitespace failed");
+                if (phase == "sdk-combined") { File.WriteAllText(file, "class StyleMutated { }\n"); return (1, "combined failed"); }
+                return (0, string.Empty);
             });
 
             Exception? error = null;
@@ -803,7 +940,7 @@ public sealed class CorrectionContractTests
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("whitespace");
+            await Assert.That(error!.Message).Contains("sdk-combined");
             await Assert.That(error.Message).Contains("Fixture.cs");
             await Assert.That(File.ReadAllText(file)).IsEqualTo("class StyleMutated { }\n");
         }
@@ -828,7 +965,7 @@ public sealed class CorrectionContractTests
 
             engine.Rewrite("normalize", [first, second]);
 
-            foreach (string phase in new[] { "style", "whitespace" })
+            foreach (string phase in new[] { "sdk-combined" })
             {
                 string[] owned = calls.Where(call => call.Phase == phase).SelectMany(call => call.Files).Select(Path.GetFullPath).ToArray();
                 await Assert.That(owned.Count(path => path.Equals(Path.GetFullPath(first), StringComparison.OrdinalIgnoreCase))).IsEqualTo(1);
@@ -1094,7 +1231,7 @@ public sealed class CorrectionContractTests
             await Assert.That(zeroRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("complete");
 
             ExecutionInvocation failed = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            var engine = new RewriteEngine(failing, (_, phase, _, _, _, _) => phase == "whitespace" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty), failed.Root);
+            var engine = new RewriteEngine(failing, (_, phase, _, _, _, _) => phase == "sdk-combined" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty), failed.Root);
             Exception? error = null;
             try { engine.Rewrite("normalize", [Path.Combine(failing, "Fixture.cs")], noRestore: true); }
             catch (Exception caught) { error = caught; }

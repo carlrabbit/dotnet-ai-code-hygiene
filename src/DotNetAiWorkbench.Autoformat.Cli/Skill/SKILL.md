@@ -5,7 +5,7 @@ description: Format C# source with the dotnet autoformat tool inside a Git repos
 
 # dotnet autoformat
 
-`dotnet autoformat` (tool package `DotNetAiWorkbench.Autoformat.Tool`) applies the workbench's fixed mechanical C# formatting to a Git repository: a managed `.editorconfig` policy, C# syntax and readability canonicalization, and SDK style and whitespace passes. It is an independent mutator. It does not run semantic review and does not read Hygiene profiles, approvals or review state.
+`dotnet autoformat` (tool package `DotNetAiWorkbench.Autoformat.Tool`) applies the workbench's fixed mechanical C# formatting to a Git repository: a managed `.editorconfig` policy, C# syntax and readability canonicalization, and one combined SDK pass (whitespace plus the approved style fixes) for normalize, or whitespace only for format. It is an independent mutator. It does not run semantic review and does not read Hygiene profiles, approvals or review state.
 
 Use `dotnet autoformat --build-info` to diagnose the executing workbench build. Ordinary work uses the installed default; no version selection is required. For setup or explicitly authorized workbench development, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup).
 
@@ -21,7 +21,7 @@ Use it when the user asks you to format or normalize C# source, or to establish 
 ## Commands
 
 - `dotnet autoformat init` establishes or validates the managed `.editorconfig` policy block. It does not normalize source.
-- `dotnet autoformat normalize [paths...]` canonicalizes C# syntax and readability layout, applies the SDK style fixes, and then applies SDK whitespace formatting. Running `dotnet autoformat [paths...]` with no subcommand does the same.
+- `dotnet autoformat normalize [paths...]` canonicalizes C# syntax, applies SDK whitespace formatting together with the approved SDK style fixes in one combined SDK invocation, and then applies the readability layout. Running `dotnet autoformat [paths...]` with no subcommand does the same.
 - `dotnet autoformat format [paths...]` applies SDK whitespace formatting only.
 - Add `--no-restore` to skip the SDK formatter's implicit dependency restore, and `--output json` for a machine-readable report.
 - `dotnet autoformat skill show` writes this skill to stdout. `dotnet autoformat skill sync --target <skills-root>` installs it. Neither formats code.

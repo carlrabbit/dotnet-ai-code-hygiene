@@ -8,7 +8,17 @@ public class AutoformatContractTests
 {
     [Test]
     public async Task ApprovedDiagnosticSetRemainsFixed()
-        => await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(new[] { "IDE0005", "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0004", "IDE0037" });
+        => await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(new[] { "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0037" });
+
+    // M0040 (AC-01/AC-03): IDE0004 and IDE0005 are retired; normalize runs one combined SDK phase and format runs whitespace only.
+    [Test]
+    public async Task RetiredDiagnosticsAreNotSelectedAndPhasesAreTheCombinedSet()
+    {
+        await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0004");
+        await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0005");
+        await Assert.That(RewriteEngine.PhasesFor("normalize")).IsEquivalentTo(new[] { "csharp-canonicalization", "sdk-combined", "final-csharp-layout" });
+        await Assert.That(RewriteEngine.PhasesFor("format")).IsEquivalentTo(new[] { "sdk-whitespace" });
+    }
 
     [Test]
     public async Task InvalidModeIsRejectedBeforeWorkspaceCreation()
@@ -51,11 +61,12 @@ public class AutoformatContractTests
             var engine = new RewriteEngine(root, (_, phase, files, _, noRestore, _) =>
             {
                 calls.Add((phase, noRestore));
-                if (phase == "style") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
+                if (phase == "sdk-combined") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
                 return (0, string.Empty);
             });
             RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
-            await Assert.That(calls).IsEquivalentTo(new[] { ("style", true), ("whitespace", true) });
+            // One combined SDK invocation per necessary workspace: normalize no longer runs separate style and whitespace phases.
+            await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true) });
             await Assert.That(result.ChangedPaths).IsEquivalentTo(new[] { "Sample.cs" });
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value");
         }
@@ -63,7 +74,7 @@ public class AutoformatContractTests
     }
 
     [Test]
-    public async Task SdkStylePhaseReceivesModernizedSourceWithoutReadabilityLayout()
+    public async Task CombinedSdkPhaseReceivesModernizedSourceWithoutReadabilityLayout()
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
@@ -76,7 +87,7 @@ public class AutoformatContractTests
             string? styleInput = null;
             var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
             {
-                if (phase == "style") { styleInput = File.ReadAllText(files[0]); }
+                if (phase == "sdk-combined") { styleInput = File.ReadAllText(files[0]); }
                 return (0, string.Empty);
             });
             RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
@@ -103,7 +114,7 @@ public class AutoformatContractTests
         {
             var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
             {
-                if (phase == "style") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
+                if (phase == "sdk-combined") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
                 return (0, string.Empty);
             });
             ProductException? observed = null;

@@ -74,3 +74,15 @@ Reconcile current docs/specs/REWRITES.md, PROFILE.md, docs/ARCHITECTURE.md, docs
 ## Completion note (filled after implementation)
 
 Record delivered outcomes, actual checks, bounded measurements and limits, exact implementation revision and known repair needs; reconcile all effective ledger IDs before COMPLETE.
+
+**Delivered:** IDE0004/IDE0005 retired from the Autoformat portfolio, managed policy and reporting; historical managed blocks (original and M0034 expanded) migrate on explicit `dotnet autoformat init` by removing only retired severities and adding missing layout keys; standalone format/normalize require the current block. Normalize runs one combined SDK root invocation per batch (allowlist IDE0011, IDE0036, IDE0040, IDE0090, IDE0034, IDE0037 at info severity, with whitespace); format runs whitespace only. Explicit files acquire their nearest project first and validate only selected sources' effective policy. Custom processing uses effective per-project parse options, shares one parse for capture and modernization, and runs file-local computation with bounded parallelism and ordered publication.
+
+**Checks run (this pass):**
+- `eng/autoformat/validate.ps1`: 89 passed, 0 failed, exit 0.
+- `eng/hygiene/validate.ps1 -Project Core -Class M0010CapabilityTests`: 2 passed, exit 0.
+- `eng/hygiene/validate.ps1 -Project Cli -Category Unit`: 44 passed, exit 0.
+- Real SDK: fixture in the existing CorrectionContractTests SDK test; format and normalize run through the root command with `--no-restore`, allowlisted diagnostics only, and a second normalization is byte-identical.
+
+**Measurements:** comparative runs on carlrabbit/yadg c3701b40c8c937f3136fb946dd92fa0fc46e31b7 and carlrabbit/dotnet-ai-code-hygiene d10f24acd2177212848a8c58259734ee8aa76dd3 were not executed in this pass. Recorded as unavailable; no timing or speedup claim is made.
+
+**Known limits:** comparative target measurements outstanding; intentional output differences (retired IDE0004/IDE0005 no longer applied; SDK ordering indents a closing `#endif`) are deliberate; no workbench aggregate or installed-package qualification was run per milestone scope.

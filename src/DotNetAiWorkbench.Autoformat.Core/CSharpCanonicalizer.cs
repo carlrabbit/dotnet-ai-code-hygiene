@@ -25,10 +25,17 @@ internal static class CSharpCanonicalizer
     /// </summary>
     internal static string Modernize(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
     {
-        var messages = new List<string>();
         parseOptions ??= new CSharpParseOptions(LanguageVersion.Default);
-        var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
-        SyntaxNode root = tree.GetRoot();
+        return ModernizeRoot(CSharpSyntaxTree.ParseText(source, parseOptions).GetRoot(), parseOptions, out notices);
+    }
+
+    /// <summary>
+    /// Modernization over an already parsed root, so the same syntax snapshot can also feed retain capture. The root must come from
+    /// the file's effective parse options.
+    /// </summary>
+    internal static string ModernizeRoot(SyntaxNode root, CSharpParseOptions parseOptions, out IReadOnlyList<string> notices)
+    {
+        var messages = new List<string>();
         ValidateRetains(root, messages);
         bool supportsCSharp12 = parseOptions.LanguageVersion >= LanguageVersion.CSharp12;
         // Two visits of the existing modernization rewriter (behaviour unchanged); neither is a layout pass.
@@ -54,17 +61,23 @@ internal static class CSharpCanonicalizer
     /// Production phase 4 (A3): the single custom readability layout, run once per file after SDK style and SDK whitespace.
     /// It owns the physical line breaks and indentation of the boundaries it introduces (see CSharpLayoutEngine).
     /// </summary>
-    internal static string ApplyReadabilityLayout(string source, out IReadOnlyList<string> notices)
+    internal static string ApplyReadabilityLayout(string source, out IReadOnlyList<string> notices) => ApplyReadabilityLayout(source, null, out notices);
+
+    internal static string ApplyReadabilityLayout(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
     {
+        parseOptions ??= new CSharpParseOptions(LanguageVersion.Default);
         string newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();
-        // Excess whitespace-only blank lines are compacted first so the layout planner sees the final line-break counts.
-        SyntaxNode rewritten = new BlankLineRewriter().Visit(root)!;
-        rewritten = CSharpLayoutEngine.Apply(rewritten, newline);
-        string result = rewritten.ToFullString();
         // Long-line reporting is produced once per file from the final output (RemainingLongLineNotice), not per phase.
         notices = [];
-        return result;
+        return LayoutRoot(CSharpSyntaxTree.ParseText(source, parseOptions).GetRoot(), newline);
+    }
+
+    /// <summary>The readability layout of a parsed root. Excess whitespace-only blank lines are compacted first so the planner sees final line-break counts.</summary>
+    internal static string LayoutRoot(SyntaxNode root, string newline)
+    {
+        SyntaxNode rewritten = new BlankLineRewriter().Visit(root)!;
+        rewritten = CSharpLayoutEngine.Apply(rewritten, newline);
+        return rewritten.ToFullString();
     }
 
     /// <summary>Reports the overlong-line count of a file's final text, or null when none remain.</summary>
@@ -77,9 +90,12 @@ internal static class CSharpCanonicalizer
             : null;
     }
 
-    internal static IReadOnlyList<RetainedCommentIndentation> CaptureRetainedCommentIndentation(string source)
+    internal static IReadOnlyList<RetainedCommentIndentation> CaptureRetainedCommentIndentation(string source, CSharpParseOptions? parseOptions = null) =>
+        CaptureRetainedCommentIndentation(source, CSharpSyntaxTree.ParseText(source, parseOptions).GetRoot());
+
+    /// <summary>Retained-comment capture over a parsed root of the same text (shared snapshot).</summary>
+    internal static IReadOnlyList<RetainedCommentIndentation> CaptureRetainedCommentIndentation(string source, SyntaxNode root)
     {
-        SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();
         return root.DescendantTrivia(descendIntoTrivia: true)
             .Where(IsCommentTrivia)
             .Where(trivia => trivia.Token.Parent is not null && Retained(trivia.Token.Parent, "readability.comments"))
@@ -89,7 +105,7 @@ internal static class CSharpCanonicalizer
             .ToArray();
     }
 
-    internal static string RestoreRetainedCommentIndentation(string source, IReadOnlyList<RetainedCommentIndentation> retained)
+    internal static string RestoreRetainedCommentIndentation(string source, IReadOnlyList<RetainedCommentIndentation> retained, CSharpParseOptions? parseOptions = null)
     {
         if (retained.Count == 0)
         {
@@ -98,7 +114,8 @@ internal static class CSharpCanonicalizer
 
         var available = retained.GroupBy(item => item.Text, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => new Queue<string>(group.Select(item => item.Indentation)), StringComparer.Ordinal);
-        SyntaxNode root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        // The restoration runs on the text the layout produced; it is the only parse that text needs (its own edit invalidated the earlier tree).
+        SyntaxNode root = CSharpSyntaxTree.ParseText(source, parseOptions).GetRoot();
         var changes = new List<(int Start, int Length, string Text)>();
         foreach (SyntaxTrivia trivia in root.DescendantTrivia(descendIntoTrivia: true).Where(IsCommentTrivia))
         {
