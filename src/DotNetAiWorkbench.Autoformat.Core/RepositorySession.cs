@@ -19,15 +19,15 @@ internal sealed class RepositorySession : IDisposable
     /// <summary>The single pruned walk of the repository: C# candidates and SDK project candidates, both sorted ordinally.</summary>
     private sealed record RepositoryInventory(string[] Sources, string[] ProjectFiles);
 
-    /// <param name="standalone">
-    /// Standalone Autoformat also prunes installed JavaScript dependencies (node_modules) from its discovery. The legacy Hygiene
-    /// adapter and the C#-only engine keep the established discovery exclusions.
-    /// </param>
-    internal RepositorySession(string root, ExecutionScope? scope = null, bool standalone = false)
+    /// <summary>
+    /// One C# discovery policy for every mode: .git, bin, obj and node_modules are pruned (an installed JavaScript package tree is never a
+    /// project source), so standalone formatting and Hygiene's C# delegation discover the same sources.
+    /// </summary>
+    internal RepositorySession(string root, ExecutionScope? scope = null)
     {
         Root = Path.GetFullPath(root);
         this.scope = scope ?? ExecutionInvocation.Disabled.Root;
-        pruned = standalone ? new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules" } : new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj" };
+        pruned = new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules" };
         workspace = new Lazy<MSBuildWorkspace>(CreateWorkspace, LazyThreadSafetyMode.ExecutionAndPublication);
         inventory = new Lazy<RepositoryInventory>(BuildInventory, LazyThreadSafetyMode.ExecutionAndPublication);
         projects = new Lazy<Project[]>(LoadProjects, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -51,9 +51,9 @@ internal sealed class RepositorySession : IDisposable
     internal IReadOnlyList<Project> Projects => projects.Value;
 
     /// <summary>
-    /// Resolves C# source targets from the command-scoped inventory, which is walked at most once per command. With no
-    /// paths, every inventoried source is a target; a directory target selects the inventoried sources beneath it.
-    /// An explicit file is resolved directly and never requires the repository inventory.
+    /// Resolves C# source targets. With no paths, every inventoried source is a target. Explicit inputs are validated first (containment,
+    /// reparse points and existence), so a rejected input never starts a walk. Explicit files are resolved directly; selected folders are
+    /// normalized into disjoint scopes (see <see cref="SourcesBeneath"/>).
     /// </summary>
     internal string[] ResolveTargets(string[] paths)
     {
@@ -65,7 +65,8 @@ internal sealed class RepositorySession : IDisposable
         }
         else
         {
-            var chosen = new List<string>();
+            var explicitFiles = new List<string>();
+            var directories = new List<string>();
 
             foreach (string raw in paths)
             {
@@ -89,19 +90,19 @@ internal sealed class RepositorySession : IDisposable
                         throw new ProductException($"Unsupported explicit file: {raw}");
                     }
 
-                    chosen.Add(full);
+                    explicitFiles.Add(full);
                 }
                 else if (Directory.Exists(full))
                 {
-                    // A folder is discovered by a walk of its own subtree, so a Biome-only folder never requires the repository-wide inventory.
-                    chosen.AddRange(WalkSourcesBeneath(full));
+                    directories.Add(full);
                 }
                 else
                 {
                     throw new ProductException($"Target does not exist: {raw}");
                 }
             }
-            files = chosen;
+
+            files = explicitFiles.Concat(SourcesBeneath(directories));
         }
 
         string[] resolved = files.Select(Path.GetFullPath).Distinct(PathComparer)
@@ -110,6 +111,28 @@ internal sealed class RepositorySession : IDisposable
         scope.AddCount("candidateFiles", resolved.Length);
         return resolved;
     }
+
+    /// <summary>
+    /// The C# sources beneath the selected folders. Excluded folders (for example an installed node_modules subtree) are skipped before any
+    /// walk. A folder covered by another selected ancestor is dropped, using a separator boundary, so overlapping selections never walk the same
+    /// subtree twice. Selecting the repository root uses the single inventory and never starts a separate root walk.
+    /// </summary>
+    private IEnumerable<string> SourcesBeneath(List<string> directories)
+    {
+        var scopes = new List<string>();
+        foreach (string directory in directories.Select(Path.GetFullPath).Distinct(PathComparer).OrderBy(d => d.Length).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            if (Excluded(directory)) { continue; }
+            if (scopes.Any(ancestor => IsBeneath(directory, ancestor))) { continue; }
+            scopes.Add(directory);
+        }
+
+        if (scopes.Any(scope => PathComparer.Equals(scope, Root))) { return inventory.Value.Sources; }
+        return scopes.SelectMany(WalkSourcesBeneath).ToArray();
+    }
+
+    /// <summary>Whether a full path is strictly below an ancestor directory, compared with Windows path semantics and a separator boundary.</summary>
+    private static bool IsBeneath(string path, string ancestor) => path.StartsWith(ancestor + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The C# sources beneath one folder: a pruned walk of that subtree only, recorded as its own discovery span.</summary>
     private string[] WalkSourcesBeneath(string directory)

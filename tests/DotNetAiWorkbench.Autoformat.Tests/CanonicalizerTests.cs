@@ -1,4 +1,5 @@
 using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis.CSharp;
@@ -26,8 +27,7 @@ public class CanonicalizerTests
             await Assert.That(restore.ExitCode).IsEqualTo(0);
         }
 
-        var engine = new RewriteEngine(root, requireCleanCheckpoint: false);
-        RewriteResult first = engine.Rewrite("normalize", [sourcePath]);
+        RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
         string normalized = await File.ReadAllTextAsync(sourcePath);
         await Assert.That(first.ChangedCount).IsEqualTo(1);
         await Assert.That(normalized).Contains("class Sample(int value)");
@@ -38,7 +38,7 @@ public class CanonicalizerTests
         await Assert.That(normalizedLines).Contains("\n // autoformat:retain readability.comments -- keep the annotated member's layout\n");
         await Assert.That(normalizedLines).Contains("void KeepComments()");
         await Assert.That(normalizedLines).Contains("\n // keep this comment's indentation\n");
-        RewriteResult second = engine.Rewrite("normalize", [sourcePath]);
+        RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
         string normalizedSecond = await File.ReadAllTextAsync(sourcePath);
         await Assert.That(normalizedSecond).IsEqualTo(normalized);
         await Assert.That(second.ChangedCount).IsEqualTo(0);
@@ -67,11 +67,10 @@ public class CanonicalizerTests
 
         try
         {
-            var engine = new RewriteEngine(root, requireCleanCheckpoint: false);
-            RewriteResult first = engine.Rewrite("normalize", [source]);
+            RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
             string canonical = await File.ReadAllTextAsync(source);
-            RewriteResult second = engine.Rewrite("normalize", [source]);
-            RewriteResult formatStable = engine.Rewrite("format", [source]);
+            RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
+            RewriteResult formatStable = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, false, null);
 
             await Assert.That(first.ChangedCount).IsEqualTo(1);
             await Assert.That(second.ChangedCount).IsEqualTo(0);

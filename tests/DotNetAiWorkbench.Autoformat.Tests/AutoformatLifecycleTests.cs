@@ -87,7 +87,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
             await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
             await Assert.That(sdk.Count).IsEqualTo(0);
-            foreach (string name in new[] { "workspace.create", "projectAcquisition", "batchPlan", "restore", "policy.managedBlock" })
+            foreach (string name in new[] { "workspace.create", "projectAcquisition", "repositoryInventory", "batchPlan", "restore", "policy.managedBlock" })
             {
                 await Assert.That(record.Spans.Any(span => span.Name == name)).IsFalse();
             }
@@ -426,18 +426,129 @@ public sealed class AutoformatLifecycleTests
         finally { DeleteTree(root); }
     }
 
+    // A3.2: one C# discovery policy for every mode. node_modules is never a project source, and an explicit node_modules scope is
+    // rejected before its subtree is walked.
     [Test]
-    public async Task StandaloneDiscoveryPrunesInstalledDependenciesWhileLegacyDiscoveryKeepsThem()
+    public async Task InstalledDependencyTreesAreNeverDiscoveredOrWalked()
     {
         string root = CreateRepository(adopt: true);
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "node_modules", "pkg"));
             File.WriteAllText(Path.Combine(root, "node_modules", "pkg", "Dep.cs"), "class Dep {}\n");
-            using var standalone = new RepositorySession(root, ExecutionInvocation.Disabled.Root, standalone: true);
-            using var legacy = new RepositorySession(root, ExecutionInvocation.Disabled.Root);
-            await Assert.That(standalone.ResolveTargets([]).Any(path => path.Contains("node_modules", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(legacy.ResolveTargets([]).Any(path => path.Contains("node_modules", StringComparison.Ordinal))).IsTrue();
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var session = new RepositorySession(root, invocation.Root);
+            await Assert.That(session.ResolveTargets([]).Any(path => path.Contains("node_modules", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(session.ResolveTargets(["node_modules"]).Length).IsEqualTo(0);
+            await Assert.That(session.ResolveTargets(["node_modules/pkg/Dep.cs"]).Length).IsEqualTo(0);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+            await Assert.That(record.Spans.Any(span => span.Name == "directoryDiscovery")).IsFalse();
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // A3.2: overlapping and repeated folder selections resolve exactly like the covering folder, with one scoped walk. A sibling that shares
+    // a name prefix (src/Backend and src/Backend2) is not an ancestor.
+    [Test]
+    public async Task OverlappingFolderSelectionsResolveOnceWithOneScopedWalk()
+    {
+        string root = CreateRepository(adopt: false);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src", "Backend"));
+            Directory.CreateDirectory(Path.Combine(root, "src", "Backend2"));
+            File.WriteAllText(Path.Combine(root, "src", "Program.cs"), "class Program {}\n");
+            File.WriteAllText(Path.Combine(root, "src", "Backend", "A.cs"), "class A {}\n");
+            File.WriteAllText(Path.Combine(root, "src", "Backend2", "B.cs"), "class B {}\n");
+
+            ExecutionInvocation alone = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var single = new RepositorySession(root, alone.Root);
+            string[] expected = single.ResolveTargets(["src"]);
+            alone.Complete(ExecutionOutcome.Complete, 0);
+
+            ExecutionInvocation overlapping = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var repeated = new RepositorySession(root, overlapping.Root);
+            string[] actual = repeated.ResolveTargets(["src", "src/Backend", "SRC/backend", "src"]);
+            ExecutionRecord overlapRecord = overlapping.Complete(ExecutionOutcome.Complete, 0);
+
+            await Assert.That(string.Join("|", actual)).IsEqualTo(string.Join("|", expected));
+            await Assert.That(actual.Length).IsEqualTo(3);
+            await Assert.That(overlapRecord.Spans.Count(span => span.Name == "directoryDiscovery")).IsEqualTo(1);
+            await Assert.That(overlapRecord.Spans.Any(span => span.Name == "repositoryInventory")).IsFalse();
+
+            using var sibling = new RepositorySession(root, ExecutionInvocation.Disabled.Root);
+            string[] backendOnly = sibling.ResolveTargets(["src/Backend"]);
+            await Assert.That(backendOnly.Length).IsEqualTo(1);
+            await Assert.That(backendOnly.Any(path => path.EndsWith("B.cs", StringComparison.Ordinal))).IsFalse();
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // A3.2: selecting the repository root uses the single lazy inventory exactly once and never starts a separate root directory walk.
+    [Test]
+    public async Task ExplicitRootSelectionUsesTheSingleInventoryAndNoRootWalk()
+    {
+        string root = CreateRepository(adopt: false);
+        try
+        {
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            using var session = new RepositorySession(root, invocation.Root);
+            string[] explicitRoot = session.ResolveTargets(["."]);
+            string[] implicitRoot = session.ResolveTargets([]);
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
+
+            await Assert.That(string.Join("|", explicitRoot)).IsEqualTo(string.Join("|", implicitRoot));
+            await Assert.That(explicitRoot.Length).IsEqualTo(2);
+            await Assert.That(record.Spans.Count(span => span.Name == "repositoryInventory")).IsEqualTo(1);
+            await Assert.That(record.Spans.Any(span => span.Name == "directoryDiscovery")).IsFalse();
+        }
+        finally { DeleteTree(root); }
+    }
+    // A3.3: on Windows an explicitly named C# source may differ in case from Git's tracked spelling. It is the same file, so a successful
+    // normalization is not refused as an unexpected change.
+    [Test]
+    public async Task ExplicitMixedCaseCSharpSelectionOfATrackedSourceIsNotAFalseUnexpectedChange()
+    {
+        if (!OperatingSystem.IsWindows()) { Skip.Test("Case-insensitive path semantics are the Windows behavior under test."); }
+        string root = CreateRepository(adopt: false);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "Modern.cs"), "class Modern { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
+            CommitAll(root, "sample");
+            var sdk = new List<string>();
+
+            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["modern.cs"], noRestore: true, ExecutionInvocation.Disabled.Root, null, RecordingSdk(sdk));
+
+            await Assert.That(result.TargetCount).IsEqualTo(1);
+            await Assert.That(result.ChangedPaths.Any(path => path.Equals("modern.cs", StringComparison.OrdinalIgnoreCase))).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).Contains("int count = 0;");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    // A3.3: a pending Biome source changed through a path Git does not report (assume-unchanged hides it from the tracked inventory) is refused
+    // by the byte-level pending-source guard before any native process runs. The partial C# output stays inspectable.
+    [Test]
+    public async Task PendingBiomeBytesChangedThroughAGitInvisiblePathAreRefusedBeforeNative()
+    {
+        string root = CreateRepository(adopt: true);
+        try
+        {
+            AddBiomeSources(root, "app.ts");
+            Git(root, "update-index", "--assume-unchanged", "app.ts");
+            var calls = new List<string[]>();
+            var seams = new CSharpSeams((_, phase, _, _, _, _) =>
+            {
+                if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); }
+                return (0, string.Empty);
+            }, null);
+
+            ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), seams));
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("C# formatting changed pending Biome source file 'app.ts'");
+            await Assert.That(calls.Count).IsEqualTo(0);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("tampered\n");
         }
         finally { DeleteTree(root); }
     }

@@ -54,11 +54,13 @@ internal static class AutoformatGit
     /// </summary>
     internal static string[] UnexpectedChanges(IReadOnlyDictionary<string, string> baseline, IReadOnlyDictionary<string, string> after, IReadOnlySet<string> allowed)
     {
+        // Git's tracked spelling may differ in case from an explicitly named path; Windows treats both as the same file.
+        var allowedPaths = new HashSet<string>(allowed, StringComparer.OrdinalIgnoreCase);
         return after
             .Where(entry => !baseline.TryGetValue(entry.Key, out string? previous) || previous != entry.Value)
             .Select(entry => entry.Key)
             .Concat(baseline.Keys.Where(key => !after.ContainsKey(key)))
-            .Where(path => !allowed.Contains(path))
+            .Where(path => !allowedPaths.Contains(path))
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();

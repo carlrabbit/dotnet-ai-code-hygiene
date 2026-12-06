@@ -311,7 +311,7 @@ Primary milestone: `docs/milestones/M0040-autoformat-execution-consolidation.md`
 Planner-seeded ledger: `.execution/M0040-autoformat-execution-consolidation.md`.
 
 ## M0042 — Opt-in Biome integration
-**State:** READY FOR CORRECTION — A3 on PR #71; A2 shared architecture and native policy accepted, localized discovery/boundary defects and removal of compatibility-only API pending.
+**State:** COMPLETE — A3 on PR #71 (not merged); A1 and A2 accepted, A3 scope consolidation, pending-Biome byte guard, real Hygiene delegation test and compatibility-facade removal implemented and validated.
 **Mode:** AI-executed; ordinary PR review
 
 Standalone Autoformat integrates project-local Biome for frontend/document languages, explicit root policy, curated JS/TS fixes, native formatting, shared selection/reporting and no C# acquisition for non-C# paths. No bundled dependency, Razor or convergence gate. Independent of M0041; preserve both index entries.

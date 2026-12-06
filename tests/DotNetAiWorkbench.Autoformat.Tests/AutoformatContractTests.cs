@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using DotNetAiWorkbench.Autoformat.Core;
+using DotNetAiWorkbench.ExecutionMetrics;
 
 namespace DotNetAiWorkbench.Autoformat.Tests;
 
@@ -8,7 +9,7 @@ public class AutoformatContractTests
 {
     [Test]
     public async Task ApprovedDiagnosticSetRemainsFixed()
-        => await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(new[] { "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0037" });
+        => await Assert.That(AutoformatPolicy.ApprovedDiagnostics).IsEquivalentTo(new[] { "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0037" });
 
     // M0040 (AC-01/AC-03, F01): one portfolio derives the normalize plan; phases, SDK allowlist and reported rules all come from it.
     [Test]
@@ -24,7 +25,7 @@ public class AutoformatContractTests
         await Assert.That(plan.Phases[1].RuleIds).Contains("format.csharp.sdk.whitespace");
         await Assert.That(plan.Phases[1].RuleIds).Contains("sdk.IDE0011");
         await Assert.That(string.Join(",", plan.Phases[2].RuleIds)).IsEqualTo("readability.visual-block,readability.parameters,readability.long-line,readability.comments");
-        await Assert.That(RewriteEngine.PhasesFor("normalize")).IsEquivalentTo(plan.PhaseNames);
+        await Assert.That(ExecutionPlan.For("normalize").PhaseNames).IsEquivalentTo(plan.PhaseNames);
     }
 
     // M0040 (F01): format's plan is the SDK whitespace-only phase with no style allowlist, from the same portfolio.
@@ -36,15 +37,15 @@ public class AutoformatContractTests
         await Assert.That(plan.SdkDiagnostics.Count).IsEqualTo(0);
         await Assert.That(string.Join(",", plan.ReportedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
         await Assert.That(plan.RequiresEvaluatedProjects).IsTrue();
-        await Assert.That(RewriteEngine.PhasesFor("format")).IsEquivalentTo(plan.PhaseNames);
+        await Assert.That(ExecutionPlan.For("format").PhaseNames).IsEquivalentTo(plan.PhaseNames);
     }
 
     // M0040 (AC-01): IDE0004 and IDE0005 are retired from the approved set and from every derived plan and report.
     [Test]
     public async Task RetiredDiagnosticsAreNotSelectedInAnyPlan()
     {
-        await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0004");
-        await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0005");
+        await Assert.That(AutoformatPolicy.ApprovedDiagnostics).DoesNotContain("IDE0004");
+        await Assert.That(AutoformatPolicy.ApprovedDiagnostics).DoesNotContain("IDE0005");
         foreach (string command in new[] { "normalize", "format" })
         {
             ExecutionPlan plan = ExecutionPlan.For(command);
@@ -59,7 +60,7 @@ public class AutoformatContractTests
     public async Task InvalidModeIsRejectedBeforeWorkspaceCreation()
     {
         string root = CreateRepo();
-        try { await Assert.That(() => new RewriteEngine(root).Rewrite("analyzers", [])).Throws<ArgumentException>(); }
+        try { await Assert.That(() => AutoformatCoordinator.RunCSharp(root, "analyzers", [], false, ExecutionInvocation.Disabled.Root, true, null)).Throws<ArgumentException>(); }
         finally { Directory.Delete(root, true); }
     }
 
@@ -93,13 +94,13 @@ public class AutoformatContractTests
         try
         {
             var calls = new List<(string Phase, bool NoRestore, string Diagnostics)>();
-            var engine = new RewriteEngine(root, (_, phase, files, diagnostics, noRestore, _) =>
+            var seams = new CSharpSeams((_, phase, files, diagnostics, noRestore, _) =>
             {
                 calls.Add((phase, noRestore, string.Join(",", diagnostics)));
                 if (phase == "sdk-combined") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
                 return (0, string.Empty);
-            });
-            RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
+            }, null);
+            RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
             // Orchestration follows the derived plan: one combined SDK invocation per necessary workspace, carrying the plan's allowlist.
             ExecutionPlan plan = ExecutionPlan.For("normalize");
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true, string.Join(",", plan.SdkDiagnostics)) });
@@ -122,12 +123,12 @@ public class AutoformatContractTests
             await File.WriteAllTextAsync(source, "class Sample { }\n");
             await RestoreProjectAsync(root, project);
             var calls = new List<(string Phase, string Diagnostics)>();
-            var engine = new RewriteEngine(root, (_, phase, _, diagnostics, _, _) =>
+            var seams = new CSharpSeams((_, phase, _, diagnostics, _, _) =>
             {
                 calls.Add((phase, string.Join(",", diagnostics)));
                 return (0, string.Empty);
-            });
-            RewriteResult result = engine.Rewrite("format", [source], noRestore: true);
+            }, null);
+            RewriteResult result = AutoformatCoordinator.RunCSharp(root, "format", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-whitespace", "") });
             await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
         }
@@ -146,12 +147,12 @@ public class AutoformatContractTests
         try
         {
             string? styleInput = null;
-            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, files, _, _, _) =>
             {
                 if (phase == "sdk-combined") { styleInput = File.ReadAllText(files[0]); }
                 return (0, string.Empty);
-            });
-            RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
+            }, null);
+            RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
             await Assert.That(styleInput).IsNotNull();
             // Phase 1 (modernizations only): the SDK style phase must see the compact source, not a preliminary layout.
             await Assert.That(styleInput!).Contains("class Sample { static void Run(string[] args) {");
@@ -173,13 +174,13 @@ public class AutoformatContractTests
         await RestoreProjectAsync(root, project);
         try
         {
-            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, files, _, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
                 return (0, string.Empty);
-            });
+            }, null);
             ProductException? observed = null;
-            try { _ = engine.Rewrite("normalize", []); } catch (ProductException error) { observed = error; }
+            try { _ = AutoformatCoordinator.RunCSharp(root, "normalize", [], false, ExecutionInvocation.Disabled.Root, false, seams); } catch (ProductException error) { observed = error; }
             await Assert.That(observed).IsNotNull();
             await Assert.That(observed!.Message).Contains("formatting is incomplete");
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value = 1");
@@ -206,14 +207,14 @@ public class AutoformatContractTests
             await RestoreProjectAsync(root, project);
             try
             {
-                var engine = new RewriteEngine(root, (_, _, _, _, _, _) =>
+                var seams = new CSharpSeams((_, _, _, _, _, _) =>
                 {
                     if (mutation == "head") { RunGit(root, "commit", "--allow-empty", "-qm", "concurrent"); }
                     else { File.WriteAllText(Path.Combine(root, "Other.cs"), "class Other {}\n"); RunGit(root, "add", "Other.cs"); }
                     return (0, string.Empty);
-                });
+                }, null);
                 ProductException? error = null;
-                try { _ = engine.Rewrite("format", []); } catch (ProductException observed) { error = observed; }
+                try { _ = AutoformatCoordinator.RunCSharp(root, "format", [], false, ExecutionInvocation.Disabled.Root, false, seams); } catch (ProductException observed) { error = observed; }
                 await Assert.That(error).IsNotNull();
                 await Assert.That(error!.Message).Contains("HEAD or index changed");
             }

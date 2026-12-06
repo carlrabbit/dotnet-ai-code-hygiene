@@ -9,12 +9,12 @@ internal sealed record BiomeSeams(Func<string, BiomeTool> Resolve, Func<string, 
 /// One prepared run for the shared lifecycle. The C# and Biome work are prepared before any write; either may be absent. The C# work is
 /// present only when it has eligible sources, and the Biome work only when it has targets.
 /// </summary>
-internal sealed record PreparedRun(string Root, string Command, bool NoRestore, bool RequireCleanCheckpoint, bool ReportEmptyCSharpRules,
+internal sealed record PreparedRun(string Root, string Command, bool NoRestore, bool RequireCleanCheckpoint,
     CSharpPipeline CSharp, CSharpPreparation? CSharpWork, BiomePreparation? BiomeWork, IReadOnlyList<string> Notices);
 
 /// <summary>
-/// The one Autoformat execution lifecycle. Standalone runs select C# and Biome work together and prepare both before any write; the legacy
-/// C#-only engine enters the same lifecycle with the C# pipeline alone. The lifecycle owns the single snapshot, the single clean checkpoint,
+/// The one Autoformat execution lifecycle. Standalone runs select C# and Biome work together and prepare both before any write; Hygiene's
+/// C#-only delegation (<see cref="RunCSharpForHygiene"/>) enters the same lifecycle with the C# pipeline alone and no clean checkpoint. The lifecycle owns the single snapshot, the single clean checkpoint,
 /// the restore guard, the boundary proofs after each language, the single finalize, the workload record and the executed phase list.
 /// </summary>
 public static class AutoformatCoordinator
@@ -33,7 +33,7 @@ public static class AutoformatCoordinator
         // The span finishes explicitly: Complete only after the product result exists, Failed on any exception.
         try
         {
-            using var session = new RepositorySession(root, span, standalone: true);
+            using var session = new RepositorySession(root, span);
             RewriteResult result = PrepareStandalone(root, command, paths, noRestore, session, span, seams, csharpSeams);
             span.Finish(ExecutionOutcome.Complete);
             return result;
@@ -46,10 +46,18 @@ public static class AutoformatCoordinator
     }
 
     /// <summary>
-    /// The legacy C#-only entry used by <see cref="RewriteEngine"/>: the same discovery, preparation and lifecycle with the C# pipeline alone.
-    /// It never discovers, configures or runs Biome, and keeps the established legacy discovery exclusions.
+    /// Hygiene's C# delegation: the same discovery, preparation and lifecycle with the C# pipeline alone, the normal SDK restore, and no
+    /// mandatory clean checkpoint, so a pre-existing dirty worktree is permitted. It never discovers, configures or runs Biome. The root is
+    /// resolved from the cwd with the standard repository search.
     /// </summary>
-    internal static RewriteResult RunCSharpOnly(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, bool requireCleanCheckpoint, CSharpSeams? csharpSeams)
+    public static RewriteResult RunCSharpForHygiene(string? cwd, string command, string[] paths, ExecutionScope scope) =>
+        RunCSharp(RepositorySession.FindRoot(cwd), command, paths, noRestore: false, scope, requireCleanCheckpoint: false, csharpSeams: null);
+
+    /// <summary>
+    /// The C#-only lifecycle. Production delegation passes no seams and no mandatory checkpoint (see <see cref="RunCSharpForHygiene"/>); tests
+    /// use the seams to observe or replace the SDK and restore processes, and choose the checkpoint explicitly for their fixture.
+    /// </summary>
+    internal static RewriteResult RunCSharp(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, bool requireCleanCheckpoint, CSharpSeams? csharpSeams)
     {
         ValidateCommand(command);
         ExecutionPlan plan = ExecutionPlan.For(command);
@@ -66,7 +74,7 @@ public static class AutoformatCoordinator
                 if (prepared.Eligible.Length > 0) { work = prepared; }
             }
 
-            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, ReportEmptyCSharpRules: true, csharp, work, null, []));
+            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, csharp, work, null, []));
             span.Finish(ExecutionOutcome.Complete);
             return result;
         }
@@ -148,7 +156,7 @@ public static class AutoformatCoordinator
             notices.Add("No eligible C# or Biome source in the selection.");
         }
 
-        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, ReportEmptyCSharpRules: false, csharp, csharpWork, biome, notices));
+        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, csharp, csharpWork, biome, notices));
     }
 
     /// <summary>
@@ -207,7 +215,8 @@ public static class AutoformatCoordinator
         string[] csharpAbsolute = cs?.Eligible ?? [];
         string[] csharpRelative = cs is null ? [] : csharpAbsolute.Select(cs.Session.Relative).ToArray();
         string[] biomeRelative = bio is null ? [] : bio.Work.Targets.ToArray();
-        IEnumerable<string> csharpRules = cs is not null || run.ReportEmptyCSharpRules ? plan.ReportedRuleIds : Array.Empty<string>();
+        // No eligible C# work means no C# phase and no C# rule claim, in every mode.
+        IEnumerable<string> csharpRules = cs is not null ? plan.ReportedRuleIds : Array.Empty<string>();
         string[] selectedRules = csharpRules.Concat(bio?.Work.SelectedRules ?? []).ToArray();
         var notices = new List<string>(run.Notices);
 
@@ -264,7 +273,7 @@ public static class AutoformatCoordinator
         if (cs is not null)
         {
             run.CSharp.Execute(span, cs, csharpBytes, notices);
-            VerifyBoundary(span, root, ("C# formatting", "after the C# phases"), baseline, head, index, new HashSet<string>(csharpRelative, StringComparer.Ordinal));
+            VerifyBoundary(span, root, ("C# formatting", "after the C# phases"), baseline, head, index, AllowedSet(csharpRelative));
         }
 
         IReadOnlyDictionary<string, byte[]>? afterCsharp = null;
@@ -272,21 +281,31 @@ public static class AutoformatCoordinator
         {
             if (cs is not null)
             {
+                // Git-invisible writes (for example assume-unchanged paths) are not caught by the tracked boundary, so every pending Biome source is
+                // compared byte-for-byte with its snapshot before any native process runs.
+                VerifyPendingBiomeSources(span, root, biomeRelative, biomeBytes);
+
                 // The C# output is the Biome phase's input; it is captured here so a later Biome write to it is detected.
-                afterCsharp = csharpAbsolute.ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
+                using ExecutionScope capture = span.Child("csharpOutputCapture");
+                afterCsharp = csharpAbsolute.ToDictionary(path => path, path => AutoformatGit.ReadSource(capture, path), StringComparer.OrdinalIgnoreCase);
+                capture.Finish(ExecutionOutcome.Complete);
             }
 
             BiomePipeline.Execute(span, root, bio, biomeBytes, notices);
-            VerifyBoundary(span, root, ("Biome", "after the Biome phase"), baseline, head, index, new HashSet<string>(csharpRelative.Concat(biomeRelative), StringComparer.Ordinal));
+            VerifyBoundary(span, root, ("Biome", "after the Biome phase"), baseline, head, index, AllowedSet(csharpRelative.Concat(biomeRelative)));
             if (afterCsharp is not null)
             {
+                using ExecutionScope verify = span.Child("csharpOutputVerify");
                 foreach (string path in csharpAbsolute)
                 {
-                    if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(afterCsharp[path]))
+                    if (!AutoformatGit.ReadSource(verify, path).AsSpan().SequenceEqual(afterCsharp[path]))
                     {
+                        verify.Finish(ExecutionOutcome.Failed);
                         throw new ProductException($"Biome changed the C# source '{Path.GetRelativePath(root, path).Replace('\\', '/')}' that C# formatting had already processed; formatting is incomplete and the worktree is left for inspection.");
                     }
                 }
+
+                verify.Finish(ExecutionOutcome.Complete);
             }
         }
 
@@ -393,6 +412,39 @@ public static class AutoformatCoordinator
             throw new ProductException($"{label.Owner} changed tracked files outside the selected set ({list}{(unexpected.Length > 10 ? ", and more" : "")}); formatting is incomplete and the worktree is left for inspection.");
         }
 
+        verify.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// The paths a language may change. Membership uses Windows path semantics: an explicitly named source may differ in case from the
+    /// tracked spelling that Git reports, and that is the same file.
+    /// </summary>
+    private static IReadOnlySet<string> AllowedSet(IEnumerable<string> relatives) => new HashSet<string>(relatives, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The pending-Biome proof after successful C# execution and before native execution: every selected Biome source still holds exactly its
+    /// snapshot bytes. A deleted or changed pending source fails here, with the worktree left inspectable and no native process started.
+    /// </summary>
+    private static void VerifyPendingBiomeSources(ExecutionScope parent, string root, string[] biomeRelative, IReadOnlyDictionary<string, byte[]> biomeBytes)
+    {
+        using ExecutionScope verify = parent.Child("pendingBiomeVerify");
+        foreach (string relative in biomeRelative)
+        {
+            string full = FullBiomePath(root, relative);
+            if (!File.Exists(full))
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException($"C# formatting deleted pending Biome source file '{relative}'; formatting is incomplete, no Biome formatting was applied, and the worktree is left for inspection.");
+            }
+
+            if (!AutoformatGit.ReadSource(verify, full).AsSpan().SequenceEqual(biomeBytes[relative]))
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException($"C# formatting changed pending Biome source file '{relative}'; formatting is incomplete, no Biome formatting was applied, and the worktree is left for inspection.");
+            }
+        }
+
+        verify.AddCount("sourcesVerified", biomeRelative.Length);
         verify.Finish(ExecutionOutcome.Complete);
     }
 

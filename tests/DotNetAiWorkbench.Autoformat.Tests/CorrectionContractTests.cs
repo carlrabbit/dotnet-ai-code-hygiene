@@ -490,13 +490,13 @@ public sealed class CorrectionContractTests
                 files.Add(file);
             }
 
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty));
-            RewriteResult first = engine.Rewrite("normalize", files.ToArray());
+            var seams = new CSharpSeams((_, _, _, _, _, _) => (0, string.Empty), null);
+            RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", files.ToArray(), false, ExecutionInvocation.Disabled.Root, false, seams);
             string[] noticePaths = first.Notices.Select(notice => notice[..notice.IndexOf(':')]).ToArray();
             await Assert.That(string.Join(",", noticePaths)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(i => $"Long{i:D2}.cs")));
             await Assert.That(string.Join(",", first.ChangedPaths)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(i => $"Long{i:D2}.cs")));
 
-            RewriteResult second = engine.Rewrite("normalize", files.ToArray());
+            RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", files.ToArray(), false, ExecutionInvocation.Disabled.Root, false, seams);
             await Assert.That(second.ChangedCount).IsEqualTo(0);
         }
         finally { DeleteTree(root); }
@@ -511,8 +511,8 @@ public sealed class CorrectionContractTests
         try
         {
             string[] serialFiles = WriteBoundaryInputs(serialRoot), parallelFiles = WriteBoundaryInputs(parallelRoot);
-            RewriteResult serial = new RewriteEngine(serialRoot, NoSdkPhase) { ComputeWorkers = 1 }.Rewrite("normalize", serialFiles);
-            RewriteResult parallel = new RewriteEngine(parallelRoot, NoSdkPhase) { ComputeWorkers = 4 }.Rewrite("normalize", parallelFiles);
+            RewriteResult serial = AutoformatCoordinator.RunCSharp(serialRoot, "normalize", serialFiles, false, ExecutionInvocation.Disabled.Root, false, new CSharpSeams(NoSdkPhase, null, ComputeWorkers: 1));
+            RewriteResult parallel = AutoformatCoordinator.RunCSharp(parallelRoot, "normalize", parallelFiles, false, ExecutionInvocation.Disabled.Root, false, new CSharpSeams(NoSdkPhase, null, ComputeWorkers: 4));
 
             await Assert.That(serial.ChangedCount).IsGreaterThan(0);
             await Assert.That(string.Join("|", parallel.Notices)).IsEqualTo(string.Join("|", serial.Notices));
@@ -540,22 +540,18 @@ public sealed class CorrectionContractTests
         try
         {
             string[] files = WriteBoundaryInputs(root), controlFiles = WriteBoundaryInputs(control);
-            RewriteResult precondition = new RewriteEngine(control, NoSdkPhase).Rewrite("normalize", controlFiles);
+            RewriteResult precondition = AutoformatCoordinator.RunCSharp(control, "normalize", controlFiles, false, ExecutionInvocation.Disabled.Root, false, new CSharpSeams(NoSdkPhase, null));
             await Assert.That(precondition.ChangedPaths).Contains("Canon00.cs");
 
             var before = files.ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
-            var engine = new RewriteEngine(root, NoSdkPhase)
+            var seams = new CSharpSeams(NoSdkPhase, null, 4, (phase, path) =>
             {
-                ComputeWorkers = 4,
-                ComputationFault = (phase, path) =>
+                if (phase == "csharp-canonicalization" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
                 {
-                    if (phase == "csharp-canonicalization" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
-                    {
-                        throw new InvalidOperationException("injected canonicalization failure");
-                    }
+                    throw new InvalidOperationException("injected canonicalization failure");
                 }
-            };
-            await Assert.That(() => engine.Rewrite("normalize", files)).Throws<InvalidOperationException>();
+            });
+            await Assert.That(() => AutoformatCoordinator.RunCSharp(root, "normalize", files, false, ExecutionInvocation.Disabled.Root, false, seams)).Throws<InvalidOperationException>();
             foreach (string path in files)
             {
                 await Assert.That(File.ReadAllBytes(path).SequenceEqual(before[path])).IsTrue();
@@ -578,7 +574,7 @@ public sealed class CorrectionContractTests
         {
             string[] files = WriteBoundaryInputs(root);
             var afterSdk = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-            var engine = new RewriteEngine(root, (_, _, phaseFiles, _, _, _) =>
+            var seams = new CSharpSeams((_, _, phaseFiles, _, _, _) =>
             {
                 foreach (string file in phaseFiles)
                 {
@@ -587,19 +583,15 @@ public sealed class CorrectionContractTests
                 }
 
                 return (0, string.Empty);
-            })
+            }, null, 3, (phase, path) =>
             {
-                ComputeWorkers = 3,
-                ComputationFault = (phase, path) =>
+                if (phase == "final-csharp-layout" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
                 {
-                    if (phase == "final-csharp-layout" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
-                    {
-                        throw new InvalidOperationException("injected final-pass failure");
-                    }
+                    throw new InvalidOperationException("injected final-pass failure");
                 }
-            };
+            });
 
-            await Assert.That(() => engine.Rewrite("normalize", files)).Throws<InvalidOperationException>();
+            await Assert.That(() => AutoformatCoordinator.RunCSharp(root, "normalize", files, false, ExecutionInvocation.Disabled.Root, false, seams)).Throws<InvalidOperationException>();
             await Assert.That(afterSdk.Count).IsEqualTo(files.Length);
             foreach (string path in files)
             {
@@ -798,8 +790,7 @@ public sealed class CorrectionContractTests
             }
 
             // format: SDK whitespace only. It must leave compact catch clauses and block lambdas alone.
-            var engine = new RewriteEngine(root);
-            RewriteResult formatted = engine.Rewrite("format", [source]);
+            RewriteResult formatted = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, true, null);
             string formattedText = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
             await Assert.That(formatted.Notices.Count).IsEqualTo(0);
             await Assert.That(formattedText).Contains("catch (Exception) { Work(); }");
@@ -808,7 +799,7 @@ public sealed class CorrectionContractTests
 
             // Restore the committed input so normalize starts from exactly the same bytes.
             await GitAsync(root, "checkout", "--", "Probe.cs");
-            RewriteResult normalized = engine.Rewrite("normalize", [source]);
+            RewriteResult normalized = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, true, null);
             string text = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
             await Assert.That(normalized.ChangedCount).IsEqualTo(1);
             await Assert.That(text).Contains("private static void Configure(\n        int first,\n        string second,\n        bool third\n    )");
@@ -845,7 +836,7 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "normalized output");
             byte[] committed = File.ReadAllBytes(source);
-            RewriteResult second = engine.Rewrite("normalize", [source]);
+            RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, true, null);
             await Assert.That(second.ChangedCount).IsEqualTo(0);
             await Assert.That(File.ReadAllBytes(source).SequenceEqual(committed)).IsTrue();
         }
@@ -894,9 +885,9 @@ public sealed class CorrectionContractTests
             string file = Path.Combine(root, "Long.cs");
             string literal = new string('x', 150);
             await File.WriteAllTextAsync(file, "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty));
+            var seams = new CSharpSeams((_, _, _, _, _, _) => (0, string.Empty), null);
 
-            RewriteResult result = engine.Rewrite("normalize", [file]);
+            RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams);
 
             await Assert.That(result.Notices.Count(notice => notice.Contains("remain over the 120-character", StringComparison.Ordinal))).IsEqualTo(1);
             await Assert.That(result.Notices.Count(notice => notice.StartsWith("Long.cs: ", StringComparison.Ordinal))).IsEqualTo(1);
@@ -914,13 +905,11 @@ public sealed class CorrectionContractTests
             string file = Path.Combine(root, "Sample.cs");
             await File.WriteAllTextAsync(file, "class Sample { }\n");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 workspace => { File.WriteAllText(file, "class Changed { }\n"); return (0, string.Empty); });
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -943,13 +932,11 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => { File.WriteAllText(editorConfig, "root = false\n"); return (0, string.Empty); });
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -973,13 +960,11 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => { File.WriteAllText(other, "class OtherChanged { }\n"); return (0, string.Empty); });
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1002,12 +987,10 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "commit", "-q", "-m", "init");
             await File.WriteAllTextAsync(file, "class Sample { int authorized; }\n");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => (0, string.Empty));
 
-            engine.Rewrite("normalize", [file]);
+            AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams);
 
             await Assert.That(phaseCalls).IsGreaterThan(0);
         }
@@ -1024,12 +1007,10 @@ public sealed class CorrectionContractTests
             string file = Path.Combine(root, "Sample.cs");
             await File.WriteAllTextAsync(file, "class Sample { }\n");
             var events = new List<string>();
-            var engine = new RewriteEngine(
-                root,
-                (_, phase, _, _, noRestore, _) => { events.Add($"phase:{phase}:noRestore={noRestore}"); return (0, string.Empty); },
+            var seams = new CSharpSeams((_, phase, _, _, noRestore, _) => { events.Add($"phase:{phase}:noRestore={noRestore}"); return (0, string.Empty); },
                 workspace => { events.Add("restore"); return (0, string.Empty); });
 
-            engine.Rewrite("normalize", [file]);
+            AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams);
 
             await Assert.That(events.FirstOrDefault()).IsEqualTo("restore");
             await Assert.That(events.Where(entry => entry.StartsWith("phase:", StringComparison.Ordinal)).All(entry => entry.EndsWith("noRestore=True", StringComparison.Ordinal))).IsTrue();
@@ -1047,13 +1028,11 @@ public sealed class CorrectionContractTests
             string file = Path.Combine(root, "Sample.cs");
             await File.WriteAllTextAsync(file, "class Sample { }\n");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => (1, "restore failed"));
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1072,14 +1051,14 @@ public sealed class CorrectionContractTests
         {
             string file = Path.Combine(root, "Fixture.cs");
             await File.WriteAllTextAsync(file, "class Fixture {}\n");
-            var engine = new RewriteEngine(root, (_, phase, _, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, _, _, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(file, "class StyleMutated { }\n"); return (1, "combined failed"); }
                 return (0, string.Empty);
-            });
+            }, null);
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1104,9 +1083,9 @@ public sealed class CorrectionContractTests
             File.WriteAllText(second, "class Second {}\n");
             string first = Path.Combine(root, "Fixture.cs");
             var calls = new List<(string Phase, string[] Files)>();
-            var engine = new RewriteEngine(root, (_, phase, files, _, _, _) => { calls.Add((phase, files)); return (0, string.Empty); });
+            var seams = new CSharpSeams((_, phase, files, _, _, _) => { calls.Add((phase, files)); return (0, string.Empty); }, null);
 
-            engine.Rewrite("normalize", [first, second]);
+            AutoformatCoordinator.RunCSharp(root, "normalize", [first, second], false, ExecutionInvocation.Disabled.Root, false, seams);
 
             foreach (string phase in new[] { "sdk-combined" })
             {
@@ -1131,12 +1110,12 @@ public sealed class CorrectionContractTests
             await File.WriteAllTextAsync(Path.Combine(root, ".git", "index"), "corrupt index");
 
             Exception? error = null;
-            try { RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: true); }
+            try { AutoformatGit.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: true); }
             catch (Exception caught) { error = caught; }
             await Assert.That(error is EnvironmentException).IsTrue();
 
             // A controlled fixture without a checkpoint has no tracked state to compare; that boundary stays explicit.
-            IReadOnlyDictionary<string, string> withoutCheckpoint = RewriteEngine.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: false);
+            IReadOnlyDictionary<string, string> withoutCheckpoint = AutoformatGit.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: false);
             await Assert.That(withoutCheckpoint.Count).IsEqualTo(0);
         }
         finally { DeleteTree(root); }
@@ -1154,13 +1133,11 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
-            var engine = new RewriteEngine(
-                root,
-                (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => { File.WriteAllText(Path.Combine(root, ".git", "index"), "corrupt index"); return (0, string.Empty); });
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [file]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1272,10 +1249,10 @@ public sealed class CorrectionContractTests
                 await Assert.That(mklink.ExitCode).IsEqualTo(0);
             }
             int phaseCalls = 0;
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); }, null);
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [Path.Combine(link, "Escaped.cs")]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [Path.Combine(link, "Escaped.cs")], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1302,9 +1279,9 @@ public sealed class CorrectionContractTests
             string skipped = Path.Combine(root, "Skip.cs");
             await File.WriteAllTextAsync(skipped, "class Skip { }\n");
             var phaseFiles = new List<string>();
-            var engine = new RewriteEngine(root, (_, _, files, _, _, _) => { phaseFiles.AddRange(files); return (0, string.Empty); });
+            var seams = new CSharpSeams((_, _, files, _, _, _) => { phaseFiles.AddRange(files); return (0, string.Empty); }, null);
 
-            try { engine.Rewrite("normalize", [skipped]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [skipped], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (ProductException) { }
 
             await Assert.That(phaseFiles.Any(path => Path.GetFileName(path).Equals("Skip.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
@@ -1321,10 +1298,10 @@ public sealed class CorrectionContractTests
         try
         {
             int phaseCalls = 0;
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); });
+            var seams = new CSharpSeams((_, _, _, _, _, _) => { phaseCalls++; return (0, string.Empty); }, null);
 
             Exception? error = null;
-            try { engine.Rewrite("normalize", [Path.Combine(root, "Removed.cs")]); }
+            try { AutoformatCoordinator.RunCSharp(root, "normalize", [Path.Combine(root, "Removed.cs")], false, ExecutionInvocation.Disabled.Root, false, seams); }
             catch (Exception caught) { error = caught; }
 
             await Assert.That(error).IsNotNull();
@@ -1343,9 +1320,9 @@ public sealed class CorrectionContractTests
             string file = Path.Combine(root, "Fixture.cs");
             await File.WriteAllTextAsync(file, "class Fixture {}\n");
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            var engine = new RewriteEngine(root, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), invocation.Root);
+            var seams = new CSharpSeams((_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty));
 
-            engine.Rewrite("normalize", [file], noRestore: true);
+            AutoformatCoordinator.RunCSharp(root, "normalize", [file], true, invocation.Root, false, seams);
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
             long Reads(string name) => record.Spans.Where(span => span.Name == name).Sum(span => span.Counters.GetValueOrDefault("fileReads"));
@@ -1369,14 +1346,14 @@ public sealed class CorrectionContractTests
             Directory.CreateDirectory(Path.Combine(empty, ".git"));
             File.WriteAllText(Path.Combine(empty, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             ExecutionInvocation zero = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            new RewriteEngine(empty, (_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty), zero.Root).Rewrite("normalize", []);
+            AutoformatCoordinator.RunCSharp(empty, "normalize", [], false, zero.Root, false, new CSharpSeams((_, _, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty)));
             ExecutionRecord zeroRecord = zero.Complete(ExecutionOutcome.Complete, 0);
             await Assert.That(zeroRecord.Spans.Single(span => span.Name == "rewrite.normalize").Outcome).IsEqualTo("complete");
 
             ExecutionInvocation failed = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            var engine = new RewriteEngine(failing, (_, phase, _, _, _, _) => phase == "sdk-combined" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty), failed.Root);
+            var seams = new CSharpSeams((_, phase, _, _, _, _) => phase == "sdk-combined" ? (1, "failed") : (0, string.Empty), _ => (0, string.Empty));
             Exception? error = null;
-            try { engine.Rewrite("normalize", [Path.Combine(failing, "Fixture.cs")], noRestore: true); }
+            try { AutoformatCoordinator.RunCSharp(failing, "normalize", [Path.Combine(failing, "Fixture.cs")], true, failed.Root, false, seams); }
             catch (Exception caught) { error = caught; }
             ExecutionRecord failedRecord = failed.Complete(ExecutionOutcome.Failed, 2);
 
