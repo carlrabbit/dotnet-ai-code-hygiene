@@ -7,7 +7,11 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace DotNetAiWorkbench.Autoformat.Core;
 
-public sealed record RewriteResult(string Command, int TargetCount, int ChangedCount, int UnchangedCount, IReadOnlyList<string> SelectedPaths, IReadOnlyList<string> ChangedPaths, IReadOnlyList<string> SelectedRuleIds, IReadOnlyList<string> Notices);
+public sealed record RewriteResult(string Command, int TargetCount, int ChangedCount, int UnchangedCount, IReadOnlyList<string> SelectedPaths, IReadOnlyList<string> ChangedPaths, IReadOnlyList<string> SelectedRuleIds, IReadOnlyList<string> Notices, IReadOnlyList<string>? Phases = null)
+{
+    /// <summary>The phases that actually executed for this run's selection (no native or SDK phase runs for a zero-target result).</summary>
+    public IReadOnlyList<string> ExecutedPhases => Phases ?? [];
+}
 
 /// <summary>Runs the supported SDK formatter in repository-wide batches and reports its actual source changes.</summary>
 public sealed class RewriteEngine
@@ -83,14 +87,20 @@ public sealed class RewriteEngine
     /// selected eligible sources (mutating runs only), clean Git checkpoint, then the plan's phases in order. SDK phases run one process
     /// per batch after an explicit restore of each distinct root (unless noRestore); the final pass reads fresh post-SDK bytes once.
     /// </summary>
-    public RewriteResult Rewrite(string command, string[] paths, bool noRestore = false)
+    public RewriteResult Rewrite(string command, string[] paths, bool noRestore = false) => Rewrite(command, paths, noRestore, null);
+
+    /// <summary>
+    /// The shared pipeline entry used by the coordinator. With a Biome work item, the Biome phase runs after the C# phases inside this
+    /// single checkpoint, and the result unions both selections. Without one, behavior is the existing C#-only pipeline.
+    /// </summary>
+    internal RewriteResult Rewrite(string command, string[] paths, bool noRestore, BiomeWork? biome)
     {
         if (command is not ("format" or "normalize")) { throw new ArgumentException("Unknown rewrite command."); }
         using ExecutionScope rewriteSpan = scope.Child("rewrite." + command);
         // The span finishes explicitly: Complete only after the product result exists (including the zero-target return), Failed on any exception.
         try
         {
-            RewriteResult result = RewriteWithinSpan(command, paths, noRestore, rewriteSpan);
+            RewriteResult result = RewriteWithinSpan(command, paths, noRestore, rewriteSpan, biome);
             rewriteSpan.Finish(ExecutionOutcome.Complete);
             return result;
         }
@@ -101,7 +111,7 @@ public sealed class RewriteEngine
         }
     }
 
-    private RewriteResult RewriteWithinSpan(string command, string[] paths, bool noRestore, ExecutionScope rewriteSpan)
+    private RewriteResult RewriteWithinSpan(string command, string[] paths, bool noRestore, ExecutionScope rewriteSpan, BiomeWork? biome)
     {
         ExecutionPlan plan = ExecutionPlan.For(command);
         using var session = new RepositorySession(root, rewriteSpan);
@@ -134,9 +144,15 @@ public sealed class RewriteEngine
         rewriteSpan.AddCount("eligibleFiles", eligible.Length);
         // Invocation-level selected-file total, owned here and added exactly once per rewrite.
         rewriteSpan.AddWorkload("selectedFiles", eligible.Length);
-        if (eligible.Length == 0)
+        if (eligible.Length == 0 && biome is null)
         {
-            return new(command, 0, 0, 0, [], [], selectedRules, []);
+            return new(command, 0, 0, 0, [], [], selectedRules, [], []);
+        }
+
+        // Biome preflight (selected sources, native size bound and batch planning) completes before the checkpoint and any write.
+        if (biome is not null)
+        {
+            BiomePipeline.Preflight(root, biome);
         }
 
         // Each eligible file uses its owning project's effective parse options for every custom syntax operation.
@@ -149,6 +165,16 @@ public sealed class RewriteEngine
                 bytes[path] = ReadSource(snapshot, path);
             }
             snapshot.Finish(ExecutionOutcome.Complete);
+        }
+
+        // Biome sources are snapshotted by repository-relative path, before the checkpoint inspection and any write.
+        var biomeBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        if (biome is not null)
+        {
+            foreach (string relative in biome.Targets)
+            {
+                biomeBytes[relative] = ReadSource(rewriteSpan, FullBiomePath(relative));
+            }
         }
 
         string head;
@@ -230,10 +256,19 @@ public sealed class RewriteEngine
 
             RunFinalPass(rewriteSpan, session, plan, eligible, parseOptions, retainedCommentIndentation, notices);
 
+            if (biome is not null)
+            {
+                // The Biome phase runs after the C# phases inside the same checkpoint, then proves no tracked file outside the union changed.
+                BiomePipeline.RunBatches(rewriteSpan, root, biome, biomeBytes);
+                VerifyBiomeTrackedChanges(rewriteSpan, eligible, biome.Targets, head);
+            }
+
             using (ExecutionScope finish = rewriteSpan.Child("finalize"))
             {
                 string[] changedPaths = eligible.Where(path => !bytes[path].AsSpan().SequenceEqual(ReadSource(finish, path)))
-                        .Select(session.Relative).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                        .Select(session.Relative)
+                        .Concat(biome is null ? Enumerable.Empty<string>() : biome.Targets.Where(relative => !biomeBytes[relative].AsSpan().SequenceEqual(ReadSource(finish, FullBiomePath(relative)))))
+                        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 string afterHead = head.Length == 0 ? "" : Git(finish, root, "rev-parse", "--verify", "HEAD").Trim();
                 string afterIndex = head.Length == 0 ? "" : Git(finish, root, "diff", "--cached", "--binary");
                 if (head.Length > 0 && (afterHead != head || afterIndex != index))
@@ -241,10 +276,17 @@ public sealed class RewriteEngine
                     throw new ProductException("Git HEAD or index changed during formatting. The run is incomplete; inspect the worktree and preserve the current edits before recovery.");
                 }
                 int changedCount = changedPaths.Length;
+                int targetCount = eligible.Length + (biome?.Targets.Count ?? 0);
                 finish.AddCount("changedFiles", changedCount);
                 finish.Finish(ExecutionOutcome.Complete);
                 rewriteSpan.AddCount("changedFiles", changedCount);
-                return new(command, eligible.Length, changedCount, Math.Max(0, eligible.Length - changedCount), eligible.Select(session.Relative).ToArray(), changedPaths, selectedRules, notices);
+                string[] selectedPaths = biome is null
+                    ? eligible.Select(session.Relative).ToArray()
+                    : eligible.Select(session.Relative).Concat(biome.Targets).Order(StringComparer.Ordinal).ToArray();
+                IEnumerable<string> csharpPhases = eligible.Length > 0 ? plan.PhaseNames : Enumerable.Empty<string>();
+                string[] executedPhases = csharpPhases.Concat(biome is null ? Enumerable.Empty<string>() : new[] { biome.PhaseName }).ToArray();
+                string[] ruleIds = biome is null ? selectedRules : selectedRules.Concat(biome.SelectedRules).ToArray();
+                return new(command, targetCount, changedCount, Math.Max(0, targetCount - changedCount), selectedPaths, changedPaths, ruleIds, notices, executedPhases);
             }
         }
         finally
@@ -488,6 +530,25 @@ public sealed class RewriteEngine
             verify.Finish(ExecutionOutcome.Failed);
             string list = string.Join(", ", unexpected.Take(10).Select(path => "'" + path + "'"));
             throw new ProductException($"dotnet restore changed tracked files ({list}{(unexpected.Length > 10 ? ", and more" : "")}); no formatting was applied and the worktree is left for inspection.");
+        }
+
+        verify.Finish(ExecutionOutcome.Complete);
+    }
+
+    private string FullBiomePath(string relative) => Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>After the Biome phase, no tracked path outside the union of the C# and Biome selections may have changed.</summary>
+    private void VerifyBiomeTrackedChanges(ExecutionScope parent, string[] eligible, IReadOnlyList<string> biomeTargets, string head)
+    {
+        using ExecutionScope verify = parent.Child("biomeTrackedVerify");
+        var selected = eligible.Select(path => Path.GetRelativePath(root, path).Replace('\\', '/')).Concat(biomeTargets).ToHashSet(StringComparer.Ordinal);
+        string[] unexpected = TrackedChangeFingerprints(verify, root, requiresCheckpoint: head.Length > 0).Keys
+            .Where(path => !selected.Contains(path)).Order(StringComparer.Ordinal).ToArray();
+        if (unexpected.Length > 0)
+        {
+            verify.Finish(ExecutionOutcome.Failed);
+            string list = string.Join(", ", unexpected.Take(10).Select(path => "'" + path + "'"));
+            throw new ProductException($"Biome changed tracked files outside the selected set ({list}{(unexpected.Length > 10 ? ", and more" : "")}); formatting is incomplete and the worktree is left for inspection.");
         }
 
         verify.Finish(ExecutionOutcome.Complete);

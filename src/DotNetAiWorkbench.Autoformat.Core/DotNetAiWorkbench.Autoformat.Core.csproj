@@ -5,4 +5,8 @@
     <PackageReference Include="Microsoft.Build.Locator" Version="1.7.8" />
     <ProjectReference Include="..\DotNetAiWorkbench.ExecutionMetrics\DotNetAiWorkbench.ExecutionMetrics.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The canonical opt-in Biome root policy (M0042): the single authoritative source for init and structural adoption. -->
+    <EmbeddedResource Include="Biome\biome.json" LogicalName="biome.json" />
+  </ItemGroup>
 </Project>

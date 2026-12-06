@@ -360,6 +360,13 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 - The authoritative `eng/*/validate.ps1` scripts are the evidence source; do not substitute raw `dotnet test` commands.
 - Performance measurements (`docs/research/M0037-execution-metrics-results.md`) are investigative and are not validation gates.
 
+## M0042 Opt-in Biome integration
+
+- Deterministic focused validation: `eng/autoformat/validate.ps1 -Class BiomeIntegrationTests` covers the canonical policy lifecycle (byte-stable init, structural adoption with array-order sensitivity, `biome.jsonc` and dual-root conflicts, nested-configuration rejection), the exact native layout and drift refusals (version boundary 2.6.10 and later, platform and manifest agreement, missing executable, unsupported platform), selection and exclusions with case-insensitive extensions, bounded deterministic batches, native success requiring exit zero plus the exact processed count, coordinator routing (unadopted skip notice, adopted implicit and format phases, explicit refusal before mutation, missing dependency with no fallback), unexpected-change and nonzero-exit failures through a controlled native runner. These tests are offline and never install a package.
+- Real native evidence is a disposable repository, not a test dependency: install the exact fixture with `bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10` in a scratch directory, adopt with `dotnet autoformat init --biome`, commit, then run the built CLI. Automation must not provision the operator's workstation.
+- Biome's `files.includes` glob is case-sensitive; the canonical policy therefore lists every case combination of each supported extension (for example `**/*.{js,jS,Js,JS}`) so uppercase and mixed-case names are matched. Native invocations report ignored explicit paths only in their summary and exit with zero, so verification relies on the processed-count check.
+- The canonical policy is one embedded resource (`src/DotNetAiWorkbench.Autoformat.Core/Biome/biome.json`). The planning seed `docs/milestones/seeds/M0042/biome.json` remains planning evidence; it differs only in the case-combination include globs.
+
 ## M0040 Autoformat execution consolidation
 
 - Execution model: a single portfolio (`AutoformatPortfolio`, in execution order) derives each command's plan. Normalize runs custom canonicalization, then one combined SDK root invocation per necessary workspace (whitespace plus the six allowlisted style diagnostics), then the readability layout. Format runs one whitespace-only SDK phase. Reported rule identifiers, phase names and the SDK allowlist all come from the same plan.

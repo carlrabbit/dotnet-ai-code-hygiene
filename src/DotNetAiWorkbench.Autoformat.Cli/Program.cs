@@ -9,7 +9,7 @@ using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 string toolVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 var metrics = new MetricsCommandOptions("dotnet-autoformat", toolVersion, BuildInformation.SourceRevision(Assembly.GetExecutingAssembly()), BuildInformation.DeploymentId(Assembly.GetExecutingAssembly()));
-var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes.\n" + BuildInformation.HelpPointer);
+var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes. C# sources are always handled; Biome-supported frontend and document sources (JS/TS, JSON, CSS/SCSS, HTML, Markdown, YAML) are handled only after `init --biome` and a project-local Biome 2.6.10 install.\n" + BuildInformation.HelpPointer);
 metrics.AddTo(root);
 var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
@@ -27,9 +27,11 @@ foreach (string mode in new[] { "format", "normalize" })
     command.SetAction(parse => metrics.Execute(parse, mode, RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
     root.Subcommands.Add(command);
 }
-var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy.");
+var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy. With --biome, opt the repository root into the fixed Biome policy instead (creates only biome.json).");
+var biomeInit = new Option<bool>("--biome") { Description = "Opt in to the fixed Biome policy at the repository root (biome.json only); no .editorconfig, project evaluation or dependency install." };
 init.Options.Add(output);
-init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
+init.Options.Add(biomeInit);
+init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => parse.GetValue(biomeInit) ? InitializeBiome(parse.GetValue(output) ?? "text", invocation.Root) : Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
 root.Subcommands.Add(init);
 var defaultPaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
@@ -55,14 +57,9 @@ static int Render(string mode, string[] paths, bool noRestore, string output, Ex
 {
     ValidateOutput(output);
     string repo = FindRoot();
-    using (ExecutionScope policy = scope.Child("policy.managedBlock", measureResources: false))
-    {
-        // Standalone commands never migrate the managed block; a historical block gets an explicit init instruction.
-        AutoformatPolicy.RequireCurrentManagedBlock(repo);
-        policy.Finish(ExecutionOutcome.Complete);
-    }
-    RewriteResult result = new RewriteEngine(repo, scope).Rewrite(mode, paths, noRestore);
-    IReadOnlyList<string> phases = RewriteEngine.PhasesFor(mode);
+    // The coordinator resolves the selection, applies the managed-policy and Biome adoption checks before any write, and dispatches.
+    RewriteResult result = AutoformatCoordinator.Run(repo, mode, paths, noRestore, scope);
+    IReadOnlyList<string> phases = result.ExecutedPhases;
     var report = new { status = "complete", mode, targetCount = result.TargetCount, changedCount = result.ChangedCount, selectedPaths = result.SelectedPaths, changedPaths = result.ChangedPaths, phases, selectedRules = result.SelectedRuleIds, notices = result.Notices };
     if (output == "json")
     {
@@ -110,6 +107,32 @@ static int Initialize(string output, ExecutionScope scope)
             AutoformatPolicy.PolicyInitialization.Upgraded => "Upgraded the managed Autoformat policy in .editorconfig with the current fixed settings.",
             _ => "The existing fixed SDK mechanical policy is ready for Autoformat."
         });
+    }
+
+    return 0;
+}
+static int InitializeBiome(string output, ExecutionScope scope)
+{
+    ValidateOutput(output);
+    string repo = FindRoot();
+    bool created;
+    using (ExecutionScope policy = scope.Child("policy.biome", measureResources: false))
+    {
+        created = BiomePolicy.Initialize(repo);
+        policy.Finish(ExecutionOutcome.Complete);
+    }
+
+    string status = created ? "initialized" : "ready";
+    string[] changedPaths = created ? [BiomePolicy.ConfigFileName] : [];
+    if (output == "json")
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new { status, changedPaths }));
+    }
+    else
+    {
+        Console.WriteLine(created
+            ? "Initialized the fixed Biome policy in biome.json. Install the exact dependency with: " + BiomePolicy.InstallInstruction
+            : "The root biome.json already matches the fixed Biome policy and is unchanged.");
     }
 
     return 0;
