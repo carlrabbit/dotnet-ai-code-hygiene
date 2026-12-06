@@ -134,13 +134,13 @@ For Claude Code and Codex, an operator can register AgentTrace as a native hook 
 **Operator installation (explicit, per user).** Registration writes only the handler groups AgentTrace owns and preserves all unrelated settings and hooks:
 
 ```powershell
-agenttrace hooks install claude            # Claude user settings: $CLAUDE_CONFIG_DIR\settings.json, else ~\.claude\settings.json
-agenttrace hooks install codex             # Codex hooks: $CODEX_HOME\hooks.json, else ~\.codex\hooks.json
-agenttrace hooks status claude             # complete | partial | absent | conflict; reports registration only
-agenttrace hooks uninstall claude          # removes only the exact AgentTrace groups
+agenttrace hooks install claude
+agenttrace hooks install codex
+agenttrace hooks status claude
+agenttrace hooks status codex
 ```
 
-Use `--config <absolute file>` to target a disposable or non-default file. Install is idempotent: a second install with nothing to add leaves the file byte-identical. A customized handler that runs `agenttrace ingest <runtime>`, invalid JSON, or an unexpected `hooks` shape is reported as a conflict and never overwritten. Each runtime's own trust and approval flow still applies: review the new hooks in the runtime before expecting them to run. `status` does not verify that trust or live execution.
+Run these commands only for the runtimes you use, after deploying the updated Workbench and confirming `agenttrace` resolves on the runtime's PATH. Claude uses `$env:CLAUDE_CONFIG_DIR\settings.json` if configured, otherwise `$HOME\.claude\settings.json`; Codex uses `$env:CODEX_HOME\hooks.json` if configured, otherwise `$HOME\.codex\hooks.json`. To remove registration, run `agenttrace hooks uninstall claude` or `agenttrace hooks uninstall codex`. If Codex already defines inline hooks in `config.toml`, reconcile those settings manually; AgentTrace does not edit TOML. Use `--config <absolute file>` to target a disposable or non-default file. Install is idempotent: a second install with nothing to add leaves the file byte-identical. A customized handler that runs `agenttrace ingest <runtime>`, invalid JSON, or an unexpected `hooks` shape is reported as a conflict and never overwritten. Each runtime's own trust and approval flow still applies: review the new hooks in the runtime before expecting them to run. `status` does not verify that trust or live execution.
 
 **Adoption (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. Other repositories are skipped without creating any files. Each callback is routed to the Git root of its payload's working directory, so a runtime that moves between repositories records each callback in the repository it reports.
 
@@ -151,16 +151,16 @@ $env:AGENTTRACE_SESSION = 'M0041-field-test'
 $env:AGENTTRACE_ACTOR   = 'implementer-a'
 # Explicit operator opt-in: store full shell command text on command starts only.
 # $env:AGENTTRACE_CAPTURE_COMMANDS = '1'
-claude
+claude # or codex
 ```
 
-Afterwards, `agenttrace sessions --repo <repo>` lists the keys and `agenttrace report --session M0041-field-test --repo <repo>` renders the trace. Without launch keys, use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
+Launch from the adopted repository. After the runtime exits, from that same repository run `agenttrace sessions` and `agenttrace report --session M0041-field-test`. For another repository, append `--repo` followed by its actual path. These PowerShell variables persist in the launching shell; clear them before unrelated work with `Remove-Item Env:AGENTTRACE_SESSION, Env:AGENTTRACE_ACTOR, Env:AGENTTRACE_CAPTURE_COMMANDS -ErrorAction SilentlyContinue`. Without launch keys, use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
 
 **Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. `AGENTTRACE_CAPTURE_COMMANDS=1` in the launch environment stores the full text on command starts only. Tool responses, error strings, prompts, file contents, patch text, transcript paths, arbitrary tool arguments and raw hook JSON are never persisted. Hooks never print decisions and never exit 2. A malformed supported payload or recorder failure exits 1 with a sanitized stderr message; the runtime is not blocked. Hooks are synchronous with a 5-second timeout.
 
 **Coverage limits.** Hook observation is not complete process monitoring. Background commands, cancellations before a hook fires, input rewrites, missing terminal hooks and runtime switches can leave gaps, which reports show as unmatched or unattributed. Claude `PostToolUseFailure` is used only for Claude. Codex `PostToolUse` means a result arrived and has no reliable native exit code, so its outcome is recorded as `observed-result`. Native exit codes are never inferred from text. Compaction pairs first in, first out by actor, scoped to the native session.
 
-**Field testing (deferred, not a milestone gate).** For one repository: install the hooks for the runtime you use, trust them in that runtime, launch it with `AGENTTRACE_SESSION` set, do ordinary work that runs shell commands and reads or edits files, then run `agenttrace report` and compare the hook-observed commands with what you saw. Record gaps such as commands missing from the trace, unexpected manual/hook duplicates, or missing ends. Remove the registration with `agenttrace hooks uninstall <runtime>` when finished.
+**Field testing (deferred, not a milestone gate).** For one repository: install the hooks for the runtime you use, trust them in that runtime, launch it with `AGENTTRACE_SESSION` set, do ordinary work that runs shell commands and reads or edits files, then run `agenttrace report --session M0041-field-test` (or use the actual key listed by `agenttrace sessions`). Compare event counts, fingerprints or opted-in command text, and observed pairs with the work performed. Default fingerprint-only traces cannot display readable command text. Record gaps such as commands missing from the trace, unexpected manual/hook duplicates, or missing ends. Keep registration for ongoing use, or remove it with the matching uninstall command above. Report any dispatch or coverage problems; successful registration is not proof of actual runtime compatibility.
 
 ## Independent Autoformat
 

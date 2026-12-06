@@ -80,7 +80,7 @@ Planner-authored direction in this milestone supersedes M0039 manual-only restri
 
 ## A1 — Review corrections (2026-12-06)
 
-State: ready. Review baseline `746ebfbe99c70fdc9baa60329e00593c76230e3b`. Preserve the original implementation and historical completion evidence below. Three narrow corrections and integration reconciliation are required before acceptance.
+State: complete. Review baseline `746ebfbe99c70fdc9baa60329e00593c76230e3b`. Preserve the original implementation and historical completion evidence below. Three narrow corrections and integration reconciliation are required before acceptance.
 
 - **AC-02 / AC-03:** Exclude straightforward direct AgentTrace CLI shell invocations from hook ingestion on all applicable tool edges. Recognize a leading standalone executable token `agenttrace` or `agenttrace.exe` (case-insensitive on Windows), including a quoted executable or literal absolute executable path and PowerShell's leading call operator `&`. Skip only simple invocations; compound commands, shell wrappers and ambiguous syntax remain observed. Do not build a shell parser, scan arbitrary arguments for the name or exclude other executable names. Use the same recognition on pre/post/failure edges before storing/fingerprinting. Document the narrow boundary. Add deterministic fixtures covering both providers, both capture modes, applicable failure edges, direct quoted/path variants, and ordinary commands mentioning agenttrace or similarly named executables. No runtime test.
 - **AC-01:** Add source attribution to every hook-observed timeline event and unmatched command/operation entry, retaining manual-only report wording. Reuse existing helpers. Verify mixed-source lifecycle, paired and unpaired events and source-specific output in focused deterministic tests. No report redesign.
@@ -89,9 +89,7 @@ State: ready. Review baseline `746ebfbe99c70fdc9baa60329e00593c76230e3b`. Preser
 
 Validation: run affected AgentTrace tests (complete existing AgentTrace validator once after corrections), agent skills validator and README validator. Preserve the earlier actual test evidence as historical, record new results separately. No full workbench suite, qualification, real hook installation, live sessions, deployment or new architecture. Reconcile reopened AC-01, AC-02, AC-03, AC-06 and DOC-01; retain AC-04 and AC-05 evidence unless integration materially affects them.
 
-### A1 completion (implementer fills in)
-
-### A1 completion (implementer fills in)
+### A1 completion
 
 **Outcome:** COMPLETE for the A1 review corrections (deterministic scope). Delivered on PR #70 (`planning/m0041-agenttrace-native-hooks`); not merged. Real-world verification remains deferred and is not a blocker.
 
@@ -156,3 +154,5 @@ Validation: run affected AgentTrace tests (complete existing AgentTrace validato
 
 - Real runtime verification: installing and trusting hooks in an actual Claude Code or Codex session, runtime dispatch and trust behavior, and the operator field test documented in the README. Runtime behavior was not simulated or claimed here.
 - Release qualification: `eng/release/qualify-agenttrace.ps1` and installed-package verification were not updated or run for the hook commands, as the milestone excludes release preparation.
+
+**Final planner documentation review:** Clarified operator-only installation and removal, Codex inline configuration caveat, inherited PowerShell launch context and cleanup, report key discovery, fingerprint-only field-test expectations and mode selection in README, skill, planning extension and project guidance. Removed duplicated A1 heading. Documentation-only; prior implementation validation remains historical, no additional Windows suite run by planner.
