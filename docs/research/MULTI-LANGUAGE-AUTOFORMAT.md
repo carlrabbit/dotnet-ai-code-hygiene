@@ -81,3 +81,10 @@ M0037's conclusion that style and whitespace cannot run together was incorrect: 
 ### 2026-12-06 — Idempotence reassessment
 
 M0040 measurements exposed repeat-run changes in both baseline and candidate: YADG 29 files each; Workbench 36 baseline and 45 candidate of 126 selected. Custom rewrites may be reformatted on another pass; this is a plausible explanation, not an isolated root cause. The owner explicitly deprioritized whole-pipeline idempotence for the current agent workflow. Determinism for identical input and actual rule execution remain required. See M0040 A1 and PROJECT-GUIDANCE for binding policy; no convergence milestone or extra passes planned.
+
+### 2026-12-06 — Biome first-slice policy settled
+
+User approved project-local Bun-managed Biome, no Workbench distribution. Vendor documentation at 2.6.10 includes Markdown and YAML, embedded Markdown formatting and per-rule fix classification overrides. Choose explicit safe/unsafe modernization allowlist, native formatter only for non-JS/TS, no project/type domains. Actual native configuration schema and extension support must be verified by the bounded disposable fixture in M0042; earlier candidates and safe/unsafe labels are preliminary and superseded by the ready milestone. Defer interface/type conversion, type-aware nullish coalescing, unused imports/variables, redundant assertions and Razor. No automatic package installation or extra SDK pass. See M0042.
+### 2026-12-06 — M0042 A1 readiness review
+
+Published Biome 2.6.10 schema and vendor docs confirm per-rule fix overrides, presets none, Markdown embed preservation, YAML/SCSS formatting, experimental HTML opt-in and direct Windows platform-package executable. Rule groups corrected in planner seed. See M0042 A1; the actual native executable/schema has not been run/validated in planner environment. Native-only local executable, explicit mixed-selection decision table and concrete coordinator/pipeline boundary supersede initial exploratory alternatives. No distribution or runtime Bun fallback.
