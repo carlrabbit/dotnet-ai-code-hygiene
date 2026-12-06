@@ -10,14 +10,49 @@ public class AutoformatContractTests
     public async Task ApprovedDiagnosticSetRemainsFixed()
         => await Assert.That(RewriteEngine.ApprovedDiagnostics).IsEquivalentTo(new[] { "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0037" });
 
-    // M0040 (AC-01/AC-03): IDE0004 and IDE0005 are retired; normalize runs one combined SDK phase and format runs whitespace only.
+    // M0040 (AC-01/AC-03, F01): one portfolio derives the normalize plan; phases, SDK allowlist and reported rules all come from it.
     [Test]
-    public async Task RetiredDiagnosticsAreNotSelectedAndPhasesAreTheCombinedSet()
+    public async Task NormalizePlanIsDerivedFromThePortfolioInExecutionOrder()
+    {
+        ExecutionPlan plan = ExecutionPlan.For("normalize");
+        await Assert.That(string.Join(",", plan.PhaseNames)).IsEqualTo("csharp-canonicalization,sdk-combined,final-csharp-layout");
+        await Assert.That(string.Join(",", plan.SdkDiagnostics)).IsEqualTo("IDE0011,IDE0036,IDE0040,IDE0090,IDE0034,IDE0037");
+        await Assert.That(plan.RequiresEvaluatedProjects).IsTrue();
+        await Assert.That(string.Join(",", plan.ReportedRuleIds)).IsEqualTo(
+            string.Join(",", AutoformatPortfolio.Rules.Where(rule => rule.Modes.HasFlag(ModeSet.Normalize)).Select(rule => rule.ReportedId)));
+        await Assert.That(string.Join(",", plan.Phases[0].RuleIds)).IsEqualTo(string.Join(",", Enumerable.Range(0, 9).Select(i => AutoformatPortfolio.Rules[i].ReportedId)));
+        await Assert.That(plan.Phases[1].RuleIds).Contains("format.csharp.sdk.whitespace");
+        await Assert.That(plan.Phases[1].RuleIds).Contains("sdk.IDE0011");
+        await Assert.That(string.Join(",", plan.Phases[2].RuleIds)).IsEqualTo("readability.visual-block,readability.parameters,readability.long-line,readability.comments");
+        await Assert.That(RewriteEngine.PhasesFor("normalize")).IsEquivalentTo(plan.PhaseNames);
+    }
+
+    // M0040 (F01): format's plan is the SDK whitespace-only phase with no style allowlist, from the same portfolio.
+    [Test]
+    public async Task FormatPlanIsWhitespaceOnlyAndDerivedFromTheSamePortfolio()
+    {
+        ExecutionPlan plan = ExecutionPlan.For("format");
+        await Assert.That(string.Join(",", plan.PhaseNames)).IsEqualTo("sdk-whitespace");
+        await Assert.That(plan.SdkDiagnostics.Count).IsEqualTo(0);
+        await Assert.That(string.Join(",", plan.ReportedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
+        await Assert.That(plan.RequiresEvaluatedProjects).IsTrue();
+        await Assert.That(RewriteEngine.PhasesFor("format")).IsEquivalentTo(plan.PhaseNames);
+    }
+
+    // M0040 (AC-01): IDE0004 and IDE0005 are retired from the approved set and from every derived plan and report.
+    [Test]
+    public async Task RetiredDiagnosticsAreNotSelectedInAnyPlan()
     {
         await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0004");
         await Assert.That(RewriteEngine.ApprovedDiagnostics).DoesNotContain("IDE0005");
-        await Assert.That(RewriteEngine.PhasesFor("normalize")).IsEquivalentTo(new[] { "csharp-canonicalization", "sdk-combined", "final-csharp-layout" });
-        await Assert.That(RewriteEngine.PhasesFor("format")).IsEquivalentTo(new[] { "sdk-whitespace" });
+        foreach (string command in new[] { "normalize", "format" })
+        {
+            ExecutionPlan plan = ExecutionPlan.For(command);
+            await Assert.That(plan.ReportedRuleIds).DoesNotContain("sdk.IDE0004");
+            await Assert.That(plan.ReportedRuleIds).DoesNotContain("sdk.IDE0005");
+            await Assert.That(plan.SdkDiagnostics).DoesNotContain("IDE0004");
+            await Assert.That(plan.SdkDiagnostics).DoesNotContain("IDE0005");
+        }
     }
 
     [Test]
@@ -57,18 +92,44 @@ public class AutoformatContractTests
         await RestoreProjectAsync(root, project);
         try
         {
-            var calls = new List<(string Phase, bool NoRestore)>();
-            var engine = new RewriteEngine(root, (_, phase, files, _, noRestore, _) =>
+            var calls = new List<(string Phase, bool NoRestore, string Diagnostics)>();
+            var engine = new RewriteEngine(root, (_, phase, files, diagnostics, noRestore, _) =>
             {
-                calls.Add((phase, noRestore));
+                calls.Add((phase, noRestore, string.Join(",", diagnostics)));
                 if (phase == "sdk-combined") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
                 return (0, string.Empty);
             });
             RewriteResult result = engine.Rewrite("normalize", [source], noRestore: true);
-            // One combined SDK invocation per necessary workspace: normalize no longer runs separate style and whitespace phases.
-            await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true) });
+            // Orchestration follows the derived plan: one combined SDK invocation per necessary workspace, carrying the plan's allowlist.
+            ExecutionPlan plan = ExecutionPlan.For("normalize");
+            await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true, string.Join(",", plan.SdkDiagnostics)) });
+            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
             await Assert.That(result.ChangedPaths).IsEquivalentTo(new[] { "Sample.cs" });
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    // M0040 (F01): format's orchestration runs exactly the whitespace-only plan phase with no style allowlist.
+    [Test]
+    public async Task FormatOrchestrationFollowsTheWhitespaceOnlyPlan()
+    {
+        string root = CreateRepo();
+        string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
+        try
+        {
+            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await File.WriteAllTextAsync(source, "class Sample { }\n");
+            await RestoreProjectAsync(root, project);
+            var calls = new List<(string Phase, string Diagnostics)>();
+            var engine = new RewriteEngine(root, (_, phase, _, diagnostics, _, _) =>
+            {
+                calls.Add((phase, string.Join(",", diagnostics)));
+                return (0, string.Empty);
+            });
+            RewriteResult result = engine.Rewrite("format", [source], noRestore: true);
+            await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-whitespace", "") });
+            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
         }
         finally { Directory.Delete(root, true); }
     }

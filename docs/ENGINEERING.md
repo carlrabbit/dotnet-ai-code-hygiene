@@ -359,3 +359,13 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 - Hygiene and AgentTrace command paths with metrics: `eng/hygiene/validate.ps1 -Category Unit` and `eng/agenttrace/validate.ps1`.
 - The authoritative `eng/*/validate.ps1` scripts are the evidence source; do not substitute raw `dotnet test` commands.
 - Performance measurements (`docs/research/M0037-execution-metrics-results.md`) are investigative and are not validation gates.
+
+## M0040 Autoformat execution consolidation
+
+- Execution model: a single portfolio (`AutoformatPortfolio`, in execution order) derives each command's plan. Normalize runs custom canonicalization, then one combined SDK root invocation per necessary workspace (whitespace plus the six allowlisted style diagnostics), then the readability layout. Format runs one whitespace-only SDK phase. Reported rule identifiers, phase names and the SDK allowlist all come from the same plan.
+- Retirement: IDE0004 and IDE0005 are no longer selected, owned or reported. Their severities are removed from the managed block; other user settings are preserved.
+- Policy migration: an existing repository whose managed `.editorconfig` block is an original or M0034-expanded revision runs `dotnet autoformat init` once, then commits the policy change before standalone mutation. Standalone format and normalize require the current block and never migrate implicitly.
+- Selected-source validation: standalone mutation validates the effective policy of the selected eligible sources only. Explicit files acquire their nearest SDK project first.
+- Focused validation: `eng/autoformat/validate.ps1 -Class CorrectionContractTests` covers the real SDK fixture (approved diagnostics applied, retained identity cast and unused using preserved, an unallowlisted IDE0049 candidate left unchanged, normalize byte-idempotent), serial/bounded-parallel equivalence, and the computation-failure publication boundary. `-Class AutoformatContractTests` covers the derived plans and orchestration; `-Class CanonicalizerTests` covers retained-comment restoration on syntax roots and effective conditional symbols.
+- Test seams are per-instance and internal: `ComputeWorkers` (the bounded worker count) and `ComputationFault` (an injected per-file computation failure). They are not process-global.
+- Hygiene delegation is unchanged in shape; its normalize report lists the derived reported rule identifiers.

@@ -502,6 +502,142 @@ public sealed class CorrectionContractTests
         finally { DeleteTree(root); }
     }
 
+    // M0040 (F03): serial (one worker) and bounded parallel (four workers) processing of the same inputs publish identical bytes,
+    // notices and selected/changed path order. The worker count is a per-instance seam over the production computation.
+    [Test]
+    public async Task SerialAndBoundedParallelProcessingProduceIdenticalOutputNoticesAndOrder()
+    {
+        string serialRoot = CreateRepository(), parallelRoot = CreateRepository();
+        try
+        {
+            string[] serialFiles = WriteBoundaryInputs(serialRoot), parallelFiles = WriteBoundaryInputs(parallelRoot);
+            RewriteResult serial = new RewriteEngine(serialRoot, NoSdkPhase) { ComputeWorkers = 1 }.Rewrite("normalize", serialFiles);
+            RewriteResult parallel = new RewriteEngine(parallelRoot, NoSdkPhase) { ComputeWorkers = 4 }.Rewrite("normalize", parallelFiles);
+
+            await Assert.That(serial.ChangedCount).IsGreaterThan(0);
+            await Assert.That(string.Join("|", parallel.Notices)).IsEqualTo(string.Join("|", serial.Notices));
+            await Assert.That(serial.Notices.Count).IsGreaterThan(0);
+            await Assert.That(string.Join(",", parallel.SelectedPaths)).IsEqualTo(string.Join(",", serial.SelectedPaths));
+            await Assert.That(string.Join(",", parallel.ChangedPaths)).IsEqualTo(string.Join(",", serial.ChangedPaths));
+            foreach (string relative in serial.SelectedPaths)
+            {
+                await Assert.That(File.ReadAllBytes(Path.Combine(parallelRoot, relative)).SequenceEqual(File.ReadAllBytes(Path.Combine(serialRoot, relative)))).IsTrue();
+            }
+        }
+        finally
+        {
+            DeleteTree(serialRoot);
+            DeleteTree(parallelRoot);
+        }
+    }
+
+    // M0040 (F03): a computation failure in the canonicalization phase publishes no source for that phase, even for files that
+    // would have changed. The precondition run shows the same inputs do change without the injected failure.
+    [Test]
+    public async Task ComputationFailureInCanonicalizationPublishesNoSourceForThatPhase()
+    {
+        string root = CreateRepository(), control = CreateRepository();
+        try
+        {
+            string[] files = WriteBoundaryInputs(root), controlFiles = WriteBoundaryInputs(control);
+            RewriteResult precondition = new RewriteEngine(control, NoSdkPhase).Rewrite("normalize", controlFiles);
+            await Assert.That(precondition.ChangedPaths).Contains("Canon00.cs");
+
+            var before = files.ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
+            var engine = new RewriteEngine(root, NoSdkPhase)
+            {
+                ComputeWorkers = 4,
+                ComputationFault = (phase, path) =>
+                {
+                    if (phase == "csharp-canonicalization" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException("injected canonicalization failure");
+                    }
+                }
+            };
+            await Assert.That(() => engine.Rewrite("normalize", files)).Throws<InvalidOperationException>();
+            foreach (string path in files)
+            {
+                await Assert.That(File.ReadAllBytes(path).SequenceEqual(before[path])).IsTrue();
+            }
+        }
+        finally
+        {
+            DeleteTree(root);
+            DeleteTree(control);
+        }
+    }
+
+    // M0040 (F03): a computation failure in the final pass leaves the earlier published phases (canonicalization and the SDK
+    // phase) inspectable, and publishes none of the failed final-pass output for any file.
+    [Test]
+    public async Task ComputationFailureInFinalPassLeavesEarlierPublishedPhasesInspectable()
+    {
+        string root = CreateRepository();
+        try
+        {
+            string[] files = WriteBoundaryInputs(root);
+            var afterSdk = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            var engine = new RewriteEngine(root, (_, _, phaseFiles, _, _, _) =>
+            {
+                foreach (string file in phaseFiles)
+                {
+                    File.AppendAllText(file, "// sdk-marker\n");
+                    afterSdk[file] = File.ReadAllBytes(file);
+                }
+
+                return (0, string.Empty);
+            })
+            {
+                ComputeWorkers = 3,
+                ComputationFault = (phase, path) =>
+                {
+                    if (phase == "final-csharp-layout" && path.EndsWith("Canon02.cs", StringComparison.Ordinal))
+                    {
+                        throw new InvalidOperationException("injected final-pass failure");
+                    }
+                }
+            };
+
+            await Assert.That(() => engine.Rewrite("normalize", files)).Throws<InvalidOperationException>();
+            await Assert.That(afterSdk.Count).IsEqualTo(files.Length);
+            foreach (string path in files)
+            {
+                // The file holds exactly the state the SDK phase published; the failed final pass published nothing.
+                await Assert.That(File.ReadAllBytes(path).SequenceEqual(afterSdk[path])).IsTrue();
+            }
+
+            // The canonicalization phase was published before the SDK phase: its expression-body rewrite is still on disk.
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Canon00.cs"))).Contains("=>");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Canon00.cs"))).Contains("// sdk-marker");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    private static readonly Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)> NoSdkPhase = (_, _, _, _, _, _) => (0, string.Empty);
+
+    /// <summary>Writes canonicalizable (Canon) and long-line (Long) sources, returned in reverse name order so path ordering is exercised.</summary>
+    private static string[] WriteBoundaryInputs(string root)
+    {
+        string literal = new string('y', 150);
+        var files = new List<string>();
+        for (int i = 3; i >= 0; i--)
+        {
+            string file = Path.Combine(root, "Canon" + i.ToString("D2") + ".cs");
+            File.WriteAllText(file, "class Canon" + i + "\n{\n    int A() { return " + i + "; }\n}\n");
+            files.Add(file);
+        }
+
+        for (int i = 7; i >= 0; i--)
+        {
+            string file = Path.Combine(root, "Long" + i.ToString("D2") + ".cs");
+            File.WriteAllText(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+            files.Add(file);
+        }
+
+        return files.ToArray();
+    }
+
     // Policy (CORR-02): an ambiguous managed block with an owned key conflict is rejected without writing.
     [Test]
     public async Task AmbiguousManagedBlockIsRejectedWithoutChangingTheFile()
@@ -590,7 +726,8 @@ public sealed class CorrectionContractTests
                     items[0] = value;
                     Configure(firstValue, "text", secondValue > 0);
                     string protectedName = (string)Describe(value, 0, 0);
-                    Console.WriteLine(Serialize(new { status = "report-complete", reportJson = System.IO.Path.Combine("dir", "report.json") }, value));
+                    Console.WriteLine(Serialize(new { status = "report-complete", reportJson = "report.json" }, value));
+                    Console.WriteLine(Scale(value));
                     Console.WriteLine(Describe(value, /* keep this note */ firstValue, secondValue));
                     bool allowed = a || b && c;
                     Console.WriteLine(allowed);
@@ -607,6 +744,10 @@ public sealed class CorrectionContractTests
                 private static string Serialize(object payload, int value) => "";
                 private static string Describe(int first, int second, int third) => "";
                 private static void Work() { }
+
+                // Unrelated eligible IDE0049 candidate (framework type name where a language keyword is preferred). It is outside the
+                // allowlist, so the combined invocation must leave the framework name in place.
+                private static int Scale(System.Int32 value) => value * 2;
 
                 // Intermediate explicit-type expansion: `var` modernization makes the declaration overlong (126 columns) before
                 // IDE0090 shortens the constructor to `new(...)`. The final constructor invocation must stay inline.
@@ -645,8 +786,9 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "fixture input");
             _ = AutoformatPolicy.Initialize(root);
-            // Retired severities and an unrelated enabled SDK diagnostic (IDE0049 has an available simplification) live outside the managed block.
-            File.AppendAllText(Path.Combine(root, ".editorconfig"), "dotnet_diagnostic.IDE0049.severity = warning\ndotnet_diagnostic.IDE0004.severity = warning\ndotnet_diagnostic.IDE0005.severity = warning\n");
+            // Retired severities and an unrelated enabled SDK diagnostic live outside the managed block. IDE0049 is enabled with an explicit
+            // preference for predefined language keywords, so `System.Int32` in Scale is an eligible, unselected candidate.
+            File.AppendAllText(Path.Combine(root, ".editorconfig"), "dotnet_diagnostic.IDE0049.severity = warning\ndotnet_style_predefined_type_for_locals_parameters_members = true\ndotnet_diagnostic.IDE0004.severity = warning\ndotnet_diagnostic.IDE0005.severity = warning\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "policy checkpoint");
             using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
@@ -696,7 +838,8 @@ public sealed class CorrectionContractTests
             // retired or unselected rules, while the six allowlisted diagnostics still applied above.
             await Assert.That(text).Contains("using System;\nusing System.Text;\n");
             await Assert.That(text).Contains("string protectedName = (string)Describe(value, 0, 0);");
-            await Assert.That(text).Contains("System.IO.Path.Combine(\"dir\", \"report.json\")");
+            await Assert.That(text).Contains("private static int Scale(System.Int32 value) => value * 2;");
+            await Assert.That(text).DoesNotContain("Scale(int value)");
 
             // Commit the first normalized output: a second normalization must change nothing and reproduce the bytes.
             await GitAsync(root, "add", "-A");

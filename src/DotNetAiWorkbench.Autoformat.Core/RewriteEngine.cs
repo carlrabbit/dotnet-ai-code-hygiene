@@ -19,6 +19,17 @@ public sealed class RewriteEngine
     private readonly Func<string, (int ExitCode, string Output)>? restoreRunner;
     private readonly ExecutionScope scope;
 
+    /// <summary>
+    /// Controlled seam: the worker count of bounded file-local computation. Null uses the processor count. Per instance, never global.
+    /// </summary>
+    internal int? ComputeWorkers { get; init; }
+
+    /// <summary>
+    /// Controlled seam: invoked at the start of each file-local computation with the phase name and absolute path. A throw here is a
+    /// computation failure, so the test can prove the publication boundary without a mocked parser.
+    /// </summary>
+    internal Action<string, string>? ComputationFault { get; init; }
+
     public RewriteEngine(string? cwd = null, bool requireCleanCheckpoint = true)
     {
         root = RepositorySession.FindRoot(cwd);
@@ -64,13 +75,13 @@ public sealed class RewriteEngine
 
     public string Root => root;
 
-    /// <summary>The phase identifiers reported for a command (text, JSON and metrics share these names).</summary>
-    public static IReadOnlyList<string> PhasesFor(string command) => AutoformatPortfolio.Phases(command);
+    /// <summary>The phase identifiers reported for a command (text, JSON and metrics share these names), from the derived plan.</summary>
+    public static IReadOnlyList<string> PhasesFor(string command) => ExecutionPlan.For(command).PhaseNames;
 
     /// <summary>
-    /// Standalone sequence: targets and effective facts, effective policy validation of the selected eligible sources (mutating
-    /// runs only), clean Git checkpoint, one batch plan, explicit restore of each distinct root (unless noRestore), custom
-    /// modernization of each file (normalize), one SDK formatter invocation per batch, then one final read/write pass per file.
+    /// Standalone sequence, derived from the command's execution plan: targets and effective facts, effective policy validation of the
+    /// selected eligible sources (mutating runs only), clean Git checkpoint, then the plan's phases in order. SDK phases run one process
+    /// per batch after an explicit restore of each distinct root (unless noRestore); the final pass reads fresh post-SDK bytes once.
     /// </summary>
     public RewriteResult Rewrite(string command, string[] paths, bool noRestore = false)
     {
@@ -92,6 +103,7 @@ public sealed class RewriteEngine
 
     private RewriteResult RewriteWithinSpan(string command, string[] paths, bool noRestore, ExecutionScope rewriteSpan)
     {
+        ExecutionPlan plan = ExecutionPlan.For(command);
         using var session = new RepositorySession(root, rewriteSpan);
 
         string[] targets;
@@ -109,8 +121,7 @@ public sealed class RewriteEngine
             assignment.Finish(ExecutionOutcome.Complete);
         }
         string[] eligible = assigned.Keys.Order(StringComparer.Ordinal).ToArray();
-        string[] diagnostics = command == "normalize" ? ApprovedDiagnostics.ToArray() : [];
-        string[] selectedRules = AutoformatPortfolio.SelectedRuleIds(command).ToArray();
+        string[] selectedRules = plan.ReportedRuleIds.ToArray();
 
         if (requireCleanCheckpoint)
         {
@@ -155,16 +166,18 @@ public sealed class RewriteEngine
             checkpoint.Finish(ExecutionOutcome.Complete);
         }
 
-        IReadOnlyList<(string Workspace, string[] Files)> batches;
-        using (ExecutionScope planning = rewriteSpan.Child("batchPlan"))
+        // Project-backed work (batch planning, restore and SDK processes) happens only when the plan requires evaluated projects.
+        IReadOnlyList<(string Workspace, string[] Files)> batches = [];
+        if (plan.RequiresEvaluatedProjects)
         {
+            using ExecutionScope planning = rewriteSpan.Child("batchPlan");
             batches = FindBatches(planning, session, assigned);
             planning.AddCount("batches", batches.Count);
             planning.AddCount("batchFilesTotal", batches.Sum(batch => (long)batch.Files.Length));
             planning.Finish(ExecutionOutcome.Complete);
         }
 
-        if (!noRestore)
+        if (!noRestore && plan.RequiresEvaluatedProjects)
         {
             IReadOnlyDictionary<string, string> trackedBeforeRestore;
             using (ExecutionScope baseline = rewriteSpan.Child("restoreBaseline"))
@@ -186,84 +199,36 @@ public sealed class RewriteEngine
         var retainedCommentIndentation = new Dictionary<string, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            if (command == "normalize")
+            if (!plan.Has(PhaseKind.CsharpCanonicalization))
             {
-                // Phase csharp-canonicalization: per-file computation is parallel and owns its syntax snapshot; publication is ordered.
-                using ExecutionScope modernize = rewriteSpan.Child("modernize");
-                var modernized = new ModernizedFile[eligible.Length];
-                ComputeInParallel(eligible.Length, i =>
-                {
-                    // The original snapshot is the only source of the pre-mutation bytes; no reread is needed.
-                    modernized[i] = Modernize(bytes[eligible[i]], parseOptions[eligible[i]]);
-                });
-                for (int i = 0; i < eligible.Length; i++)
-                {
-                    string path = eligible[i];
-                    ModernizedFile result = modernized[i];
-                    retainedCommentIndentation[path] = result.Retained;
-                    notices.AddRange(result.Notices.Select(message => session.Relative(path) + ": " + message));
-                    if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
-                    {
-                        WriteSource(modernize, path, result.Encode());
-                    }
-                }
-                modernize.Finish(ExecutionOutcome.Complete);
+                // Without a canonicalization phase, retained comments are captured from the original snapshot before any SDK phase.
+                CaptureRetained(rewriteSpan, eligible, bytes, parseOptions, retainedCommentIndentation);
             }
-            else
+
+            foreach (PlannedPhase phase in plan.Phases)
             {
-                var captured = new IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>[eligible.Length];
-                ComputeInParallel(eligible.Length, i =>
+                switch (phase.Kind)
                 {
-                    (string text, _, _) = Decode(bytes[eligible[i]]);
-                    captured[i] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(text, parseOptions[eligible[i]]);
-                });
-                for (int i = 0; i < eligible.Length; i++)
-                {
-                    retainedCommentIndentation[eligible[i]] = captured[i];
+                    case PhaseKind.CsharpCanonicalization:
+                        RunCanonicalization(rewriteSpan, session, eligible, bytes, parseOptions, retainedCommentIndentation, notices);
+                        break;
+                    case PhaseKind.SdkCombined:
+                    case PhaseKind.SdkWhitespace:
+                        // One SDK formatter process per batch: normalize's combined root invocation, or format's whitespace subcommand.
+                        foreach ((string workspace, string[] files) in batches)
+                        {
+                            string phaseReport = CreatePhaseReportDirectory(reportDirectory, phase.Name, batchIndex++);
+                            (int exit, string output) = RunPhase(rewriteSpan, workspace, phase, files, noRestore: true, phaseReport);
+                            if (exit != 0) { throw Failure(phase.Name, exit, output, eligible, bytes); }
+                        }
+                        break;
+                    case PhaseKind.FinalCsharpLayout:
+                        // Executed by the final pass below, which reads the fresh post-SDK bytes once.
+                        break;
                 }
             }
 
-            foreach ((string workspace, string[] files) in batches)
-            {
-                // One SDK formatter process per batch. normalize: one combined root invocation; format: whitespace only.
-                string phase = command == "normalize" ? "sdk-combined" : "sdk-whitespace";
-                string phaseReport = CreatePhaseReportDirectory(reportDirectory, phase, batchIndex++);
-                (int exit, string output) = RunPhase(rewriteSpan, workspace, phase, files, command == "normalize" ? diagnostics : [], noRestore: true, phaseReport);
-                if (exit != 0) { throw Failure(phase, exit, output, eligible, bytes); }
-            }
-
-            // Phase final-csharp-layout: fresh post-SDK bytes are read in order; the layout and retained-comment restoration are
-            // computed in parallel from each file's own snapshot, then published in path order.
-            using (ExecutionScope final = rewriteSpan.Child("finalPass"))
-            {
-                var current = new byte[eligible.Length][];
-                for (int i = 0; i < eligible.Length; i++)
-                {
-                    current[i] = ReadSource(final, eligible[i]);
-                }
-
-                var finalized = new FinalizedFile[eligible.Length];
-                ComputeInParallel(eligible.Length, i =>
-                {
-                    string path = eligible[i];
-                    finalized[i] = FinalizeFile(command, current[i], retainedCommentIndentation[path], parseOptions[path]);
-                });
-                for (int i = 0; i < eligible.Length; i++)
-                {
-                    string path = eligible[i];
-                    FinalizedFile result = finalized[i];
-                    if (result.LongLineNotice is not null)
-                    {
-                        notices.Add(session.Relative(path) + ": " + result.LongLineNotice);
-                    }
-
-                    if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
-                    {
-                        WriteSource(final, path, result.Encode());
-                    }
-                }
-                final.Finish(ExecutionOutcome.Complete);
-            }
+            RunFinalPass(rewriteSpan, session, plan, eligible, parseOptions, retainedCommentIndentation, notices);
 
             using (ExecutionScope finish = rewriteSpan.Child("finalize"))
             {
@@ -286,6 +251,96 @@ public sealed class RewriteEngine
         {
             try { Directory.Delete(reportDirectory, recursive: true); } catch (IOException) { }
         }
+    }
+
+    /// <summary>Retained-comment capture for a command without a canonicalization phase (one parse per file, computed in parallel).</summary>
+    private void CaptureRetained(ExecutionScope parent, string[] eligible, Dictionary<string, byte[]> bytes, Dictionary<string, CSharpParseOptions> parseOptions,
+        Dictionary<string, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>> retained)
+    {
+        using ExecutionScope capture = parent.Child("retainedCapture");
+        var captured = new IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>[eligible.Length];
+        ComputeInParallel(eligible.Length, i =>
+        {
+            ComputationFault?.Invoke("retained-capture", eligible[i]);
+            (string text, _, _) = Decode(bytes[eligible[i]]);
+            captured[i] = CSharpCanonicalizer.CaptureRetainedCommentIndentation(text, parseOptions[eligible[i]]);
+        });
+        for (int i = 0; i < eligible.Length; i++)
+        {
+            retained[eligible[i]] = captured[i];
+        }
+
+        capture.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// Phase csharp-canonicalization: per-file computation is parallel and owns its syntax snapshot; the results are published
+    /// in path order on the coordinator after every computation completed.
+    /// </summary>
+    private void RunCanonicalization(ExecutionScope parent, RepositorySession session, string[] eligible, Dictionary<string, byte[]> bytes,
+        Dictionary<string, CSharpParseOptions> parseOptions, Dictionary<string, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>> retained, List<string> notices)
+    {
+        using ExecutionScope modernize = parent.Child("modernize");
+        var modernized = new ModernizedFile[eligible.Length];
+        ComputeInParallel(eligible.Length, i =>
+        {
+            ComputationFault?.Invoke("csharp-canonicalization", eligible[i]);
+            // The original snapshot is the only source of the pre-mutation bytes; no reread is needed.
+            modernized[i] = Modernize(bytes[eligible[i]], parseOptions[eligible[i]]);
+        });
+        for (int i = 0; i < eligible.Length; i++)
+        {
+            string path = eligible[i];
+            ModernizedFile result = modernized[i];
+            retained[path] = result.Retained;
+            notices.AddRange(result.Notices.Select(message => session.Relative(path) + ": " + message));
+            if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
+            {
+                WriteSource(modernize, path, result.Encode());
+            }
+        }
+
+        modernize.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// The final pass: fresh post-SDK bytes are read in order; the readability layout (when the plan has that phase) and retained-comment
+    /// restoration are computed in parallel from each file's own snapshot; the results are published in path order.
+    /// </summary>
+    private void RunFinalPass(ExecutionScope parent, RepositorySession session, ExecutionPlan plan, string[] eligible, Dictionary<string, CSharpParseOptions> parseOptions,
+        Dictionary<string, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>> retained, List<string> notices)
+    {
+        using ExecutionScope final = parent.Child("finalPass");
+        bool layout = plan.Has(PhaseKind.FinalCsharpLayout);
+        var current = new byte[eligible.Length][];
+        for (int i = 0; i < eligible.Length; i++)
+        {
+            current[i] = ReadSource(final, eligible[i]);
+        }
+
+        var finalized = new FinalizedFile[eligible.Length];
+        ComputeInParallel(eligible.Length, i =>
+        {
+            string path = eligible[i];
+            ComputationFault?.Invoke("final-csharp-layout", path);
+            finalized[i] = FinalizeFile(layout, current[i], retained[path], parseOptions[path]);
+        });
+        for (int i = 0; i < eligible.Length; i++)
+        {
+            string path = eligible[i];
+            FinalizedFile result = finalized[i];
+            if (result.LongLineNotice is not null)
+            {
+                notices.Add(session.Relative(path) + ": " + result.LongLineNotice);
+            }
+
+            if (!string.Equals(result.Source, result.Text, StringComparison.Ordinal))
+            {
+                WriteSource(final, path, result.Encode());
+            }
+        }
+
+        final.Finish(ExecutionOutcome.Complete);
     }
 
     /// <summary>The owning project's effective C# parse options (language version, preprocessor symbols, documentation mode).</summary>
@@ -327,38 +382,41 @@ public sealed class RewriteEngine
     }
 
     /// <summary>
-    /// The final pass for one file: the readability layout (normalize only), then retained-comment restoration, then the
-    /// remaining long-line notice. Pure; the layout parses the post-SDK bytes once and restoration reparses only the text the
-    /// layout produced, because that edit invalidated the earlier tree.
+    /// The final pass for one file. The post-SDK bytes are parsed once; the layout (when planned) yields a laid-out syntax root, and
+    /// retained-comment restoration works on that same root, reparsing only when one of its edits actually changed the text.
+    /// Unchanged snapshots and format's no-retain case are not reparsed. Pure.
     /// </summary>
-    private static FinalizedFile FinalizeFile(string command, byte[] sourceBytes, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained, CSharpParseOptions options)
+    private static FinalizedFile FinalizeFile(bool layout, byte[] sourceBytes, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained, CSharpParseOptions options)
     {
         (string source, System.Text.Encoding encoding, bool hadBom) = Decode(sourceBytes);
         string text = source;
-        if (command == "normalize")
+        if (layout || retained.Count > 0)
         {
-            // Phase final-csharp-layout: the single custom readability layout, after the combined SDK phase.
-            text = CSharpCanonicalizer.LayoutRoot(CSharpSyntaxTree.ParseText(source, options).GetRoot(), LayoutNewline(source));
+            SyntaxNode root = CSharpSyntaxTree.ParseText(source, options).GetRoot();
+            if (layout)
+            {
+                // Phase final-csharp-layout: the single custom readability layout, after the combined SDK phase.
+                root = CSharpCanonicalizer.LayoutTree(root, LayoutNewline(source));
+            }
+
+            root = CSharpCanonicalizer.RestoreRetainedCommentIndentation(root, retained, options);
+            text = root.ToFullString();
         }
 
-        if (retained.Count > 0)
-        {
-            text = CSharpCanonicalizer.RestoreRetainedCommentIndentation(text, retained, options);
-        }
-
-        string? longLine = command == "normalize" ? CSharpCanonicalizer.RemainingLongLineNotice(text) : null;
+        string? longLine = layout ? CSharpCanonicalizer.RemainingLongLineNotice(text) : null;
         return new FinalizedFile(source, text, encoding, hadBom, longLine);
     }
 
     /// <summary>
-    /// Runs a computation for each index with a bounded worker count (at most the processor count, minimum one). Each computation
+    /// Runs a computation for each index with the bounded worker count (the processor count unless a test seam sets it). Each computation
     /// writes only its own slot. Every computation completes; if any failed, the lowest-index failure is rethrown before the caller
     /// publishes anything for the phase.
     /// </summary>
-    private static void ComputeInParallel(int count, Action<int> compute)
+    private void ComputeInParallel(int count, Action<int> compute)
     {
         var failures = new ExceptionDispatchInfo?[count];
-        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount) }, index =>
+        int workers = Math.Max(1, ComputeWorkers ?? Environment.ProcessorCount);
+        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = workers }, index =>
         {
             try
             {
@@ -514,16 +572,17 @@ public sealed class RewriteEngine
         return new ProductException($"dotnet format {phase} failed with exit code {exitCode}; formatting is incomplete and edits remain inspectable. Inspect/recover these paths explicitly: {string.Join(", ", partial)}. {output.Trim()}");
     }
 
-    private (int ExitCode, string Output) RunPhase(ExecutionScope parent, string workspace, string phase, string[] files, string[] diagnostics, bool noRestore, string reportDirectory)
+    private (int ExitCode, string Output) RunPhase(ExecutionScope parent, string workspace, PlannedPhase phase, string[] files, bool noRestore, string reportDirectory)
     {
+        string[] diagnostics = phase.Diagnostics.ToArray();
         // Metric names are ASCII letters, digits, '.' and '_'; phase identifiers use hyphens only in user-facing reports.
-        string metricPhase = phase.Replace('-', '_');
+        string metricPhase = phase.Name.Replace('-', '_');
         using ExecutionScope phaseSpan = parent.Child("format." + metricPhase);
         phaseSpan.AddCount("batchFiles", files.Length);
         phaseSpan.AddCount("diagnosticIds", diagnostics.Length);
         if (phaseRunner is not null)
         {
-            (int exit, string text) = phaseRunner(workspace, phase, files, diagnostics, noRestore, reportDirectory);
+            (int exit, string text) = phaseRunner(workspace, phase.Name, files, diagnostics, noRestore, reportDirectory);
             phaseSpan.Finish(exit == 0 ? ExecutionOutcome.Complete : ExecutionOutcome.Failed, exit);
             return (exit, text);
         }
@@ -533,7 +592,7 @@ public sealed class RewriteEngine
         start.ArgumentList.Add(workspace);
         // Format is whitespace only, through the SDK whitespace subcommand. Normalize uses the root command without a subcommand:
         // the SDK runs its whitespace formatting and then only the allowlisted style diagnostics in one invocation.
-        if (phase == "sdk-whitespace") { start.ArgumentList.Add("whitespace"); }
+        if (phase.Kind == PhaseKind.SdkWhitespace) { start.ArgumentList.Add("whitespace"); }
         if (noRestore) { start.ArgumentList.Add("--no-restore"); }
         if (diagnostics.Length > 0)
         {
