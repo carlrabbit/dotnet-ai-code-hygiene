@@ -488,6 +488,68 @@ public class CanonicalizerTests
         await Assert.That(CSharpCanonicalizer.RestoreRetainedCommentIndentation(sdkFormatted, retained)).IsEqualTo(source);
     }
 
+    // M0040 (F02): restoration works on the caller's syntax root. An unchanged root is returned as the same instance (no reparse);
+    // a changed root is restored to the captured indentation from its own text.
+    [Test]
+    public async Task RetainedRestoreReturnsTheSameRootWhenNoCommentNeedsChange()
+    {
+        const string source = "class Sample {\n // autoformat:retain readability.comments -- preserve comment indentation\n void Keep() {\n // preserve this comment\n Call();\n }\n}";
+        var options = new CSharpParseOptions(LanguageVersion.Default);
+        Microsoft.CodeAnalysis.SyntaxNode root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source, options).GetRoot();
+        IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source, root);
+
+        Microsoft.CodeAnalysis.SyntaxNode unchanged = CSharpCanonicalizer.RestoreRetainedCommentIndentation(root, retained, options);
+        await Assert.That(ReferenceEquals(unchanged, root)).IsTrue();
+
+        string sdkFormatted = source.Replace("\n // autoformat", "\n    // autoformat", StringComparison.Ordinal)
+            .Replace("\n // preserve this comment", "\n        // preserve this comment", StringComparison.Ordinal);
+        Microsoft.CodeAnalysis.SyntaxNode changedRoot = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(sdkFormatted, options).GetRoot();
+        Microsoft.CodeAnalysis.SyntaxNode restored = CSharpCanonicalizer.RestoreRetainedCommentIndentation(changedRoot, retained, options);
+        await Assert.That(ReferenceEquals(restored, changedRoot)).IsFalse();
+        await Assert.That(restored.ToFullString()).IsEqualTo(source);
+    }
+
+    // M0040 (F02): the layout tree keeps the same root through retained restoration. Restoration on the laid-out tree restores the
+    // captured indentation of its comments, and the output is the same text that the text-based overload produces.
+    [Test]
+    public async Task RestorationOnTheLaidOutTreeMatchesTheTextOverloadAndKeepsRetainedIndentation()
+    {
+        const string source = "class Sample {\n // autoformat:retain readability.comments -- preserve comment indentation\n void Keep() {\n // preserve this comment\n Call();\n CallAgain();\n }\n}";
+        var options = new CSharpParseOptions(LanguageVersion.Default);
+        IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> retained = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source, options);
+        string sdkFormatted = source.Replace("\n // autoformat", "\n    // autoformat", StringComparison.Ordinal)
+            .Replace("\n // preserve this comment", "\n        // preserve this comment", StringComparison.Ordinal);
+
+        Microsoft.CodeAnalysis.SyntaxNode laidOut = CSharpCanonicalizer.LayoutTree(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(sdkFormatted, options).GetRoot(), "\n");
+        string fromTree = CSharpCanonicalizer.RestoreRetainedCommentIndentation(laidOut, retained, options).ToFullString();
+        string fromText = CSharpCanonicalizer.RestoreRetainedCommentIndentation(CSharpCanonicalizer.LayoutRoot(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(sdkFormatted, options).GetRoot(), "\n"), retained, options);
+        await Assert.That(fromTree).IsEqualTo(fromText);
+        await Assert.That(fromTree).Contains("\n // preserve this comment\n");
+        await Assert.That(fromTree).DoesNotContain("        // preserve this comment");
+    }
+
+    // M0040 (F02): capture and restoration use the effective preprocessor symbols. A comment in an inactive conditional branch is
+    // disabled text (never captured); with the symbol defined the same comment is retained and restored.
+    [Test]
+    public async Task RetainedCommentsFollowTheEffectiveConditionalSymbols()
+    {
+        const string source = "class Sample {\n#if FEATURE\n // autoformat:retain readability.comments -- keep active note\n void Keep() {\n // active note\n Call();\n }\n#endif\n}";
+        string sdkFormatted = source.Replace("\n // autoformat", "\n    // autoformat", StringComparison.Ordinal)
+            .Replace("\n // active note", "\n        // active note", StringComparison.Ordinal);
+        var defined = new CSharpParseOptions(LanguageVersion.Default, preprocessorSymbols: new[] { "FEATURE" });
+        var undefined = new CSharpParseOptions(LanguageVersion.Default);
+
+        IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> withSymbol = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source, defined);
+        IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation> withoutSymbol = CSharpCanonicalizer.CaptureRetainedCommentIndentation(source, undefined);
+        await Assert.That(withSymbol.Count).IsEqualTo(2);
+        await Assert.That(withoutSymbol.Count).IsEqualTo(0);
+
+        Microsoft.CodeAnalysis.SyntaxNode laidOut = CSharpCanonicalizer.LayoutTree(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(sdkFormatted, defined).GetRoot(), "\n");
+        string restored = CSharpCanonicalizer.RestoreRetainedCommentIndentation(laidOut, withSymbol, defined).ToFullString();
+        await Assert.That(restored).Contains("\n // active note\n");
+        await Assert.That(restored).DoesNotContain("        // active note");
+    }
+
     [Test]
     public async Task ConvertsSwitchAssignmentsToSwitchExpressions()
     {

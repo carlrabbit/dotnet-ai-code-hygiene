@@ -19,7 +19,7 @@ root.Options.Add(buildInfo);
 var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
-    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting only.") : new Command("normalize", "Canonicalize C# source, apply SDK style fixes, then format whitespace.");
+    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting only.") : new Command("normalize", "Canonicalize C# source, then apply SDK whitespace and approved style fixes in one combined SDK pass, then apply the readability layout.");
     var noRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);
@@ -57,11 +57,13 @@ static int Render(string mode, string[] paths, bool noRestore, string output, Ex
     string repo = FindRoot();
     using (ExecutionScope policy = scope.Child("policy.managedBlock", measureResources: false))
     {
-        EnsurePolicy(repo);
+        // Standalone commands never migrate the managed block; a historical block gets an explicit init instruction.
+        AutoformatPolicy.RequireCurrentManagedBlock(repo);
         policy.Finish(ExecutionOutcome.Complete);
     }
     RewriteResult result = new RewriteEngine(repo, scope).Rewrite(mode, paths, noRestore);
-    var report = new { status = "complete", mode, targetCount = result.TargetCount, changedCount = result.ChangedCount, selectedPaths = result.SelectedPaths, changedPaths = result.ChangedPaths, phases = mode == "format" ? new[] { "sdk-whitespace" } : new[] { "csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout" }, selectedRules = result.SelectedRuleIds, notices = result.Notices };
+    IReadOnlyList<string> phases = RewriteEngine.PhasesFor(mode);
+    var report = new { status = "complete", mode, targetCount = result.TargetCount, changedCount = result.ChangedCount, selectedPaths = result.SelectedPaths, changedPaths = result.ChangedPaths, phases, selectedRules = result.SelectedRuleIds, notices = result.Notices };
     if (output == "json")
     {
         Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
@@ -69,7 +71,7 @@ static int Render(string mode, string[] paths, bool noRestore, string output, Ex
     else
     {
         Console.WriteLine($"{mode}: {result.ChangedCount} changed of {result.TargetCount} selected.");
-        Console.WriteLine("phases: " + string.Join(", ", mode == "format" ? ["sdk-whitespace"] : ["csharp-canonicalization", "sdk-style", "sdk-whitespace", "final-csharp-layout"]));
+        Console.WriteLine("phases: " + string.Join(", ", phases));
         foreach (string notice in result.Notices)
         {
             Console.WriteLine("notice: " + notice);
@@ -111,32 +113,6 @@ static int Initialize(string output, ExecutionScope scope)
     }
 
     return 0;
-}
-static void EnsurePolicy(string repo)
-{
-    string path = Path.Combine(repo, ".editorconfig");
-    string text = File.Exists(path) ? File.ReadAllText(path) : "";
-    string start = AutoformatPolicy.StartMarker;
-    string end = AutoformatPolicy.EndMarker;
-    int a = text.IndexOf(start, StringComparison.Ordinal), b = text.IndexOf(end, StringComparison.Ordinal);
-    if (a < 0 || b < a)
-    {
-        throw new ProductException("No supported SDK formatting policy is initialized. Run 'dotnet autoformat init' first.");
-    }
-
-    string block = text[a..(b + end.Length)];
-    foreach ((string key, string value) in AutoformatPolicy.MechanicalOptions)
-    {
-        bool present = block.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Any(line =>
-        {
-            int equals = line.IndexOf('=');
-            return equals > 0 && line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase) && line[(equals + 1)..].Trim().Equals(value, StringComparison.OrdinalIgnoreCase);
-        });
-        if (!present)
-        {
-            throw new ProductException($"The managed Autoformat policy is missing or has drifted at '{key}'. Repair .editorconfig or rerun 'dotnet autoformat init' before formatting.");
-        }
-    }
 }
 static void ValidateOutput(string output)
 {
