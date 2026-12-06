@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0042-biome-integration
 
 **Milestone:** docs/milestones/M0042-biome-integration.md
-**Updated:** 2026-12-06
+**Updated:** 2026-12-06 (A1 planner readiness amendment; seven IDs unchanged)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|

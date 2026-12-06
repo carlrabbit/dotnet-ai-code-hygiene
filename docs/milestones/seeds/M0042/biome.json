@@ -1,0 +1,226 @@
+{
+    "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+    "root": true,
+    "files": {
+        "includes": [
+            "**/*.js",
+            "**/*.jsx",
+            "**/*.mjs",
+            "**/*.cjs",
+            "**/*.ts",
+            "**/*.tsx",
+            "**/*.mts",
+            "**/*.cts",
+            "**/*.json",
+            "**/*.jsonc",
+            "**/*.css",
+            "**/*.scss",
+            "**/*.html",
+            "**/*.md",
+            "**/*.yaml",
+            "**/*.yml"
+        ],
+        "ignoreUnknown": false,
+        "maxSize": 1048576
+    },
+    "vcs": {
+        "enabled": false
+    },
+    "formatter": {
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineWidth": 120,
+        "lineEnding": "lf",
+        "expand": "always",
+        "bracketSpacing": true,
+        "attributePosition": "multiline",
+        "useEditorconfig": false,
+        "formatWithErrors": false
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double",
+            "jsxQuoteStyle": "double",
+            "semicolons": "always",
+            "trailingCommas": "all",
+            "arrowParentheses": "always",
+            "bracketSameLine": false,
+            "expand": "always",
+            "attributePosition": "multiline"
+        }
+    },
+    "json": {
+        "formatter": {
+            "enabled": true,
+            "expand": "always",
+            "trailingCommas": "none"
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "css": {
+        "formatter": {
+            "enabled": true,
+            "quoteStyle": "double"
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "html": {
+        "experimentalFullSupportEnabled": true,
+        "formatter": {
+            "enabled": true
+        },
+        "linter": {
+            "enabled": false
+        },
+        "assist": {
+            "enabled": false
+        }
+    },
+    "markdown": {
+        "formatter": {
+            "enabled": true,
+            "proseWrap": "never",
+            "formatEmbeds": false
+        },
+        "linter": {
+            "enabled": false
+        },
+        "analyzeEmbeds": false
+    },
+    "yaml": {
+        "formatter": {
+            "enabled": true,
+            "indentWidth": 4,
+            "lineWidth": 120,
+            "lineEnding": "lf",
+            "quoteStyle": "double"
+        },
+        "linter": {
+            "enabled": false
+        }
+    },
+    "linter": {
+        "enabled": true,
+        "includes": [
+            "**/*.js",
+            "**/*.jsx",
+            "**/*.mjs",
+            "**/*.cjs",
+            "**/*.ts",
+            "**/*.tsx",
+            "**/*.mts",
+            "**/*.cts"
+        ],
+        "rules": {
+            "preset": "none",
+            "style": {
+                "useConst": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useImportType": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useAsConstAssertion": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "noInferrableTypes": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useEnumInitializers": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useTemplate": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useExponentiationOperator": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useNumberNamespace": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useShorthandAssign": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useBlockStatements": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useCollapsedIf": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "noUselessElse": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useArrayLiterals": {
+                    "level": "warn",
+                    "fix": "safe"
+                },
+                "useConsistentArrayType": {
+                    "level": "warn",
+                    "fix": "safe",
+                    "options": {
+                        "syntax": "shorthand"
+                    }
+                }
+            },
+            "complexity": {
+                "useOptionalChain": {
+                    "level": "warn",
+                    "fix": "safe"
+                }
+            },
+            "suspicious": {
+                "noVar": {
+                    "level": "warn",
+                    "fix": "safe"
+                }
+            }
+        }
+    },
+    "assist": {
+        "enabled": true,
+        "includes": [
+            "**/*.js",
+            "**/*.jsx",
+            "**/*.mjs",
+            "**/*.cjs",
+            "**/*.ts",
+            "**/*.tsx",
+            "**/*.mts",
+            "**/*.cts"
+        ],
+        "actions": {
+            "preset": "none",
+            "source": {
+                "organizeImports": {
+                    "level": "on",
+                    "options": {
+                        "sortBareImports": false
+                    }
+                }
+            }
+        }
+    }
+}
