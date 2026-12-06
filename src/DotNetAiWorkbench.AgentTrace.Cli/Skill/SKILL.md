@@ -13,7 +13,7 @@ Use `agenttrace --build-info` to diagnose the executing workbench build. Ordinar
 
 ## Recording mode
 
-- **Hook-first (preferred when available).** If the operator has explicitly installed AgentTrace hooks for your runtime (`agenttrace hooks status claude` or `agenttrace hooks status codex` reports `complete`), shell commands and tool operations are recorded automatically at the documented native hook boundaries. Do not repeat `command start`, `command end`, or `operation` calls for those actions; that would duplicate them. Still record a session `start` and `stop` only when your launch context says to, and always use the manual commands below for work the hooks cannot observe.
+- **Hook-first (preferred when available).** If the operator has explicitly installed AgentTrace hooks for your runtime (`agenttrace hooks status claude` or `agenttrace hooks status codex` reports `complete`), shell commands and tool operations are recorded automatically at the documented native hook boundaries. Do not repeat `command start`, `command end`, or `operation` calls for those actions; that would duplicate them. Runtime lifecycle events are automatic; do not manually duplicate them with `start` or `stop`. Use optional marks for milestone outcomes and explicit annotations only for genuinely unobserved activity. Do not switch to per-command manual recording just because a gap is suspected; report the gap.
 - **Manual (fallback).** For an unsupported or unconfigured runtime, record every command yourself as described below. Hook status reports registration only; it does not prove runtime trust or live hook execution.
 
 ## Keys
@@ -22,7 +22,7 @@ Use `agenttrace --build-info` to diagnose the executing workbench build. Ordinar
 - `--actor <key>` tells concurrent agents apart. Omit it only when a single actor works in the session. Hook recording uses the inherited `AGENTTRACE_ACTOR` value, otherwise `<runtime>:<native session>` (plus the native agent identity for subagents).
 - Keys never gate recording. Lifecycle commands are annotations, not state changes.
 
-## Recording a command manually
+## Recording a command manually (manual mode)
 
 1. Before running, record the exact full command text:
    `agenttrace command start --session <key> --actor <key> --command "<exact text>"`
@@ -45,6 +45,8 @@ Hook recording is fingerprint-only with the sensitivity flag by default. It stor
 - `agenttrace operation start|end --session <key> --kind <kind> --name <operation-name> [--label <label>]` declare an operation. `external` and `mcp` are the usual manual kinds; any nonempty caller-selected kind is accepted. `operation end` also requires `--status`. Names belong to declared operations, never to commands.
 
 ## Reading a trace
+
+Before final reporting, inspect the available report for the actual session in either mode. Disclose meaningful gaps; do not reconstruct missing events or manufacture a runtime stop. Continue authorized work if tracing fails.
 
 - `agenttrace sessions [--format text|json]` lists the session keys in the store.
 - `agenttrace report --session <key> [--format text|markdown] [--out <file>]` renders a chronological report. It states how many events are hook-observed and how many are manual, and which activity is agent-reported.

@@ -1,7 +1,7 @@
 # Milestone — AgentTrace native Claude Code and Codex hooks
 
 **ID:** M0041-agenttrace-native-hooks
-**State:** complete (deterministic scope delivered; field testing and release qualification deferred)
+**State:** ready — A1 review corrections (deterministic scope delivered; field testing and release qualification deferred)
 **Type:** feature
 **Mode:** AI-executed; ordinary PR review, no formal human gate.
 **Planning baseline:** main at `b76e06741ae51600762b1c1edf483d4fcf94f72a`; Agentic Project Guides 1.2.0, base + cli-tool. Independent of M0040 / PR #69; preserve both milestone index entries on integration.
@@ -78,7 +78,22 @@ Use existing `eng/agenttrace/validate.ps1` with class selectors during work, onc
 
 Planner-authored direction in this milestone supersedes M0039 manual-only restriction for this capability. Update active AgentTrace skill, CLI help, README, relevant specs/architecture/engineering and provider extension to distinguish automatic vs manual recording. Bump provider extension to 0.2.0; consumers opt in explicitly, no retroactive obligation or automatic update. For configured hook mode planner supplies session/actor launch context when practical, otherwise runtime fallback, no manual per-command wrapping or duplicate lifecycle calls; manual mode retains direct recording and final report inspection, with gaps truthful and nonblocking. Operators configure hooks explicitly, approve runtime trust normally, and can remove them. Document default fingerprint-only policy and explicit full-command opt-in, adoption/ignore requirement, supported mapping and field-test instructions. No product repository integration scripts. Workbench itself has no registered extension; no tracing operations imposed on this milestone.
 
-## Completion note
+## A1 — Review corrections (2026-12-06)
+
+State: ready. Review baseline `746ebfbe99c70fdc9baa60329e00593c76230e3b`. Preserve the original implementation and historical completion evidence below. Three narrow corrections and integration reconciliation are required before acceptance.
+
+- **AC-02 / AC-03:** Exclude straightforward direct AgentTrace CLI shell invocations from hook ingestion on all applicable tool edges. Recognize a leading standalone executable token `agenttrace` or `agenttrace.exe` (case-insensitive on Windows), including a quoted executable or literal absolute executable path and PowerShell's leading call operator `&`. Skip only simple invocations; compound commands, shell wrappers and ambiguous syntax remain observed. Do not build a shell parser, scan arbitrary arguments for the name or exclude other executable names. Use the same recognition on pre/post/failure edges before storing/fingerprinting. Document the narrow boundary. Add deterministic fixtures covering both providers, both capture modes, applicable failure edges, direct quoted/path variants, and ordinary commands mentioning agenttrace or similarly named executables. No runtime test.
+- **AC-01:** Add source attribution to every hook-observed timeline event and unmatched command/operation entry, retaining manual-only report wording. Reuse existing helpers. Verify mixed-source lifecycle, paired and unpaired events and source-specific output in focused deterministic tests. No report redesign.
+- **DOC-01:** Planner supplies the corrected provider extension, embedded skill and README in this amendment. Hook-first mode observes runtime lifecycle, shell and tool events automatically; no duplicate manual lifecycle calls. Optional milestone marks and deliberate manual annotations remain. Inspect available report before completion; a missing runtime stop before reporting is expected. Preserve manual fallback and existing session routing. The implementer preserves these texts when reconciling with main.
+- **Integration:** merge current main into this PR branch, preserving M0040's accepted formatter behavior, documentation, index and project guidance as well as M0041. Do not merge the PR itself. Resolve shared docs semantically rather than selecting one side. No changes to M0040 code or scope.
+
+Validation: run affected AgentTrace tests (complete existing AgentTrace validator once after corrections), agent skills validator and README validator. Preserve the earlier actual test evidence as historical, record new results separately. No full workbench suite, qualification, real hook installation, live sessions, deployment or new architecture. Reconcile reopened AC-01, AC-02, AC-03, AC-06 and DOC-01; retain AC-04 and AC-05 evidence unless integration materially affects them.
+
+### A1 completion (implementer fills in)
+
+Pending.
+
+## Original implementation completion note (historical, before A1)
 
 **Outcome:** COMPLETE for the deterministic scope. All seven ledger obligations (AC-01 to AC-06, DOC-01) are reconciled as complete in `.execution/M0041-agenttrace-native-hooks.md`. Delivered on PR #70 (`planning/m0041-agenttrace-native-hooks`); not merged.
 

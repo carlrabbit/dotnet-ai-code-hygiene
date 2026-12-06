@@ -100,9 +100,9 @@ Missing configuration or selected channel, invalid deployments and incompatible 
 
 ## Local AgentTrace
 
-Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Use the installed CLI and its skill to record actual development commands and outcomes; do not create wrappers, hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
+Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Prefer installed native hooks for Claude Code and Codex; otherwise use the installed CLI and skill to record actual development commands and outcomes. Do not create consumer wrappers, custom hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
 
-`agenttrace` is an independent local append-only event recorder. It has no process runner, transcript or model integration, MCP client, background service, or Autoformat/Hygiene dependency. Its only automatic source is the explicitly installed native hook registration for Claude Code and Codex described under [Hook-first recording](#hook-first-recording); it never blocks or changes a runtime decision. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions:
+`agenttrace` is an independent local append-only event recorder. It has no process runner, transcript or model integration, MCP client, background service, or Autoformat/Hygiene dependency. Its only automatic source is the explicitly installed native hook registration for Claude Code and Codex described under [Hook-first recording](#hook-first-recording); it never blocks or changes a runtime decision. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions. The following commands illustrate manual mode:
 
 ```powershell
 agenttrace start --session PR-45 --actor agent-a
@@ -129,7 +129,7 @@ Command durations are differences between separate UTC event timestamps; they in
 
 ### Hook-first recording
 
-For Claude Code and Codex, an operator can register AgentTrace as a native hook so that shell commands and tool operations are recorded at the documented hook callbacks, without per-command calls. Manual recording stays available for any other runtime and for repositories where hooks are not installed. Hook observations carry `source` `claude` or `codex` in exports; reports say which activity is hook-observed and which is agent-reported.
+For Claude Code and Codex, an operator can register AgentTrace as a native hook so that shell commands and tool operations are recorded at the documented hook callbacks, without per-command calls. Runtime lifecycle is observed automatically too; do not duplicate it with manual start/stop calls. Optional marks describe milestone outcomes independently of runtime termination. Straightforward direct AgentTrace CLI invocations are excluded from hook observation; compound shell commands remain outside that exclusion contract. Manual recording stays available for any other runtime and for repositories where hooks are not installed. Hook observations carry `source` `claude` or `codex` in exports; reports say which activity is hook-observed and which is agent-reported.
 
 **Operator installation (explicit, per user).** Registration writes only the handler groups AgentTrace owns and preserves all unrelated settings and hooks:
 
