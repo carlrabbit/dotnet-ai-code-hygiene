@@ -47,7 +47,7 @@ M0038 replaces the former executable-managed release discovery/update/restart co
 - `escalation-required`: negative/uncertain review or policy conflict needing frontier/planner/project decision.
 - `incomplete`: failed validation, unprocessed selected obligations, invalid/ambiguous gate, unavailable dependency, unsafe repo state or other blocked work. Never conflate command exit 0 with `complete`.
 
-The completion report distinguishes generated findings, remediations, reviewed/accepted/reopened/escalated/outstanding subjects, validation results, source/version identity and outstanding approvals. It must remain truthful when the agent cannot finish. Repeated runs should be idempotent after successful remediation; acceptance is explicit and source-bound.
+The completion report distinguishes generated findings, remediations, reviewed/accepted/reopened/escalated/outstanding subjects, validation results, source/version identity and outstanding approvals. It must remain truthful when the agent cannot finish. Repeated semantic-review/remediation runs should be idempotent after successful remediation; acceptance is explicit and source-bound. This does not impose whole-pipeline Autoformat idempotence (see M0040 A1 and REWRITES).
 
 `dotnet hygiene review handoff <batch> --output json` is the explicit escalation action for negative or uncertain selected work. Its terminal report is `escalation-required`, names the designated reviewer and durable handoff path, and leaves the review items unaccepted and outstanding.
 
