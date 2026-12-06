@@ -102,3 +102,7 @@ The provider's [planning extension](planning-extension/EXTENSION.md) supplies re
 For exceptional workbench defects, a separately authorized workbench branch/PR and shared dev channel may be used. The operator alone deploys the default. No consumer workbench source copy or unilateral policy/architecture change. Planner owns the target workflow documentation, not the implementer. Use disposable validation fixtures unless actual local installation mutation is explicitly assigned.
 
 M0018/M0035/M0036's historical executable self-update requirements are superseded by M0038; keep their historical evidence, and retain repository profile reconciliation and explicit package release capability.
+
+## AgentTrace hook-first direction (M0041)
+
+For supported Claude Code and Codex runtimes, prefer native observation over agent-declared per-command recording once the hook capability is delivered and explicitly installed. Manual recording remains supported for other runtimes. Keep existing event vocabulary, stores and logical session keys; extend only needed source and invocation correlation metadata and operation kinds. No telemetry taxonomy or generalized runtime framework. Workbench-owned adapters and explicit operator registration are product capabilities, never consumer integration deliverables. Validate documented payload contracts and disposable configuration/store behavior deterministically; real agent sessions are field testing, not durable tests or milestone gates. Until M0041 is implemented and adopted, existing manual instructions remain operative.

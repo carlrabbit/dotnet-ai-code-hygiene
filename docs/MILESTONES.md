@@ -300,3 +300,12 @@ Replace M0038 arbitrary revision pinning with default and shared dev channels, r
 
 Primary milestone: `docs/milestones/M0039-two-channel-workbench-and-planning-extension.md`.
 Planner-seeded ledger: `.execution/M0039-two-channel-workbench-and-planning-extension.md`.
+
+## M0041 — AgentTrace native Claude Code and Codex hooks
+**State:** ready
+**Mode:** AI-executed; ordinary PR review
+
+Hook-first recording with the existing manual vocabulary and stores, minimal source/invocation metadata, explicit user registration, documented payload fixtures and deferred real-world agent testing. Independent of M0040; preserve both index entries.
+
+Primary milestone: `docs/milestones/M0041-agenttrace-native-hooks.md`.
+Planner-seeded ledger: `.execution/M0041-agenttrace-native-hooks.md`.
