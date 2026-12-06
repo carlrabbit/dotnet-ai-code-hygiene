@@ -302,7 +302,7 @@ Primary milestone: `docs/milestones/M0039-two-channel-workbench-and-planning-ext
 Planner-seeded ledger: `.execution/M0039-two-channel-workbench-and-planning-extension.md`.
 
 ## M0040 — Autoformat execution consolidation and processing architecture
-**State:** implemented, pending PR #69 review (not merged)
+**State:** blocked (AC-08: repeat-run stability on real targets; see completion note); PR #69, not merged
 **Mode:** AI-executed; ordinary independent PR review
 
 Retire IDE0004/IDE0005 and migrate managed policy; derive one combined SDK invocation per necessary workspace, preserve format-only behavior, narrow selected-file policy acquisition, share effective syntax context, parallelize local processing and measure representative disposable runs. Retain Roslyn and SDK rule ownership; no Biome/Razor implementation yet. Independent of M0039; reconcile index on integration.

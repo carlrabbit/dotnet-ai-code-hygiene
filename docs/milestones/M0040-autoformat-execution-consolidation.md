@@ -71,18 +71,84 @@ Stopping points: (1) after policy/combined SDK boundary and focused actual integ
 
 Reconcile current docs/specs/REWRITES.md, PROFILE.md, docs/ARCHITECTURE.md, docs/ENGINEERING.md, README, AGENT-HELP, CLI help and embedded skills, and directly affected release qualification assertions with binding contract. User-facing instructions: existing initialized repositories run dotnet autoformat init explicitly to migrate, commit policy changes before standalone mutation; normalize uses one combined SDK invocation per required workspace, format remains whitespace-only; --no-restore skips explicit restore, no implicit build; unused imports and unnecessary casts not removed. Preserve historical milestone/research observations; planning has corrected research and project guidance on this branch. Do not alter unrelated Hygiene rules or deployment commands.
 
-## Completion note (filled after implementation)
+## Completion note
 
-Record delivered outcomes, actual checks, bounded measurements and limits, exact implementation revision and known repair needs; reconcile all effective ledger IDs before COMPLETE.
+**Milestone status: BLOCKED.** Eight of nine ledger IDs are done. AC-08 is blocked by repeat-run instability on real targets, which the milestone's own stopping rule names (canonical output must be stable on repeat execution). The decision belongs to planning; see "Blocker" below.
 
-**Delivered:** IDE0004/IDE0005 retired from the Autoformat portfolio, managed policy and reporting; historical managed blocks (original and M0034 expanded) migrate on explicit `dotnet autoformat init` by removing only retired severities and adding missing layout keys; standalone format/normalize require the current block. Normalize runs one combined SDK root invocation per batch (allowlist IDE0011, IDE0036, IDE0040, IDE0090, IDE0034, IDE0037 at info severity, with whitespace); format runs whitespace only. Explicit files acquire their nearest project first and validate only selected sources' effective policy. Custom processing uses effective per-project parse options, shares one parse for capture and modernization, and runs file-local computation with bounded parallelism and ordered publication.
+**Implementation revision:** `e7073509ea4a7b61f2ad08b7f7fab2fa3efe3086` (correction commit on PR #69 over the reviewed revision `48f10bbf8a179bdfbd3b57179d97ede736dfff2d`).
 
-**Checks run (this pass):**
-- `eng/autoformat/validate.ps1`: 89 passed, 0 failed, exit 0.
-- `eng/hygiene/validate.ps1 -Project Core -Class M0010CapabilityTests`: 2 passed, exit 0.
-- `eng/hygiene/validate.ps1 -Project Cli -Category Unit`: 44 passed, exit 0.
-- Real SDK: fixture in the existing CorrectionContractTests SDK test; format and normalize run through the root command with `--no-restore`, allowlisted diagnostics only, and a second normalization is byte-identical.
+### Corrections in this pass
 
-**Measurements:** comparative runs on carlrabbit/yadg c3701b40c8c937f3136fb946dd92fa0fc46e31b7 and carlrabbit/dotnet-ai-code-hygiene d10f24acd2177212848a8c58259734ee8aa76dd3 were not executed in this pass. Recorded as unavailable; no timing or speedup claim is made.
+- **F01 (AC-03):** one portfolio table (`AutoformatPortfolio.Rules`, execution order) carries rule identity, kind, analysis requirement, applicable modes and SDK diagnostic. `ExecutionPlan.For(command)` derives the ordered phases, the SDK allowlist, the reported rule identifiers and whether evaluated projects are required. `RewriteEngine` executes the plan phase by phase, and the CLI reports from it. The umbrella identifier `canonicalize.csharp` was retired (it was not a rule). The duplicate `CSharpCanonicalizer.Rules` list was removed.
+- **F02 (AC-05):** the readability layout yields a syntax root (`CSharpCanonicalizer.LayoutTree`). Retained-comment restoration continues from that root, and reparses only when its own edit changed the text. Unchanged snapshots are not reparsed. Format with no retained comments performs no final parse.
+- **F03 (AC-06):** internal per-instance seams `ComputeWorkers` and `ComputationFault` wrap the production computation. New tests: serial (1 worker) and bounded parallel (4 workers) runs produce identical bytes, notices and selected/changed order; a canonicalization computation failure publishes no source for that phase; a final-pass computation failure leaves the canonicalization and SDK publications inspectable, with no final-pass output published.
+- **F04 (AC-08):** the IDE0049 negative control is now `Scale(System.Int32 value)` under `dotnet_style_predefined_type_for_locals_parameters_members = true`. Eligibility was probed on a scratch copy outside the repository: with IDE0049 alone, the SDK rewrites it to `int`. The real fixture keeps it unchanged, applies the six approved diagnostics, keeps the unused using and the identity cast, and remains byte-idempotent on the committed first output. No third-party analyzer was added.
+- **F05 (DOC-01):** `docs/ENGINEERING.md` gained an M0040 section (combined execution, retirement, selected-source validation scope, explicit migration, test seams, validation scope). `REWRITES.md` now describes plan-derived phases, final-pass reuse and the verification guarantees. Hygiene's two JSON policy strings described the old order (style then whitespace); they now describe one combined invocation. Historical records are unchanged.
+- **F06 (AC-08):** comparative measurements were run (below).
 
-**Known limits:** comparative target measurements outstanding; intentional output differences (retired IDE0004/IDE0005 no longer applied; SDK ordering indents a closing `#endif`) are deliberate; no workbench aggregate or installed-package qualification was run per milestone scope.
+### Checks run
+
+- `eng/autoformat/validate.ps1`: 98 passed, 0 failed, 0 skipped, exit 0 (run once after the corrections).
+- `eng/hygiene/validate.ps1 -Project Core -Class M0010CapabilityTests`: 2 passed, exit 0 (re-run after the Hygiene text change).
+- `eng/hygiene/validate.ps1 -Project Cli -Category Unit`: 44 passed, exit 0 (re-run after the Hygiene text change).
+- Output equivalence of the correction: the corrected candidate's normalized output is byte-identical (same patch) to the reviewed revision `48f10bb` on yadg and on the Workbench.
+
+### Comparative measurements (F06)
+
+Method: disposable clones of yadg at `c3701b40c8c937f3136fb946dd92fa0fc46e31b7` and of this repository at `d10f24acd2177212848a8c58259734ee8aa76dd3`. Each tool is built from a clean archive (`38ed029` baseline, `e707350` candidate; `48f10bb` included as the reviewed revision). Per run: `init` (json), commit of the policy checkpoint, then one `normalize --output json --metrics <file outside the repository>` with default restore, under a 10-minute bound. No run reached the bound. Environment: Windows 11, 8 logical processors, CLI runtime .NET 11.0.0; SDK from `dotnet --version` in the target: 10.0.404 (yadg), 11.0.100 (Workbench). One run per configuration. Metrics come from the existing ExecutionScope/ObservedProcess report.
+
+**yadg** (43 selected files, 7 projects, 39 changed):
+
+| Measure | Baseline 38ed029 | Candidate e707350 | Reviewed 48f10bb |
+|---|---|---|---|
+| normalize wall (metrics root span) | 42.2 s (41.9 s) | 34.2 s (33.9 s) | 31.8 s (31.8 s) |
+| init | 7.9 s | 8.2 s | n/a |
+| processes launched (dotnet + git) | 13 | 12 | 12 |
+| SDK formatting | style 10.6 s + whitespace 9.0 s (2 launches) | sdk-combined 14.0 s (1 launch) | not extracted |
+| project acquisition | 7.6 s (policy.validate, 7 projects) | 7.7 s (assignment, 7 projects) | not extracted |
+| restore | 2.9 s (1 root) | 2.7 s (1 root) | not extracted |
+| modernize | 3.3 s | 1.6 s | not extracted |
+| final pass | 6.9 s | 5.9 s | not extracted |
+| in-process CPU (`currentProcess.cpuMs`) | 18.3 s | 33.9 s | 33.1 s |
+| output | 39 files, patch 1,451,745 bytes | identical patch to baseline | identical patch to candidate |
+| second normalize of its own output | 29 files changed | 29 files changed | not measured |
+
+**Workbench** (126 selected files, 13 projects, 4 batches, 122 changed):
+
+| Measure | Baseline 38ed029 | Candidate e707350 | Reviewed 48f10bb |
+|---|---|---|---|
+| normalize wall (metrics root span; reviewed revision by stopwatch) | 130.3 s (130.0 s) | 109.4 s (109.2 s) | 128.9 s |
+| init | 18.2 s | 18.3 s | n/a |
+| processes launched (dotnet + git) | 22 (13 dotnet) | 18 (9 dotnet) | not extracted |
+| SDK formatting (all batches) | style 74.7 s (4 launches) + whitespace 21.7 s (4 launches) = 96.4 s | sdk-combined 79.0 s (4 launches) | not extracted |
+| project acquisition | 17.8 s (policy.validate, 13 projects) | 17.7 s (assignment, 13 projects) | not extracted |
+| restore | 5.5 s (4 roots) | 5.4 s (4 roots) | not extracted |
+| modernize | 3.7 s | 1.2 s | not extracted |
+| final pass | 5.5 s | 6.1 s | not extracted |
+| output | 122 files changed | identical patch to 48f10bb | identical patch to candidate |
+| second normalize of its own output | 36 files changed | 45 files changed | not measured |
+
+Baseline and candidate Workbench outputs differ in 54 of 122 files. 31 of those differ only in `using` lines: the baseline removed unused usings (IDE0005), which is the intended retirement. The other 23 differ in layout; the sampled cases are object-initializer braces that the baseline expanded and the candidate keeps inline. I attribute these to the changed SDK ordering (whitespace before style within one invocation), but I did not classify every case.
+
+Observations: the candidate removes one dotnet process per batch on the Workbench (the separate style and whitespace invocations became one), and cuts about 17 s of SDK time there. Project acquisition is not reduced: the same projects are evaluated, moved from `policy.validate` to `assignment`. The yadg in-process CPU rose from 18 s to 34 s while wall time fell; I did not analyse this. The reviewed-revision Workbench run took 128.9 s against 109.4 s for the candidate on identical output, so single-run timing varies by at least about 15%. No timing claim is made beyond these single runs.
+
+### Blocker: repeat-run stability on real targets (AC-08)
+
+The milestone requires canonical output to be stable on repeat execution. It is not:
+
+- Workbench: a second `normalize` of the candidate's own committed output changes 45 of 126 files. The baseline changes 36.
+- yadg: a second `normalize` changes 29 files, for both the baseline and the candidate.
+- Example (Workbench candidate): `src/DotNetAiCodeHygiene.Core/GitCommandBoundary.cs` keeps `ProcessStartInfo start = new("powershell.exe") {` after the first run; the second run moves the brace onto its own line.
+- A minimal repro (a file with the same same-line initializer shape, outside the repository, `init` then two candidate `normalize` runs) is stable after the first pass. The trigger inside the Workbench has not been isolated.
+- This instability predates the consolidation: the reviewed revision and the baseline both show it. The consolidation did not introduce it and did not fix it. The candidate's count is higher on the Workbench (45 against 36).
+
+Options for planning (not decided here): (a) accept repeat-run instability as a documented pre-existing limitation and amend the criterion; (b) investigate the interaction between the SDK whitespace rules and the readability layout's object-initializer output, which requires changing the layout or the phase order, both out of scope under this milestone's contract (retain existing layout algorithms; no second SDK pass). I did not attempt either.
+
+### Remaining limitations
+
+- Single run per configuration for every measurement above; no repeats for timing.
+- Explicit-file runs (the AC-04 target scenario) were not measured on targets; the nearest-project behaviour is covered by tests only.
+- Format mode was not measured on the targets.
+- Raw metric reports and patches are kept in the session scratch directory, not in the repository.
+- The Workbench aggregate, installed-consumer qualification and release preparation were not run, per the milestone's scope.
+- No PR was merged and no remote experiment PR or package was created.
