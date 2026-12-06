@@ -12,9 +12,15 @@ internal sealed record BiomeWork(string Command, IReadOnlyList<string> Targets, 
     public string PhaseName => Command == "format" ? "biome-format" : "biome-check";
 }
 
+/// <summary>The tracked Biome candidates of the repository: the eligible tracked regular paths and the case-colliding names among them.</summary>
+internal sealed record BiomeInventory(IReadOnlyList<string> Paths, IReadOnlySet<string> Ambiguous);
+
+/// <summary>The prepared Biome work: validated targets, planned native argument batches. Nothing has been written.</summary>
+internal sealed record BiomePreparation(BiomeWork Work, IReadOnlyList<string[]> Batches);
+
 /// <summary>
-/// The concrete Biome pipeline: repository-tracked candidate inventory, preflight, bounded deterministic argument batches and the native
-/// invocation with truthful output verification. It owns no checkpoint of its own when it runs inside the shared coordinator.
+/// The concrete Biome pipeline: tracked-candidate inventory and selection, preparation (preflight and bounded argument batches), native
+/// invocation and truthful output verification. It owns no checkpoint and no Git finalization; the shared lifecycle provides both.
 /// </summary>
 internal static class BiomePipeline
 {
@@ -22,14 +28,17 @@ internal static class BiomePipeline
     internal const int CommandLineBound = 24000;
 
     private static readonly Regex ProcessedCount = new(@"\b(?:Formatted|Checked) (\d+) files?\b", RegexOptions.CultureInvariant);
+    private static readonly Regex AnsiStyling = new("\u001b\\[[0-9;?]*[ -/]*[@-~]", RegexOptions.CultureInvariant);
+    private static readonly Regex RecognizedSummary = new(@"^(?:(?:Checked|Formatted) \d+ files? in\b.*|Fixed \d+ files?\.?|No fixes applied\.?)$", RegexOptions.CultureInvariant);
+    private static readonly Regex Separator = new(@"^[\s━─═\-]+$", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Tracked regular entries only, from one `git ls-files -s -z` inventory: symbolic links, submodule gitlinks and other modes are never
-    /// selected. Entries must be eligible by extension and exclusion and must exist as files.
+    /// selected. Eligible candidates are sorted ordinally; case-colliding names that cannot be distinct Windows files are reported.
     /// </summary>
-    internal static IReadOnlyList<string> Inventory(ExecutionScope scope, string root)
+    internal static BiomeInventory Inventory(ExecutionScope scope, string root)
     {
-        string listing = RunGit(scope, root, "ls-files", "-s", "-z");
+        string listing = AutoformatGit.Git(scope, root, "ls-files", "-s", "-z");
         var candidates = new List<string>();
         foreach (string record in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -43,15 +52,66 @@ internal static class BiomePipeline
         }
 
         candidates.Sort(StringComparer.Ordinal);
+        // Names differing only by letter case are one Windows file; any selection containing one of them is refused rather than guessed.
+        var ambiguous = candidates.GroupBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Distinct(StringComparer.Ordinal).Count() > 1)
+            .SelectMany(group => group)
+            .ToHashSet(StringComparer.Ordinal);
         scope.AddCount("biomeCandidates", candidates.Count);
-        return candidates;
+        return new BiomeInventory(candidates, ambiguous);
     }
 
     /// <summary>
-    /// Preflight before any mutation: every selected target is an existing regular file within the native size bound, and the one
-    /// invocation's command line of each fixed mode is bounded (a single path that cannot fit is rejected here, not in a native call).
+    /// Selects the Biome targets: every eligible candidate for an implicit run, otherwise the candidates matching the explicit directories
+    /// (path-segment prefix, case-insensitive) and explicit files, in canonical Git spelling. Selections are deduplicated by exact spelling
+    /// and refused when they include a case-colliding name.
     /// </summary>
-    internal static void Preflight(string root, BiomeWork work)
+    internal static (IReadOnlyList<string> Targets, IReadOnlySet<string> ExplicitFiles) Select(BiomeInventory inventory, bool implicitRun,
+        IReadOnlyList<string> directories, IReadOnlyList<string> files, List<string> notices)
+    {
+        var targets = new List<string>();
+        var explicitFiles = new HashSet<string>(StringComparer.Ordinal);
+        if (implicitRun)
+        {
+            targets.AddRange(inventory.Paths);
+        }
+        else
+        {
+            foreach (string directory in directories)
+            {
+                string prefix = directory.Length == 0 ? string.Empty : directory + "/";
+                targets.AddRange(inventory.Paths.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            foreach (string file in files)
+            {
+                string[] matches = inventory.Paths.Where(path => path.Equals(file, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length == 0)
+                {
+                    notices.Add($"Skipped explicit file with no eligible Biome source: {file}");
+                    continue;
+                }
+
+                targets.AddRange(matches);
+                foreach (string match in matches) { explicitFiles.Add(match); }
+            }
+        }
+
+        string[] selected = targets.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        string[] ambiguous = selected.Where(inventory.Ambiguous.Contains).ToArray();
+        if (ambiguous.Length > 0)
+        {
+            throw new ProductException($"Tracked Biome paths differ only by letter case and cannot be distinct Windows files: {string.Join(", ", ambiguous.Take(10))}. The selection is refused before any change; rename one of them in Git and rerun.");
+        }
+
+        return (selected, explicitFiles);
+    }
+
+    /// <summary>
+    /// Preparation before any mutation: every selected target is an existing regular file within the native size bound, and the batches of
+    /// the fixed invocation are planned (a single path that cannot fit is rejected here, not in a native call).
+    /// </summary>
+    internal static BiomePreparation Prepare(string root, BiomeWork work)
     {
         foreach (string relative in work.Targets)
         {
@@ -64,8 +124,7 @@ internal static class BiomePipeline
             }
         }
 
-        // Batch planning validates the bound; an impossible single argument throws before any write.
-        _ = Batches(work, Path.Combine(root, BiomePolicy.ConfigFileName));
+        return new BiomePreparation(work, Batches(work, Path.Combine(root, BiomePolicy.ConfigFileName)));
     }
 
     /// <summary>Deterministic argument batches: ordinal relative order, each path as its own argument with a `./` prefix.</summary>
@@ -103,30 +162,35 @@ internal static class BiomePipeline
     }
 
     /// <summary>
-    /// Runs every batch in order against the snapshot, failing on the first failing or incompletely processed batch. Partial edits remain
-    /// inspectable; nothing is rolled back.
+    /// Runs every prepared batch in order, failing on the first failing or incompletely processed batch. Partial edits remain inspectable;
+    /// nothing is rolled back. Native diagnostics that remain after the recognized summary become notices, in batch order.
     /// </summary>
-    internal static void RunBatches(ExecutionScope parent, string root, BiomeWork work, IReadOnlyDictionary<string, byte[]> snapshot)
+    internal static void Execute(ExecutionScope parent, string root, BiomePreparation prep, IReadOnlyDictionary<string, byte[]> snapshot, List<string> notices)
     {
+        BiomeWork work = prep.Work;
         if (work.Targets.Count == 0) { return; }
-        string configPath = Path.Combine(root, BiomePolicy.ConfigFileName);
         using ExecutionScope phase = parent.Child("biome." + (work.Command == "format" ? "format" : "check"));
         phase.AddCount("batchFiles", work.Targets.Count);
-        IReadOnlyList<string[]> batches = Batches(work, configPath);
-        phase.AddCount("batches", batches.Count);
-        foreach (string[] arguments in batches)
+        phase.AddCount("batches", prep.Batches.Count);
+        for (int batch = 0; batch < prep.Batches.Count; batch++)
         {
-            string[] files = arguments.Where(argument => argument.StartsWith("./", StringComparison.Ordinal)).ToArray();
+            string[] arguments = prep.Batches[batch];
+            int expected = arguments.Count(argument => argument.StartsWith("./", StringComparison.Ordinal));
             (int exit, string output) = work.Runner is null
                 ? Invoke(phase, root, work.Tool.Executable, arguments)
                 : work.Runner(work.Tool.Executable, arguments);
-            string? failure = Verify(exit, output, files.Length);
+            string? failure = Verify(exit, output, expected);
             if (failure is not null)
             {
                 phase.Finish(ExecutionOutcome.Failed, exit);
                 string[] partial = snapshot.Where(entry => File.Exists(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar))) && !entry.Value.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar)))))
                     .Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray();
                 throw new ProductException($"Biome {work.Command} failed: {failure} Formatting is incomplete and edits remain inspectable. Inspect or recover these paths explicitly: {string.Join(", ", partial)}. {output.Trim()}");
+            }
+
+            foreach (string line in Diagnostics(output))
+            {
+                notices.Add($"{work.PhaseName} batch {batch + 1}: {line}");
             }
         }
 
@@ -154,6 +218,23 @@ internal static class BiomePipeline
         return processed == expectedFiles ? null : $"native Biome processed {processed} of {expectedFiles} selected files.";
     }
 
+    /// <summary>
+    /// The native output lines that remain after the recognized summary is removed: styling is stripped, blank lines and separator rules are
+    /// dropped, and every other line is retained in order (for example a warning). Nothing is parsed semantically.
+    /// </summary>
+    internal static IReadOnlyList<string> Diagnostics(string output)
+    {
+        var lines = new List<string>();
+        foreach (string raw in AnsiStyling.Replace(output, string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || RecognizedSummary.IsMatch(line) || Separator.IsMatch(line)) { continue; }
+            lines.Add(line);
+        }
+
+        return lines;
+    }
+
     private static (int ExitCode, string Output) Invoke(ExecutionScope parent, string root, string executable, string[] arguments)
     {
         // Direct absolute executable, no shell and no PATH lookup; the metric label is fixed and never a repository path.
@@ -161,23 +242,6 @@ internal static class BiomePipeline
         foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
         ObservedProcessResult result = ObservedProcess.Run(parent, "biome." + (arguments[0] == "format" ? "format" : "check"), start);
         return (result.ExitCode, result.StandardOutput + result.StandardError);
-    }
-
-    /// <summary>Git inspection for the checkpoint; a failing inspection throws, so it is never read as an empty result.</summary>
-    internal static string RunGit(ExecutionScope parent, string root, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
-        ObservedProcessResult result = ObservedProcess.Run(parent, "git." + arguments[0].Replace('-', '_'), start);
-        if (result.ExitCode != 0) { throw new EnvironmentException("Git inventory failed: " + result.StandardError.Trim()); }
-        return result.StandardOutput;
-    }
-
-    /// <summary>Git inspection where an absent result is meaningful (for example, HEAD in a repository without commits).</summary>
-    internal static string TryGit(ExecutionScope parent, string root, params string[] arguments)
-    {
-        try { return RunGit(parent, root, arguments); }
-        catch (EnvironmentException) { return ""; }
     }
 
     /// <summary>The worst-case Windows quoting estimate: twice the length plus a fixed allowance per argument.</summary>

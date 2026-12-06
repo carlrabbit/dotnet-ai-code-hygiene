@@ -73,15 +73,50 @@ public sealed class BiomeNativeInteropTests
             await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
             await Assert.That(Git(root, "diff", "--cached", "--name-only").Trim()).IsEqualTo("");
 
-            // The format mode keeps modernization candidates: only the native formatter ran.
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "normalized");
-            await File.WriteAllTextAsync(Path.Combine(root, "src", "format-only.ts"), "var kept = 1;\n");
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "format-only fixture");
-            RewriteResult formatted = AutoformatCoordinator.Run(root, "format", ["src/format-only.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            // The modernization candidates of src/modern.ts are really rewritten by normalize (native evidence, not configuration parsing).
+            string modern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
+            await Assert.That(modern).Contains("const ok = obj?.a;");
+            await Assert.That(modern).Contains("list: number[]");
+            await Assert.That(modern).Contains("import type { Foo2 } from \"./foo2\";");
+            await Assert.That(modern).Contains("import { alpha, zeta } from \"./named\";");
+            int bEffect = modern.IndexOf("import \"./b-effect\";", StringComparison.Ordinal), aEffect = modern.IndexOf("import \"./a-effect\";", StringComparison.Ordinal);
+            await Assert.That(bEffect).IsGreaterThan(-1);
+            await Assert.That(aEffect).IsGreaterThan(bEffect);
+            // Unused locals and imports are preserved: the policy never enables the unused-declaration rules.
+            await Assert.That(modern).Contains("const unusedLocal = 1;");
+            await Assert.That(modern).Contains("import { unusedImport } from \"./unused\";");
+
+            // Format-only runs the formatter alone: the same committed baseline keeps every modernization candidate.
+            Git(root, "reset", "--hard", "-q", head);
+            RewriteResult formatted = AutoformatCoordinator.Run(root, "format", ["src/modern.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
             await Assert.That(string.Join("|", formatted.ExecutedPhases)).IsEqualTo("biome-format");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "format-only.ts"))).Contains("var kept = 1;");
+            await Assert.That(formatted.SelectedRuleIds.Count).IsEqualTo(0);
+            string formattedModern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
+            await Assert.That(formattedModern).Contains("const ok = obj && obj.a;");
+            await Assert.That(formattedModern).Contains("list: Array<number>");
+            await Assert.That(formattedModern).Contains("import { Foo2 } from \"./foo2\";");
+            await Assert.That(formattedModern).Contains("import { zeta, alpha } from \"./named\";");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task NativeParseFailureFailsTheRunTruthfullyAndLeavesTheSourceUnchanged()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src"));
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "broken.ts"), "const = ;\n");
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "broken");
+            ProductException? error = null;
+            try { AutoformatCoordinator.Run(root, "normalize", ["src/broken.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
+            catch (ProductException observed) { error = observed; }
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("exited with code 1");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "broken.ts"))).IsEqualTo("const = ;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -148,6 +183,21 @@ public sealed class BiomeNativeInteropTests
               const maybe = obj?.a?.b;
               const val = (input as any);
               return [legacy, constant, maybe, val, bar] as const;
+            }
+
+            """);
+        // Modernization candidates the native policy really rewrites under normalize: optional chaining, a type-only import used
+        // in a type position, Array<T> shorthand, unsorted named specifiers, and side-effect imports whose order must remain.
+        File.WriteAllText(Path.Combine(root, "src", "modern.ts"), """
+            import { zeta, alpha } from "./named";
+            import "./b-effect";
+            import "./a-effect";
+            import { Foo2 } from "./foo2";
+            import { unusedImport } from "./unused";
+            export function pick(obj: { a?: number } | undefined, list: Array<number>, t: Foo2) {
+              const unusedLocal = 1;
+              const ok = obj && obj.a;
+              return [ok, list, t, zeta, alpha];
             }
 
             """);

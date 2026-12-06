@@ -1,7 +1,7 @@
 # Milestone — Opt-in Biome integration for standalone Autoformat
 
 **ID:** M0042-biome-integration
-**State:** ready for correction — A2 (PR #71, independent review found material defects)
+**State:** COMPLETE — A2 correction implemented on PR #71 (not merged; no release qualification). See the A2 completion note at the end; the A1-era note is retained as historical.
 **Type:** feature
 **Amendment:** A1 — planner readiness correction, 2026-12-06. Supersedes initial prose seed, executable alternatives, conditional language list and ambiguous selection. Seven original obligation IDs unchanged.
 **Amendment:** A2 — implementation correction and concrete shared-execution extraction, 2026-12-06; see A2 below.
@@ -185,3 +185,29 @@ Keep original IDs. AC-01 and AC-03 are accepted at reviewed revision; AC-02/04/0
 - Repeat-run idempotence is not a gate. A second mutating run in a dirty tree is refused by the clean-checkpoint rule, as designed.
 - Biome's complete formatter and linter behavior is not this project's test responsibility; the tests cover the fixed policy, selection, routing, checkpoint, verification and the matrix above.
 - The Biome phase does not run a type check or build, and makes no safety claim for the accepted unsafe rule fixes.
+
+## Completion note — A2 correction (2026-12-06)
+
+**Status: COMPLETE (A2 scope).** This note supersedes the historical note above where they differ. The historical note's evidence stands as recorded for A1; the statements below record the A2 corrections and the evidence collected for them.
+
+**Corrections delivered (findings F01–F08):**
+- A2.1 lifecycle: `AutoformatCoordinator` owns one standalone lifecycle for C#-only, Biome-only and mixed runs: one repository inventory, one snapshot, one checkpoint with a tracked baseline, a restore guard, the C# phases, then the Biome phases on the union, a per-language boundary proof after each, and one finalize. `CSharpPipeline` and `BiomePipeline` are phase providers, not dispatch wrappers. The legacy C#-only `RewriteEngine` facade keeps its previous public behavior, and the Hygiene adapter keeps its C#-only call without a clean checkpoint. Workload totals are the union, recorded once.
+- A2.2 paths: explicit paths are root-relative (this supersedes the A1 invocation-directory parenthetical); matching is case-insensitive with Git's canonical spelling; `src/app` does not match `Src/Application`; a leading-dash name is passed as `./<name>`; explicit symbolic links and junctions are refused, and folder candidates below a link are excluded with a notice; standalone discovery prunes `node_modules` while the legacy discovery is unchanged.
+- A2.3 diagnostics and rule identifiers: native diagnostics are surfaced as notices (clean summaries add none); reported rule identifiers and the organize-imports action are derived from the embedded canonical policy at runtime rather than a second hard-coded list.
+- A2.4 focused validation: `AutoformatLifecycleTests` covers the mixed ordering and union workload, single inventory walk, Biome-only and orphan-C# routing, boundary and restore mutation refusals before any native call, resolver failure and unadopted refusal leaving C# bytes and SDK calls untouched, dirty-checkpoint refusal, junction refusal and exclusion, Windows path matching, native diagnostics, derived rule identifiers, the zero-target result, and standalone versus legacy discovery. The native matrix (`BiomeNativeInteropTests`) reuses the existing fixture and adds the A2 format-only run and a native parse-failure test. The Hygiene adapter test confirms the legacy C#-only path never mutates an adopted Biome source.
+- A2.5 documentation: CLI help, README, the Autoformat skill, `docs/specs/REWRITES.md`, `docs/ARCHITECTURE.md` and `docs/ENGINEERING.md` now describe root-relative paths, mixed-mode ordering, the exact dependency install, `node_modules` pruning, the shared lifecycle and native diagnostics.
+
+**Corrected claim.** The A1 evidence said the native matrix proved array-type and optional-chain behavior that the fixture did not exercise. The A2 fixture now contains `obj?.a`, `Array<number>`, a type-only import, unsorted named specifiers, side-effect imports in source order and an unused import. Native runs confirm the optional-chain and `Array<number>` rewrites and sorted organize-imports output, and show that side-effect import order and unused imports are retained. This is the corrected evidence basis.
+
+**Verification (actual results).**
+- Build: `eng/autoformat/validate.ps1` builds the Autoformat test project with 0 errors.
+- `AutoformatLifecycleTests` focused run: 19 of 19 passed after the test fixes described below.
+- Full Autoformat aggregate with `AUTOFORMAT_BIOME_FIXTURE` set to the externally provisioned native fixture: 138 of 138 passed, 0 skipped. The native interop and parse-failure tests ran.
+- Hygiene unit category (`eng/hygiene/validate.ps1 -Category Unit`): Core 110 of 110 passed (includes the new adapter test); CLI 44 of 44 passed; exit 0.
+- Test-only fixes during this correction: the shared repository fixture ignores `bin/` and `obj/` as the existing fixtures do; cleanup clears read-only Git object attributes without following junctions; the junction test sets up its junction before any tracked file is removed, so the worktree is clean.
+
+**Remaining limitations.**
+- Native execution was verified on Windows x64 only; the arm64 resolver branch is unit-tested through the layout seam and was not executed.
+- The native tests need the externally provisioned fixture (`AUTOFORMAT_BIOME_FIXTURE`); they skip truthfully without it. This correction did not provision a workstation dependency.
+- The junction test depends on Windows `mklink /J` in the test environment and skips when no junction is created.
+- No release qualification was performed. The planner owns integration with `main`; this branch has not been merged.

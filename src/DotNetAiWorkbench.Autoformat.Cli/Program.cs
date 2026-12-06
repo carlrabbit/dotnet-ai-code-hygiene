@@ -19,8 +19,8 @@ root.Options.Add(buildInfo);
 var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
-    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting only.") : new Command("normalize", "Canonicalize C# source, then apply SDK whitespace and approved style fixes in one combined SDK pass, then apply the readability layout.");
-    var noRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting to C# sources and Biome formatting to Biome-supported sources (Biome only after init --biome).") : new Command("normalize", "Canonicalize C# source, then apply SDK whitespace and approved style fixes in one combined SDK pass, then the readability layout; Biome-supported sources (Biome only after init --biome) run after the C# phases under the fixed Biome policy.");
+    var noRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's implicit dependency restore for C# phases only; Biome has no restore step." };
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);
     command.Options.Add(output);
@@ -34,7 +34,7 @@ init.Options.Add(biomeInit);
 init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => parse.GetValue(biomeInit) ? InitializeBiome(parse.GetValue(output) ?? "text", invocation.Root) : Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
 root.Subcommands.Add(init);
 var defaultPaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
-var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's normal implicit dependency restore." };
+var defaultNoRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's implicit dependency restore for C# phases only; Biome has no restore step." };
 root.Arguments.Add(defaultPaths);
 root.Options.Add(defaultNoRestore);
 root.Options.Add(output);

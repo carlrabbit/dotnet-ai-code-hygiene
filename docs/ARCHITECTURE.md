@@ -22,6 +22,8 @@ Autoformat format/normalize
 -> explicit incomplete report on failure; agent-owned recovery
 ```
 
+Standalone mixed runs use one shared lifecycle owned by `AutoformatCoordinator`: a single snapshot, one checkpoint with a tracked baseline, the restore guard, the C# phases, then the Biome phases (`biome-format` or `biome-check` batches) on the union of selected files, a per-language boundary proof after each, and one finalize. `RewriteEngine` remains the legacy C#-only facade that Hygiene calls without a clean checkpoint.
+
 The GitHub repository name is historical; the root solution is the workbench monorepo. Autoformat is independently executable and has no reference to Hygiene profile, review, audit or index code. Transitional Hygiene delegates formatting to Autoformat and retains its semantic-review capabilities.
 
 The workbench solution is `DotNetAiWorkbench.slnx`; the historical GitHub repository name remains unchanged. `dotnet autoformat` owns its fixed mechanical policy and source transforms. `dotnet hygiene` delegates formatting to Autoformat and keeps its independent profile/lifecycle and semantic-review host. The Autoformat command session contains only target discovery, SDK project context, source syntax and Git checkpoint operations; it does not construct compilations or semantic-review facts.

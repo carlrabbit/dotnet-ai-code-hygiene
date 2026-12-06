@@ -25,17 +25,19 @@ public static class BiomePolicy
     /// <summary>The exact canonical root policy text written by explicit init (the embedded resource, byte for byte).</summary>
     public static string CanonicalText => canonical.Value;
 
-    /// <summary>The rule identifiers the policy selects (all warn, fix safe), in reporting order.</summary>
-    public static IReadOnlyList<string> SelectedRuleIds { get; } =
-    [
-        "biome.style.useConst", "biome.style.useImportType", "biome.style.useAsConstAssertion", "biome.style.noInferrableTypes",
-        "biome.style.useEnumInitializers", "biome.style.useTemplate", "biome.style.useExponentiationOperator", "biome.style.useNumberNamespace",
-        "biome.style.useShorthandAssign", "biome.style.useBlockStatements", "biome.style.useCollapsedIf", "biome.style.noUselessElse",
-        "biome.style.useArrayLiterals", "biome.style.useConsistentArrayType", "biome.complexity.useOptionalChain", "biome.suspicious.noVar"
-    ];
+    private static readonly Lazy<(IReadOnlyList<string> Rules, bool OrganizeImports)> derived = new(() => DeriveFromCanonical(CanonicalText));
 
-    /// <summary>The import-organization assist identifier, reported only when a JS/TS source is selected for normalization.</summary>
+    /// <summary>
+    /// The rule identifiers the embedded canonical policy enables, derived from its linter rule groups in declaration order. The embedded
+    /// configuration is the only authority: no second list of rule names exists in code.
+    /// </summary>
+    public static IReadOnlyList<string> SelectedRuleIds => derived.Value.Rules;
+
+    /// <summary>The import-organization assist identifier, reported only when the policy enables it and a JS/TS source is selected for normalization.</summary>
     public const string OrganizeImportsRuleId = "biome.assist.organizeImports";
+
+    /// <summary>Whether the embedded canonical policy enables import organization (its source action is on).</summary>
+    public static bool OrganizeImportsEnabled => derived.Value.OrganizeImports;
 
     /// <summary>The supported source extensions. Matching is case-insensitive; no other extension is inferred from a language name.</summary>
     public static IReadOnlyList<string> SupportedExtensions { get; } =
@@ -200,6 +202,34 @@ public static class BiomePolicy
             default:
                 return true;
         }
+    }
+
+    /// <summary>Reads the enabled rule identifiers (declaration order) and the organize-imports action from the canonical configuration.</summary>
+    private static (IReadOnlyList<string> Rules, bool OrganizeImports) DeriveFromCanonical(string text)
+    {
+        using JsonDocument document = JsonDocument.Parse(text);
+        JsonElement root = document.RootElement;
+        var rules = new List<string>();
+        foreach (JsonProperty group in root.GetProperty("linter").GetProperty("rules").EnumerateObject())
+        {
+            // Scalar members (the preset) are not rule groups.
+            if (group.Value.ValueKind != JsonValueKind.Object) { continue; }
+            foreach (JsonProperty rule in group.Value.EnumerateObject())
+            {
+                if (LevelEnabled(rule.Value)) { rules.Add($"biome.{group.Name}.{rule.Name}"); }
+            }
+        }
+
+        bool organize = root.GetProperty("assist").GetProperty("actions").GetProperty("source").TryGetProperty("organizeImports", out JsonElement action)
+            && LevelEnabled(action);
+        return (rules, organize);
+    }
+
+    /// <summary>A rule or action is enabled when its level (object form or scalar) is present and not "off".</summary>
+    private static bool LevelEnabled(JsonElement configuration)
+    {
+        JsonElement level = configuration.ValueKind == JsonValueKind.Object && configuration.TryGetProperty("level", out JsonElement value) ? value : configuration;
+        return level.ValueKind == JsonValueKind.String && level.GetString() is { } text && text != "off";
     }
 
     private static string LoadCanonical()

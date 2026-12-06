@@ -22,6 +22,8 @@ Use it when the user asks you to format or normalize C# source, or to establish 
 
 - `dotnet autoformat init` establishes or validates the managed `.editorconfig` policy block. It does not normalize source.
 - `dotnet autoformat init --biome` opts the repository root in to the fixed Biome policy by creating only `biome.json`. It never merges, migrates or overwrites an existing configuration: a different `biome.json`, a `biome.jsonc`, or both is refused with reconciliation instructions and no changes.
+- Biome-supported sources need the exact project-local dependency: `bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10`. Autoformat never downloads or uses a PATH, shim or Bun-provided Biome.
+- Explicit paths are relative to the repository root, whatever the invocation directory. Mixed C#/Biome selections run C# first and Biome second in one checkpoint. Standalone folder discovery skips `node_modules`.
 - `dotnet autoformat normalize [paths...]` canonicalizes C# syntax, applies SDK whitespace formatting together with the approved SDK style fixes in one combined SDK invocation, and then applies the readability layout. Running `dotnet autoformat [paths...]` with no subcommand does the same.
 - `dotnet autoformat format [paths...]` applies SDK whitespace formatting only.
 - Add `--no-restore` to skip the SDK formatter's implicit dependency restore, and `--output json` for a machine-readable report.
