@@ -1,0 +1,64 @@
+{
+  "sessionStart": {
+    "session_id": "codex-thread-1",
+    "transcript_path": "/example/.codex/sessions/transcript.jsonl",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "SessionStart",
+    "model": "example-model"
+  },
+  "preShell": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "git status --short" },
+    "tool_use_id": "codex-call-1"
+  },
+  "postShell": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": { "command": "git status --short" },
+    "tool_response": { "output": "SENTINEL-SHELL-OUTPUT" },
+    "tool_use_id": "codex-call-1"
+  },
+  "prePatch": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": { "command": "*** Begin Patch\n+SENTINEL-PATCH-TEXT\n*** End Patch" },
+    "tool_use_id": "codex-call-2"
+  },
+  "postPatch": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": { "command": "*** Begin Patch\n+SENTINEL-PATCH-TEXT\n*** End Patch" },
+    "tool_response": { "output": "Success" },
+    "tool_use_id": "codex-call-2"
+  },
+  "preCompact": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PreCompact",
+    "trigger": "manual"
+  },
+  "postCompact": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostCompact",
+    "trigger": "manual"
+  },
+  "postToolUseFailureUnsupported": {
+    "session_id": "codex-thread-1",
+    "cwd": "{{CWD}}",
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": { "command": "false" },
+    "tool_use_id": "codex-call-3",
+    "error": "SENTINEL-FAILURE-TEXT"
+  }
+}

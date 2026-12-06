@@ -82,12 +82,12 @@ var commandEnd = new Command("end", "Append a command result and correlate by ex
 }
 commandGroup.Subcommands.Add(commandStart); commandGroup.Subcommands.Add(commandEnd); root.Subcommands.Add(commandGroup);
 
-var operationGroup = new Command("operation", "Record agent-declared external or MCP operations.");
+var operationGroup = new Command("operation", "Record agent-declared operations (external, mcp, or another caller-selected kind).");
 foreach (string edge in new[] { "start", "end" })
 {
     var command = new Command(edge, edge == "start" ? "Append a declared operation start." : "Append a declared operation end; no operation ID is generated.");
     var session = Session(); var actor = Actor(); var repo = Repo();
-    var kind = Required("--kind", "external or mcp."); var name = Required("--name", "Caller-supplied operation name."); var label = Optional("--label", "Optional safe FIFO disambiguating label.");
+    var kind = Required("--kind", "Nonempty operation kind, such as external or mcp."); var name = Required("--name", "Caller-supplied operation name."); var label = Optional("--label", "Optional safe FIFO disambiguating label.");
     command.Options.Add(session); command.Options.Add(actor); command.Options.Add(repo); command.Options.Add(kind); command.Options.Add(name); command.Options.Add(label);
     Option<string?> status = Optional("--status", "Agent-reported operation outcome.");
     if (edge == "end")
@@ -117,6 +117,36 @@ foreach (string mode in new[] { "report", "export" })
     Handle(read, p => Task.FromResult(Render(mode, Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
     root.Subcommands.Add(read);
 }
+
+// Native hook ingestion: one documented payload on stdin, no stdout, never exit 2, never blocking. Deliberately bypasses the
+// metrics wrapper and the generic Catch so that no metrics are enabled implicitly and only exit 0 or 1 is returned.
+var ingest = new Command("ingest", "Record one native runtime hook payload from stdin. Used by registered hooks; not for manual recording.");
+foreach (string source in new[] { "claude", "codex" })
+{
+    var ingestSource = new Command(source, $"Read one {source} hook JSON payload from stdin. Prints nothing on success or skip; exits 1 with a sanitized message on malformed supported input.");
+    ingestSource.SetAction(_ => IngestHookPayload(source));
+    ingest.Subcommands.Add(ingestSource);
+}
+
+root.Subcommands.Add(ingest);
+
+var hookGroup = new Command("hooks", "Explicitly install, inspect or remove user-level AgentTrace hook registration for Claude Code or Codex.");
+foreach (string action in new[] { "install", "status", "uninstall" })
+{
+    var actionCommand = new Command(action, $"{char.ToUpperInvariant(action[0]) + action[1..]} the AgentTrace hook registration for a runtime.");
+    foreach (string runtime in new[] { "claude", "codex" })
+    {
+        var target = new Command(runtime, $"Target the {runtime} user-level hook configuration.");
+        var config = Optional("--config", "Absolute hook configuration file; overrides the default user location for disposable fixtures or non-default setups.");
+        target.Options.Add(config);
+        target.SetAction(parse => NativeHookRegistration.Run(action, runtime, parse.GetValue(config)));
+        actionCommand.Subcommands.Add(target);
+    }
+
+    hookGroup.Subcommands.Add(actionCommand);
+}
+
+root.Subcommands.Add(hookGroup);
 
 root.Subcommands.Add(AgentSkillCommand.Create(AgentSkillDefinition.FromEmbeddedResource(Assembly.GetExecutingAssembly(), "agenttrace.SKILL.md", "agenttrace", "dotnet-agenttrace"), metrics));
 return await root.Parse(args).InvokeAsync();
@@ -172,6 +202,40 @@ static string OperationName(ParseResult parse)
 }
 static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly())); return 0; }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
+
+static int IngestHookPayload(string source)
+{
+    string payload;
+    try
+    {
+        payload = Console.In.ReadToEnd();
+    }
+    catch (Exception ex) when (ex is IOException or InvalidOperationException)
+    {
+        payload = string.Empty;
+    }
+
+    try
+    {
+        NativeHookRecorder.Ingest(source, payload);
+        return 0;
+    }
+    catch (HookIngestException ex)
+    {
+        Console.Error.WriteLine($"AgentTrace ingest {source}: {ex.Message} Event not recorded.");
+        return 1;
+    }
+    catch (TraceException ex)
+    {
+        Console.Error.WriteLine($"AgentTrace ingest {source}: {ex.Message} Event not recorded.");
+        return 1;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"AgentTrace ingest {source}: recorder failure ({ex.GetType().Name}); event not recorded.");
+        return 1;
+    }
+}
 
 static Task<int> Catch(Func<Task<int>> action) => CatchAsync(action);
 static async Task<int> CatchAsync(Func<Task<int>> action)

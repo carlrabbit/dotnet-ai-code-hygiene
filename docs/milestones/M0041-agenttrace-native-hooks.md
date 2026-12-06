@@ -1,7 +1,7 @@
 # Milestone — AgentTrace native Claude Code and Codex hooks
 
 **ID:** M0041-agenttrace-native-hooks
-**State:** ready
+**State:** complete (deterministic scope delivered; field testing and release qualification deferred)
 **Type:** feature
 **Mode:** AI-executed; ordinary PR review, no formal human gate.
 **Planning baseline:** main at `b76e06741ae51600762b1c1edf483d4fcf94f72a`; Agentic Project Guides 1.2.0, base + cli-tool. Independent of M0040 / PR #69; preserve both milestone index entries on integration.
@@ -78,6 +78,38 @@ Use existing `eng/agenttrace/validate.ps1` with class selectors during work, onc
 
 Planner-authored direction in this milestone supersedes M0039 manual-only restriction for this capability. Update active AgentTrace skill, CLI help, README, relevant specs/architecture/engineering and provider extension to distinguish automatic vs manual recording. Bump provider extension to 0.2.0; consumers opt in explicitly, no retroactive obligation or automatic update. For configured hook mode planner supplies session/actor launch context when practical, otherwise runtime fallback, no manual per-command wrapping or duplicate lifecycle calls; manual mode retains direct recording and final report inspection, with gaps truthful and nonblocking. Operators configure hooks explicitly, approve runtime trust normally, and can remove them. Document default fingerprint-only policy and explicit full-command opt-in, adoption/ignore requirement, supported mapping and field-test instructions. No product repository integration scripts. Workbench itself has no registered extension; no tracing operations imposed on this milestone.
 
-## Completion note (filled after implementation)
+## Completion note
 
-Record delivered outcomes, actual deterministic checks, deferred field verification and limitations; reconcile all effective ledger IDs before COMPLETE.
+**Outcome:** COMPLETE for the deterministic scope. All seven ledger obligations (AC-01 to AC-06, DOC-01) are reconciled as complete in `.execution/M0041-agenttrace-native-hooks.md`. Delivered on PR #70 (`planning/m0041-agenttrace-native-hooks`); not merged.
+
+**Delivered functionality**
+
+- Event model: additive optional `source` (absent means manual; `claude`/`codex` for hook observations) and `invocationId` in the existing schema 1 record. Operation kinds accept any nonempty caller-selected name; `external` and `mcp` remain valid. Manual fingerprint, actor and label pairing is unchanged. Hook pairs correlate by exact native invocation within the logical session and event family and never match manual events. A missing native ID stays unpaired and visible. Compaction, which has no tool ID, pairs first in, first out by actor, kind and name inside the native-session scope.
+- Ingestion: `agenttrace ingest claude|codex` reads one documented payload from stdin, prints nothing on success or skip, exits 0 on success or skip, exits 1 with a sanitized stderr message on malformed supported input or recorder failure, and never exits 2 or emits decisions. Claude registers SessionStart, SessionEnd, SubagentStart, SubagentStop, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact and PostCompact. Codex registers the same set without PostToolUseFailure. Shell commands are Bash (both runtimes) and PowerShell (Claude) with a string `tool_input.command`; Read maps to file-read, Edit, Write and MultiEdit to file-edit, `apply_patch` to file-patch, `mcp__` names to mcp, and everything else to tool. Claude success is `complete`, Claude failure is `failed` or `interrupted` from `is_interrupt`, and Codex PostToolUse is `observed-result`. Exit codes are always null, and durations are never taken from payloads.
+- Routing and policy: the nearest Git root (`.git` directory or worktree file) of the payload `cwd` is used for each callback. A repository is adopted by a valid root `.agenttrace.json` or a root `.gitignore` entry covering `.agenttrace/`. Session and actor come from inherited `AGENTTRACE_SESSION` and `AGENTTRACE_ACTOR`, otherwise `<runtime>:<native session>` (with the native agent ID appended for subagents). Commands are fingerprint-only with `Sensitive=true` unless `AGENTTRACE_CAPTURE_COMMANDS=1`, and then only command starts carry text. Tool responses, errors, prompts, file contents, patch text, transcript paths and raw payloads are never persisted.
+- Registration: `agenttrace hooks install|status|uninstall claude|codex [--config <absolute file>]`. Defaults are `CLAUDE_CONFIG_DIR\settings.json` (or `~\.claude\settings.json`) and `CODEX_HOME\hooks.json` (or `~\.codex\hooks.json`). Only exact dedicated groups are owned: no matcher, one `command` handler, `agenttrace ingest <runtime>`, timeout 5. Install is idempotent and leaves a satisfied file byte-identical. Customized or duplicate handlers, invalid JSON and unexpected `hooks` shapes are reported as conflicts and never written. Writes use a same-directory temporary file and atomic replacement. Status reports `complete`, `partial`, `absent` or `conflict` and states that it does not verify trust or live execution.
+- Reporting: hook-observed and agent-reported activity are labeled in matched commands, operations and the timeline. A source summary and hook-specific duration and trust notes appear only when hook events exist, so manual-only reports keep their historical wording.
+- Documentation: embedded `SKILL.md` (hook-first with manual fallback), CLI help, README "Hook-first recording" operator procedure with field-test steps, ARCHITECTURE and ENGINEERING paragraphs, PROJECT-GUIDANCE status, and provider planning extension bumped to 0.2.0. The README registration example and `eng/validate-readme.ps1` were moved to 0.2.0 together. Milestone index updated.
+
+**Validation (actual results, all on the workstation)**
+
+- Preflight, before changes: `eng/agenttrace/validate.ps1 -Class EventRecorderTests -Method ModelProjectionUsesExactFingerprintAndKeepsUnmatchedEnd`: 1 passed.
+- `eng/agenttrace/validate.ps1 -Class NativeHookTests`: 10 passed (documented-payload mappings, exact pairing, capture and secret absence, routing and adoption, malformed and unsupported input, mixed manual/hook pairing, registration idempotence and ownership, conflicts and invalid shapes, default location environment).
+- `eng/agenttrace/validate.ps1 -Class EventRecorderTests`: 17 passed (manual regression across JSONL and SQLite).
+- `eng/agenttrace/validate.ps1` (complete AgentTrace suite, run once near completion): 27 passed, 0 failed.
+- `eng/agentskills/validate.ps1`: 36 passed (embedded skill text changed).
+- `eng/validate-readme.ps1`: passed.
+
+**Known coverage and outcome limitations**
+
+- Codex contracts come from the vendor page at `developers.openai.com/codex/hooks`, which redirects to a non-preapproved mirror; parts of that mirror are model-summarized and were not verified verbatim. Codex hook events, the `hooks.json` shape, `tool_use_id`, and `tool_input.command` for Bash are taken from the mirror and the milestone. The shape of a Codex `tool_response` and any native exit code are not documented, so they are not used.
+- Claude Code payloads were checked against the vendor hook reference. The Bash `tool_response` contract has no documented exit-code field, so no exit code is recorded. The PowerShell command field is assumed to be `tool_input.command`, as the milestone states.
+- Hook observation is not complete process monitoring. Background returns, missing terminal hooks, cancellations before a hook fires, input rewrites and runtime repository switches are visible as unmatched or unattributed activity, not repaired.
+- `duration_ms` in payloads is not used; durations are hook callback timestamp differences.
+- Uninstall removes only exact owned groups and leaves emptied event arrays and the `hooks` object in place, since the tool cannot tell which containers pre-existed.
+- Adoption, which adds `.agenttrace/` to a repository `.gitignore` or writes `.agenttrace.json`, is a manual operator step; no command performs it.
+
+**Deferred (not milestone blockers)**
+
+- Real runtime verification: installing and trusting hooks in an actual Claude Code or Codex session, runtime dispatch and trust behavior, and the operator field test documented in the README. Runtime behavior was not simulated or claimed here.
+- Release qualification: `eng/release/qualify-agenttrace.ps1` and installed-package verification were not updated or run for the hook commands, as the milestone excludes release preparation.

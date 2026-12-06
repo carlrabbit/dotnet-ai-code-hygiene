@@ -1,0 +1,217 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace DotNetAiWorkbench.AgentTrace;
+
+/// <summary>Malformed supported input or a recorder failure. The CLI reports it on stderr and exits 1; it never blocks the runtime.</summary>
+internal sealed class HookIngestException(string message) : Exception(message);
+
+/// <summary>Documented native hook vocabulary shared by the Claude Code and Codex registrations.</summary>
+internal static class NativeHooks
+{
+    public const string Claude = "claude";
+    public const string Codex = "codex";
+    public const string SessionVariable = "AGENTTRACE_SESSION";
+    public const string ActorVariable = "AGENTTRACE_ACTOR";
+    public const string CaptureVariable = "AGENTTRACE_CAPTURE_COMMANDS";
+    public const int HookTimeoutSeconds = 5;
+
+    private static readonly string[] SharedEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
+
+    public static bool IsSupported(string source) => source is Claude or Codex;
+
+    /// <summary>Events registered for a runtime. PostToolUseFailure is a documented Claude Code event only.</summary>
+    public static IReadOnlyList<string> Events(string source) => source == Claude ? [.. SharedEvents, "PostToolUseFailure"] : SharedEvents;
+
+    public static string Command(string source) => "agenttrace ingest " + source;
+}
+
+/// <summary>Turns one documented native hook payload into at most one normalized AgentTrace event.</summary>
+internal static class NativeHookRecorder
+{
+    private static readonly string[] IgnoredIdentities = [".agenttrace/", "/.agenttrace/", ".agenttrace/sessions/", "/.agenttrace/sessions/", "**/.agenttrace/"];
+
+    /// <summary>Returns true when an event was appended; false for a quiet skip (unsupported event name, no repository, or unadopted repository).</summary>
+    public static bool Ingest(string source, string payloadText)
+    {
+        JsonObject payload = ParsePayload(payloadText);
+        string eventName = RequiredString(payload, "hook_event_name");
+        if (!NativeHooks.Events(source).Contains(eventName, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        string nativeSession = RequiredString(payload, "session_id");
+        string cwd = RequiredString(payload, "cwd");
+        if (!Path.IsPathFullyQualified(cwd))
+        {
+            throw new HookIngestException("payload field 'cwd' must be an absolute path.");
+        }
+
+        string? agentId = OptionalString(payload, "agent_id");
+        string? root = FindGitRoot(cwd);
+        if (root is null || !IsAdopted(root))
+        {
+            return false;
+        }
+
+        string session = NonEmptyVariable(NativeHooks.SessionVariable) ?? $"{source}:{nativeSession}";
+        string actor = NonEmptyVariable(NativeHooks.ActorVariable) ?? (agentId is null ? $"{source}:{nativeSession}" : $"{source}:{nativeSession}:{agentId}");
+        bool capture = Environment.GetEnvironmentVariable(NativeHooks.CaptureVariable) == "1";
+
+        TraceEvent? item = Translate(source, eventName, payload, nativeSession, agentId, session, actor, capture);
+        if (item is null)
+        {
+            return false;
+        }
+
+        new TraceService(root).RecordHookEvent(item);
+        return true;
+    }
+
+    private static TraceEvent? Translate(string source, string eventName, JsonObject payload, string nativeSession, string? agentId, string session, string actor, bool capture)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        TraceEvent Base(string type) => new() { Session = session, Actor = actor, Type = type, TimestampUtc = now, Source = source };
+
+        switch (eventName)
+        {
+            case "SessionStart":
+            case "SubagentStart":
+                return Base("start");
+            case "SessionEnd":
+            case "SubagentStop":
+                return Base("stop");
+            case "PreCompact":
+                return Base("operation-start") with { Kind = "compaction", Name = "context", InvocationId = Scope(nativeSession, agentId) };
+            case "PostCompact":
+                return Base("operation-end") with { Kind = "compaction", Name = "context", InvocationId = Scope(nativeSession, agentId), Status = "complete" };
+            case "PreToolUse":
+            case "PostToolUse":
+            case "PostToolUseFailure":
+                break;
+            default:
+                return null;
+        }
+
+        string toolName = RequiredString(payload, "tool_name");
+        string? toolUseId = OptionalString(payload, "tool_use_id");
+        string? invocation = toolUseId is null ? null : Invocation(nativeSession, agentId, toolUseId);
+        string? command = ShellCommand(source, toolName, payload["tool_input"] as JsonObject);
+
+        if (eventName == "PreToolUse")
+        {
+            return command is null
+                ? Base("operation-start") with { Kind = OperationKind(toolName), Name = toolName, InvocationId = invocation }
+                : Base("command-start") with { InvocationId = invocation, CommandText = capture ? command : null, CommandFingerprint = CommandFingerprint.Compute(command), Sensitive = !capture };
+        }
+
+        // Claude PostToolUse reports observed completion; Codex PostToolUse reports that a result arrived. Failures carry an interrupt flag.
+        string status = eventName == "PostToolUseFailure"
+            ? (IsTrue(payload, "is_interrupt") ? "interrupted" : "failed")
+            : (source == NativeHooks.Claude ? "complete" : "observed-result");
+
+        return command is null
+            ? Base("operation-end") with { Kind = OperationKind(toolName), Name = toolName, InvocationId = invocation, Status = status }
+            : Base("command-end") with { InvocationId = invocation, CommandFingerprint = CommandFingerprint.Compute(command), Sensitive = !capture, Status = status };
+    }
+
+    /// <summary>Shell text is taken only from a string tool_input.command of a shell tool; anything else is a generic tool operation.</summary>
+    private static string? ShellCommand(string source, string toolName, JsonObject? toolInput)
+    {
+        bool shell = toolName == "Bash" || (source == NativeHooks.Claude && toolName == "PowerShell");
+        if (!shell || toolInput is null)
+        {
+            return null;
+        }
+
+        string? text = OptionalRaw(toolInput, "command");
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static string OperationKind(string toolName) => toolName switch
+    {
+        "Read" => "file-read",
+        "Edit" or "Write" or "MultiEdit" => "file-edit",
+        "apply_patch" => "file-patch",
+        _ when toolName.StartsWith("mcp__", StringComparison.Ordinal) => "mcp",
+        _ => "tool"
+    };
+
+    private static string Invocation(string nativeSession, string? agentId, string toolUseId)
+        => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "", toolUseId });
+
+    private static string Scope(string nativeSession, string? agentId)
+        => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "" });
+
+    private static JsonObject ParsePayload(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text) as JsonObject ?? throw new HookIngestException("payload must be one JSON object on stdin.");
+        }
+        catch (JsonException)
+        {
+            throw new HookIngestException("payload is not valid JSON.");
+        }
+    }
+
+    private static string RequiredString(JsonObject payload, string name)
+        => OptionalString(payload, name) ?? throw new HookIngestException($"payload field '{name}' is missing or is not a nonempty string.");
+
+    private static string? OptionalString(JsonObject payload, string name)
+    {
+        string? text = OptionalRaw(payload, name);
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
+    private static string? OptionalRaw(JsonObject payload, string name)
+        => payload.TryGetPropertyValue(name, out JsonNode? node) && node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+
+    private static bool IsTrue(JsonObject payload, string name)
+        => payload.TryGetPropertyValue(name, out JsonNode? node) && node is JsonValue value && value.TryGetValue(out bool flag) && flag;
+
+    private static string? NonEmptyVariable(string name)
+    {
+        string? value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    /// <summary>Nearest ancestor of the payload cwd holding a .git directory or worktree .git file; the recorder's own directory is never consulted.</summary>
+    private static string? FindGitRoot(string cwd)
+    {
+        DirectoryInfo? directory = new(cwd);
+        while (directory is not null)
+        {
+            if (Directory.Exists(Path.Combine(directory.FullName, ".git")) || File.Exists(Path.Combine(directory.FullName, ".git")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
+    }
+
+    /// <summary>A repository is adopted by a valid root .agenttrace.json or a root .gitignore entry that covers the default store.</summary>
+    private static bool IsAdopted(string root)
+    {
+        if (File.Exists(Path.Combine(root, ".agenttrace.json")))
+        {
+            try
+            {
+                TraceRepository.Resolve(root);
+            }
+            catch (TraceException ex)
+            {
+                throw new HookIngestException(ex.Message);
+            }
+
+            return true;
+        }
+
+        string ignore = Path.Combine(root, ".gitignore");
+        return File.Exists(ignore) && File.ReadLines(ignore).Any(line => IgnoredIdentities.Contains(line.Trim(), StringComparer.Ordinal));
+    }
+}

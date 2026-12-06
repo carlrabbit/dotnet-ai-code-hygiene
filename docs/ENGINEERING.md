@@ -296,7 +296,9 @@ Framework-dependent Release SDK publish produces a complete immutable three-tool
 
 For M0039, update the existing disposable deployment smoke to verify default/dev selection, absent dev behaviour, independent channel pointers, protocol incompatibility and actual PATH resolution across the three products. See the milestone for the precise bounded check. Preserve prior evidence of forwarding, output protection, metrics and updater removal; no repeated release qualification, stress or unrelated consumer tests. Launcher selection errors remain exit 70 and stderr only. No actual user installation changes in milestone acceptance.
 
-Planner instructions are in the [provider planning extension](planning-extension/EXTENSION.md); the agent's tool usage is in its existing embedded skill. Routine AgentTrace calls are execution operations, not a request to create instrumentation or wrapper code.
+Planner instructions are in the [provider planning extension](planning-extension/EXTENSION.md); the agent's tool usage is in its existing embedded skill. Routine AgentTrace calls are execution operations, not a request to create instrumentation or wrapper code. Where the operator has installed the native hooks (M0041), shell and tool activity is recorded by the runtime and must not be repeated manually; manual recording remains for other runtimes.
+
+Native hook validation (M0041) is deterministic: `tests/DotNetAiWorkbench.AgentTrace.Tests/NativeHookTests.cs` drives the actual CLI over stdin with sanitized documented payloads from `Fixtures/*-hook-payloads.json`, in disposable Git repositories and disposable configuration files. It launches no Claude Code or Codex runtime, invokes no model and reads no operator configuration. Runtime trust, real hook dispatch and real-session behaviour are field-test items, not simulated claims.
 
 ## M0035 unified workbench release
 

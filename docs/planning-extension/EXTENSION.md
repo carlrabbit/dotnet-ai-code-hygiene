@@ -1,7 +1,7 @@
 # Planning Extension — .NET AI Workbench
 
 ID: `dotnet-ai-workbench`
-Version: `0.1.0`
+Version: `0.2.0`
 Provenance: provider-authored canonical template, carlrabbit/dotnet-ai-code-hygiene, docs/planning-extension/EXTENSION.md. At adoption record the exact provider commit and any local modifications in the consuming copy. Do not fetch mutable upstream text during ordinary planning.
 
 ## Applicability
@@ -16,9 +16,11 @@ Adopt explicitly in a consuming project using Agentic Project Guides 1.2.0 or a 
 
 ## AgentTrace: direct session operations, not a deliverable
 
+**Recording mode (0.2.0).** Prefer hook-first recording for runtimes that have native AgentTrace hooks (Claude Code and Codex). When the operator has explicitly installed the hooks (`agenttrace hooks install claude|codex`) and the runtime trusts them (`agenttrace hooks status claude|codex` reports `complete`; runtime trust and live execution are not verified by status), shell commands and declared tool operations are recorded automatically at native hook boundaries. In that mode do not issue the manual command or operation calls below for those actions, because they would duplicate the observations. Session and actor keys, session start and stop annotations, and the manual pause/resume and mark calls still apply. Hook-first recording is opt-in per consumer project; accepted milestones are not updated retroactively. For any runtime without hooks, or with hooks not installed, the manual procedure below remains the operative method and is not a failure.
+
 For each applicable implementation/correction session, give the implementer a concrete session key (normally milestone ID or PR number) and actor key (unique among concurrent agents). Reuse the session key across related corrections; keep the same actor for a resumed session, give a separate concurrent/detached execution its own actor. Select the target repository for the trace; invoke from that repository or supply `--repo <actual repository path>` when elsewhere.
 
-Use the existing `dotnet-agenttrace` skill. At session entry, before ordinary implementation activity after obtaining the handoff and any necessary preflight, call `agenttrace start --session <key> --actor <actor>`; on resuming a paused session call `agenttrace resume --session <key> --actor <actor>` instead. For each actual development shell command (including validation, Git and formatter calls), invoke the recorder directly before and after the command:
+Use the existing `dotnet-agenttrace` skill. At session entry, before ordinary implementation activity after obtaining the handoff and any necessary preflight, call `agenttrace start --session <key> --actor <actor>`; on resuming a paused session call `agenttrace resume --session <key> --actor <actor>` instead. In manual mode only, for each actual development shell command (including validation, Git and formatter calls), invoke the recorder directly before and after the command:
 
 ```powershell
 agenttrace command start --session M0040-example --actor implementer-a --command "git status --short"
@@ -43,3 +45,5 @@ Hygiene is not a mandatory finishing gate for every milestone. Use the existing 
 ## Handoff example
 
 For an adopted project with AgentTrace and Autoformat, the durable milestone and generated prompt state: "Use AgentTrace directly during this session according to the existing dotnet-agenttrace skill. Session M0040-example, actor implementer-a. Start before implementation, record actual development commands and their outcomes; do not trace recorder calls. Stop on completion or blockage; pause if interrupted. Logging failure: report once and continue authorized work. This is an execution operation, not a product deliverable. For the authorized changed C# files, commit a clean checkpoint on this work branch, run dotnet autoformat normalize with those explicit paths, inspect changes, then run the declared final checks. Use the installed default workbench." Replace example identifiers and scopes with the actual resolved assignment. If no C# changes apply, omit the formatting instruction.
+
+Hook-first variant (0.2.0): when the project's resolved assignment uses hook-first recording for the runtime, replace the command-recording sentences with: "AgentTrace hooks record shell and tool activity for this runtime automatically; do not repeat those actions with manual command or operation calls. Use the session key M0040-example and the inherited actor. Record a session stop with the actual outcome when completed or blocked." Launch the runtime with `AGENTTRACE_SESSION` and `AGENTTRACE_ACTOR` set to the resolved keys, following the operator procedure in the workbench README. Keep the formatting and final-check instructions unchanged.
