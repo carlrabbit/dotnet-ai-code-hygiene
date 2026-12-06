@@ -464,7 +464,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
                 profile = new { id = "dotnet-11", version = 3 },
                 changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
                 preHygieneFormatting = preFormat,
-                postHygieneFormatting = new { policy = "batched dotnet format style allowlist followed by whitespace formatting", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal), idempotenceCheck = "available by rerunning dotnet hygiene" },
+                postHygieneFormatting = new { policy = "one batched combined dotnet format invocation: SDK whitespace with the style allowlist", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal), idempotenceCheck = "available by rerunning dotnet hygiene" },
                 remainingProfileFindings = profile.Findings,
                 reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'),
                 reportSha256 = FileSha256(reportPath)
@@ -763,7 +763,7 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             policySnapshotSha256 = policySnapshot,
             changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
             preHygieneFormatting = preFormat,
-            postHygieneFormatting = new { policy = "batched dotnet format style allowlist followed by whitespace formatting", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal) },
+            postHygieneFormatting = new { policy = "one batched combined dotnet format invocation: SDK whitespace with the style allowlist", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal) },
             remainingProfileFindings = profile.Findings,
             validation = new { profileFindingCount = profile.FindingCount, normalizedChangedCount = normalized.ChangedCount, formatterChangedCount = formatted.ChangedCount },
             approval = new { required = true, accepted = false, instruction = status == "incomplete" ? "Resolve all validation failures; this baseline cannot be accepted." : "An authorized external approver must inspect the baseline and explicitly record acceptance." }

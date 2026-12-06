@@ -9,10 +9,15 @@ public static class AutoformatPolicy
 {
     public const string StartMarker = "# autoformat profile:begin";
     public const string EndMarker = "# autoformat profile:end";
-    public static IReadOnlyList<string> ApprovedDiagnostics { get; } = new[] { "IDE0005", "IDE0011", "IDE0036", "IDE0040", "IDE0090", "IDE0034", "IDE0004", "IDE0037" };
 
-    /// <summary>The fixed options written by the first policy revision. Its exact block is upgraded in place.</summary>
-    private static readonly (string Key, string Value)[] RevisionOneOptions =
+    /// <summary>The SDK style diagnostics applied by normalize. IDE0004 and IDE0005 are retired and never selected.</summary>
+    public static IReadOnlyList<string> ApprovedDiagnostics => AutoformatPortfolio.SdkDiagnosticIds;
+
+    /// <summary>
+    /// The original revision of the managed block, including the two severities retired by M0040 (IDE0005 and IDE0004).
+    /// It is recognized only so that existing blocks can be migrated; it is never written again.
+    /// </summary>
+    private static readonly (string Key, string Value)[] OriginalRevisionOptions =
     [
         ("indent_style", "space"), ("indent_size", "4"), ("dotnet_sort_system_directives_first", "true"),
         ("dotnet_separate_import_directive_groups", "false"), ("csharp_prefer_braces", "true"),
@@ -26,12 +31,24 @@ public static class AutoformatPolicy
         ("dotnet_diagnostic.IDE0037.severity", "warning"), ("dotnet_diagnostic.IDE0090.severity", "warning")
     ];
 
-    /// <summary>The complete current fixed policy. Layout settings make SDK expansion of compact statements, blocks and anonymous members deterministic.</summary>
-    public static IReadOnlyList<(string Key, string Value)> MechanicalOptions { get; } = RevisionOneOptions.Concat(
+    /// <summary>The layout keys added by the M0034 revision.</summary>
+    private static readonly (string Key, string Value)[] LayoutOptions =
     [
         ("csharp_preserve_single_line_statements", "false"), ("csharp_preserve_single_line_blocks", "false"),
         ("csharp_new_line_before_members_in_anonymous_types", "true")
-    ]).ToArray();
+    ];
+
+    /// <summary>The M0034 expanded revision: the original revision plus the layout keys. Also recognized for migration only.</summary>
+    private static readonly (string Key, string Value)[] ExpandedRevisionOptions = OriginalRevisionOptions.Concat(LayoutOptions).ToArray();
+
+    /// <summary>The owned severities retired by M0040. They are removed from a historical block during migration only.</summary>
+    private static readonly string[] RetiredKeys = ["dotnet_diagnostic.IDE0005.severity", "dotnet_diagnostic.IDE0004.severity"];
+
+    /// <summary>The complete current fixed policy: the original revision without the retired severities, plus the layout keys.</summary>
+    public static IReadOnlyList<(string Key, string Value)> MechanicalOptions { get; } = OriginalRevisionOptions
+        .Where(option => !RetiredKeys.Contains(option.Key, StringComparer.Ordinal))
+        .Concat(LayoutOptions)
+        .ToArray();
 
     /// <summary>The outcome of establishing the managed policy block.</summary>
     public enum PolicyInitialization
@@ -40,7 +57,7 @@ public static class AutoformatPolicy
         Ready,
         /// <summary>No managed block existed; the current block was appended.</summary>
         Created,
-        /// <summary>The exact previous managed block was extended with the missing fixed keys.</summary>
+        /// <summary>A recognized historical managed block was migrated to the current fixed settings.</summary>
         Upgraded
     }
 
@@ -57,7 +74,7 @@ public static class AutoformatPolicy
 
     public static bool EnsureInitialized(string root, Action? beforeReplace) => Initialize(root, beforeReplace) != PolicyInitialization.Ready;
 
-    /// <summary>Creates, upgrades or validates the managed block with one project-aware effective-policy evaluation of the prospective content.</summary>
+    /// <summary>Creates, migrates or validates the managed block with one project-aware effective-policy evaluation of the prospective content.</summary>
     public static PolicyInitialization Initialize(string root, Action? beforeReplace = null)
     {
         root = Path.GetFullPath(root);
@@ -82,18 +99,19 @@ public static class AutoformatPolicy
             switch (ClassifyManagedBlock(block))
             {
                 case ManagedBlockState.Current:
-                    ValidateEffectiveMechanicalSettings(root, null);
+                    ValidateEffectiveMechanicalSettings(root, null, null);
                     return PolicyInitialization.Ready;
-                case ManagedBlockState.Previous:
+                case ManagedBlockState.Historical:
                     break;
                 default:
-                    throw new ProductException("Unsupported managed Autoformat policy block: it is neither the exact current nor the exact previous fixed block, so its owned keys are ambiguous. Repair .editorconfig manually or remove the block before initialization.");
+                    throw new ProductException("Unsupported managed Autoformat policy block: it is neither the exact current nor a recognized previous fixed block, so its owned keys are ambiguous. Repair .editorconfig manually or remove the block before initialization.");
             }
 
-            // Keep the block's existing lines and order; append only the owned keys that the previous revision lacked.
-            List<string> lines = block.Split('\n').ToList();
+            // Migration keeps the block's existing lines and order. It removes only the two owned severities retired by M0040
+            // and appends only the current owned keys that the historical revision lacks.
+            List<string> lines = block.Split('\n').Where(line => !IsRetiredLine(line)).ToList();
             int closing = lines.Count - 1;
-            foreach ((string key, string value) in MechanicalOptions.Skip(RevisionOneOptions.Length))
+            foreach ((string key, string value) in MechanicalOptions.Where(option => !lines.Any(line => LineKey(line) == option.Key)))
             {
                 lines.Insert(closing++, key + " = " + value);
             }
@@ -148,10 +166,39 @@ public static class AutoformatPolicy
         return outcome;
     }
 
+    /// <summary>
+    /// Standalone format and normalize require the exact current managed block and never migrate it implicitly. A recognized
+    /// historical block, a missing block and an unsupported block each produce an actionable message.
+    /// </summary>
+    public static void RequireCurrentManagedBlock(string root)
+    {
+        string path = Path.Combine(Path.GetFullPath(root), ".editorconfig");
+        string text = File.Exists(path) ? File.ReadAllText(path) : "";
+        int start = text.IndexOf(StartMarker, StringComparison.Ordinal), end = text.IndexOf(EndMarker, StringComparison.Ordinal);
+        if (start < 0 || end < start)
+        {
+            throw new ProductException("No supported SDK formatting policy is initialized. Run 'dotnet autoformat init' first.");
+        }
+
+        string block = text[start..(end + EndMarker.Length)].Replace("\r\n", "\n", StringComparison.Ordinal);
+        bool duplicated = start != text.LastIndexOf(StartMarker, StringComparison.Ordinal) || end != text.LastIndexOf(EndMarker, StringComparison.Ordinal);
+        switch (duplicated ? ManagedBlockState.Unsupported : ClassifyManagedBlock(block))
+        {
+            case ManagedBlockState.Current:
+                return;
+            case ManagedBlockState.Historical:
+                throw new ProductException("The managed Autoformat policy is a previous revision. Run 'dotnet autoformat init' to migrate it, commit the .editorconfig change, then rerun this command.");
+            default:
+                throw new ProductException("The managed Autoformat policy block is unsupported or has drifted. Repair .editorconfig or run 'dotnet autoformat init' before formatting.");
+        }
+    }
+
     private enum ManagedBlockState
     {
+        /// <summary>Exactly the current fixed settings.</summary>
         Current,
-        Previous,
+        /// <summary>Exactly the original or the M0034 expanded revision; migratable by explicit initialization.</summary>
+        Historical,
         Unsupported
     }
 
@@ -187,15 +234,26 @@ public static class AutoformatPolicy
             return ManagedBlockState.Unsupported;
         }
 
-        if (values.Count == MechanicalOptions.Count && MechanicalOptions.All(option => values.TryGetValue(option.Key, out string? actual) && actual == option.Value))
+        if (MatchesExactly(values, MechanicalOptions))
         {
             return ManagedBlockState.Current;
         }
 
-        return values.Count == RevisionOneOptions.Length && RevisionOneOptions.All(option => values.TryGetValue(option.Key, out string? actual) && actual == option.Value)
-            ? ManagedBlockState.Previous
+        return MatchesExactly(values, OriginalRevisionOptions) || MatchesExactly(values, ExpandedRevisionOptions)
+            ? ManagedBlockState.Historical
             : ManagedBlockState.Unsupported;
     }
+
+    private static bool MatchesExactly(Dictionary<string, string> values, IReadOnlyList<(string Key, string Value)> expected) =>
+        values.Count == expected.Count && expected.All(option => values.TryGetValue(option.Key, out string? actual) && actual == option.Value);
+
+    private static string LineKey(string line)
+    {
+        int equals = line.IndexOf('=');
+        return equals <= 0 ? "" : line[..equals].Trim();
+    }
+
+    private static bool IsRetiredLine(string line) => RetiredKeys.Contains(LineKey(line), StringComparer.Ordinal);
 
     public static void ValidateEffectiveMechanicalSettings(string root) => ValidateEffectiveMechanicalSettings(root, null, null);
 
@@ -204,7 +262,35 @@ public static class AutoformatPolicy
 
     private static void ValidateEffectiveMechanicalSettings(string root, IReadOnlyDictionary<string, string>? prospective, ExecutionScope? scope = null)
     {
-        foreach (var finding in AnalyzeEffectiveMechanicalSettings(root, prospective, scope))
+        ThrowOnFindings(AnalyzeEffectiveMechanicalSettings(root, prospective, scope));
+    }
+
+    /// <summary>
+    /// Effective validation of the selected eligible sources only (standalone mutation). Each source's applicable configuration
+    /// chain is read from the filesystem, so unrelated unselected sources are not evaluated.
+    /// </summary>
+    internal static void ValidateSelectedMechanicalSettings(RepositorySession session, IEnumerable<string> sources)
+    {
+        var findings = new List<(string Path, string Key, string? Actual)>();
+        foreach (string source in sources)
+        {
+            IReadOnlyDictionary<string, string> values = EffectiveOptions(source, null);
+            foreach (var option in MechanicalOptions)
+            {
+                values.TryGetValue(option.Key, out string? actual);
+                if (actual is null || !actual.Split(':', 2)[0].Trim().Equals(option.Value, StringComparison.OrdinalIgnoreCase))
+                {
+                    findings.Add((session.Relative(source), option.Key, actual));
+                }
+            }
+        }
+
+        ThrowOnFindings(findings);
+    }
+
+    private static void ThrowOnFindings(IReadOnlyList<(string Path, string Key, string? Actual)> findings)
+    {
+        foreach (var finding in findings)
         {
             // A missing mandatory setting is as fatal as a conflicting one: an applicable root = true boundary can stop inheritance.
             if (finding.Actual is null)
@@ -225,20 +311,7 @@ public static class AutoformatPolicy
         return AnalyzeEffectiveMechanicalSettings(session, prospective);
     }
 
-    /// <summary>Whole-repository effective validation over an existing command-scoped session (shared with the rewrite).</summary>
-    internal static void ValidateEffectiveMechanicalSettings(RepositorySession session)
-    {
-        foreach (var finding in AnalyzeEffectiveMechanicalSettings(session, null))
-        {
-            if (finding.Actual is null)
-            {
-                throw new ProductException($"Missing effective mechanical setting '{finding.Key}' for '{finding.Path}'. The applicable configuration does not inherit the managed policy; add the setting or remove the blocking override before Autoformat.");
-            }
-
-            throw new ProductException($"Effective mechanical setting conflict for '{finding.Key}' on '{finding.Path}': '{finding.Actual}'. Resolve this applicable override before Autoformat.");
-        }
-    }
-
+    /// <summary>Whole-repository effective validation over an existing session: explicit initialization only.</summary>
     private static IReadOnlyList<(string Path, string Key, string? Actual)> AnalyzeEffectiveMechanicalSettings(RepositorySession session, IReadOnlyDictionary<string, string>? prospective)
     {
         ProjectAwareEvaluationCount++;

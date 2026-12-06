@@ -47,6 +47,7 @@ internal sealed class RepositorySession : IDisposable
     /// <summary>
     /// Resolves C# source targets from the command-scoped inventory, which is walked at most once per command. With no
     /// paths, every inventoried source is a target; a directory target selects the inventoried sources beneath it.
+    /// An explicit file is resolved directly and never requires the repository inventory.
     /// </summary>
     internal string[] ResolveTargets(string[] paths)
     {
@@ -168,76 +169,96 @@ internal sealed class RepositorySession : IDisposable
     }
 
     /// <summary>
-    /// Assigns each target to one effective owner. Owners come from the single document index: shortest normalized
-    /// project path first, then ordinal project path. A single explicit file prefers its nearest SDK project.
+    /// Assigns each target to one effective owner. An explicitly named file first uses its nearest SDK project, so only the
+    /// projects a selected file needs are opened. Every other target, and any explicit file that the nearest project does not
+    /// include, uses the one shared effective document index (built only when such a target exists).
     /// </summary>
     internal Dictionary<string, (Project Project, Document Document)> AssignTargets(string[] targets, string[] inputPaths)
     {
-        var directlyTargeted = inputPaths.Select(raw => Path.GetFullPath(Path.IsPathRooted(raw) ? raw : Path.Combine(Root, raw)))
-            .Where(File.Exists).ToHashSet(PathComparer);
+        var directlyTargeted = inputPaths.Select(ResolveInput).Where(File.Exists).ToHashSet(PathComparer);
         var assigned = new Dictionary<string, (Project Project, Document Document)>(PathComparer);
 
-        // An explicit single-file command normally belongs to the nearest SDK project. Load that project first to avoid
-        // evaluating unrelated projects. If the file is linked or omitted from that project, use the complete index below.
-        if (inputPaths.Length == 1 && targets.Length == 1 && File.Exists(ResolveInput(inputPaths[0])))
+        foreach (string target in targets)
         {
-            string target = targets[0];
-            string? directory = Path.GetDirectoryName(target);
-            while (directory is not null && WithinRoot(directory))
+            if (directlyTargeted.Contains(target) && TryAssignNearestProject(target, out var nearest))
             {
-                string[] candidates = Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly)
-                    .Where(candidate => !IsReparsePoint(candidate))
-                    .Order(StringComparer.Ordinal).ToArray();
-                if (candidates.Length > 0)
+                assigned[target] = nearest;
+            }
+        }
+
+        string[] unresolved = targets.Where(target => !assigned.ContainsKey(target)).ToArray();
+        if (unresolved.Length > 0)
+        {
+            var index = ownerIndex.Value;
+            foreach (string path in unresolved)
+            {
+                if (!index.TryGetValue(path, out var owners) || owners.Length == 0)
                 {
-                    foreach (string projectPath in candidates)
+                    if (directlyTargeted.Contains(path))
                     {
-                        try
-                        {
-                            XDocument projectDocument = XDocument.Load(projectPath);
-                            if (!SdkProjectDetection.IsSdkStyle(projectDocument)) { continue; }
-                            // Reuse the project if it is already in the workspace: one evaluation per project per command.
-                            Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(projectPath), StringComparison.OrdinalIgnoreCase));
-                            // Open first, then read the solution: CurrentSolution must be captured after the open, not before it.
-                            Project opened = existing ?? Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult();
-                            Project project = Workspace.CurrentSolution.GetProject(opened.Id)!;
-                            Document? document = project.Documents.FirstOrDefault(candidate => candidate.FilePath is not null
-                                && Path.GetFullPath(candidate.FilePath).Equals(target, StringComparison.OrdinalIgnoreCase));
-                            if (document is not null)
-                            {
-                                assigned[target] = (project, document);
-                                return assigned;
-                            }
-                        }
-                        catch (Exception error) when (error is not OperationCanceledException)
-                        {
-                            // Preserve the established full discovery/error path for unusual or linked-file project layouts.
-                            break;
-                        }
+                        throw new ProductException($"C# file is not included by a discoverable SDK-style project: {Relative(path)}");
                     }
-                    break;
+
+                    continue;
                 }
-                if (string.Equals(directory, Root, StringComparison.OrdinalIgnoreCase)) { break; }
-                directory = Directory.GetParent(directory)?.FullName;
+                assigned[path] = owners[0];
             }
         }
 
-        var index = ownerIndex.Value;
-        foreach (string path in targets)
-        {
-            if (!index.TryGetValue(path, out var owners) || owners.Length == 0)
-            {
-                if (directlyTargeted.Contains(path))
-                {
-                    throw new ProductException($"C# file is not included by a discoverable SDK-style project: {Relative(path)}");
-                }
-
-                continue;
-            }
-            assigned[path] = owners[0];
-        }
         scope.AddCount("assignedFiles", assigned.Count);
         return assigned;
+    }
+
+    /// <summary>
+    /// Nearest-project owner of one explicit file: the first SDK-style project in the closest directory that has any project,
+    /// walking upward within the repository. Returns false when that project does not include the file (linked, removed or
+    /// unusual layouts), so the complete index decides.
+    /// </summary>
+    private bool TryAssignNearestProject(string target, out (Project Project, Document Document) owner)
+    {
+        owner = default;
+        string? directory = Path.GetDirectoryName(target);
+        while (directory is not null && WithinRoot(directory))
+        {
+            string[] candidates = Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly)
+                .Where(candidate => !IsReparsePoint(candidate))
+                .Order(StringComparer.Ordinal).ToArray();
+            if (candidates.Length > 0)
+            {
+                foreach (string projectPath in candidates)
+                {
+                    try
+                    {
+                        XDocument projectDocument = XDocument.Load(projectPath);
+                        if (!SdkProjectDetection.IsSdkStyle(projectDocument)) { continue; }
+                        // Reuse the project if it is already in the workspace: one evaluation per project per command.
+                        Project? existing = Workspace.CurrentSolution.Projects.FirstOrDefault(p => Path.GetFullPath(p.FilePath ?? "").Equals(Path.GetFullPath(projectPath), StringComparison.OrdinalIgnoreCase));
+                        // Open first, then read the solution: CurrentSolution must be captured after the open, not before it.
+                        Project opened = existing ?? Workspace.OpenProjectAsync(projectPath).GetAwaiter().GetResult();
+                        Project project = Workspace.CurrentSolution.GetProject(opened.Id)!;
+                        Document? document = project.Documents.FirstOrDefault(candidate => candidate.FilePath is not null
+                            && Path.GetFullPath(candidate.FilePath).Equals(target, StringComparison.OrdinalIgnoreCase));
+                        if (document is not null)
+                        {
+                            owner = (project, document);
+                            return true;
+                        }
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        // Preserve the established full discovery/error path for unusual or linked-file project layouts.
+                        break;
+                    }
+                }
+
+                return false;
+            }
+
+            if (string.Equals(directory, Root, StringComparison.OrdinalIgnoreCase)) { break; }
+            directory = Directory.GetParent(directory)?.FullName;
+        }
+
+        return false;
     }
 
     /// <summary>One index of normalized effective document paths to their candidate owners, ordered by preference.</summary>
