@@ -15,3 +15,4 @@
 
 Preserve IDs and reconcile effective rows before COMPLETE. This is a completeness inventory, not a proof matrix.
 
+Planner review accepted all seven obligations at A3 revision `78b1d070cf578f1f39f92c752f766274977bfea7`. Integration follow-ups recorded in the milestone reconciliation note; historical test totals unchanged, planner did not rerun Windows validation.

@@ -468,7 +468,7 @@ public sealed class AutoformatLifecycleTests
 
             ExecutionInvocation overlapping = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             using var repeated = new RepositorySession(root, overlapping.Root);
-            string[] actual = repeated.ResolveTargets(["src", "src/Backend", "SRC/backend", "src"]);
+            string[] actual = repeated.ResolveTargets(["src/", "src/Backend", "SRC/backend", "src"]);
             ExecutionRecord overlapRecord = overlapping.Complete(ExecutionOutcome.Complete, 0);
 
             await Assert.That(string.Join("|", actual)).IsEqualTo(string.Join("|", expected));

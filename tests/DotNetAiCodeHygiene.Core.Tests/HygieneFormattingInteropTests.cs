@@ -9,8 +9,8 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 /// Hygiene's delegated C# formatting at its production boundary: the mapped result and exceptions of <see cref="HygieneFormatting"/>, reaching the
 /// real C# lifecycle. The explicit-file rejection needs no SDK; the delegation regression runs the real SDK on a disposable repository.
 /// </summary>
-[Category("Unit")]
-public sealed class HygieneFormattingUnitTests
+[Category("Interop")]
+public sealed class HygieneFormattingInteropTests
 {
     [Test]
     public async Task UnsupportedExplicitFileIsRejectedBeforeAnyFormatterRuns()

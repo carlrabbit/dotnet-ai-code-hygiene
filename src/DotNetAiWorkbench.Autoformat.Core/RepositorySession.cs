@@ -120,7 +120,7 @@ internal sealed class RepositorySession : IDisposable
     private IEnumerable<string> SourcesBeneath(List<string> directories)
     {
         var scopes = new List<string>();
-        foreach (string directory in directories.Select(Path.GetFullPath).Distinct(PathComparer).OrderBy(d => d.Length).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
+        foreach (string directory in directories.Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))).Distinct(PathComparer).OrderBy(d => d.Length).ThenBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
             if (Excluded(directory)) { continue; }
             if (scopes.Any(ancestor => IsBeneath(directory, ancestor))) { continue; }

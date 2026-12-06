@@ -29,8 +29,8 @@ foreach ($example in @(
 
 # Provider planning extension: discoverable from README, with the same ID and version as its registration example.
 if (-not $readmeText.Contains('docs/planning-extension/EXTENSION.md')) { throw 'README does not link the provider planning extension.' }
-if (-not $readmeText.Contains('{"id":"dotnet-ai-workbench","version":"0.1.0"}')) { throw 'README registration example does not match the extension ID and version.' }
-if (-not ($extensionText.Contains('ID: `dotnet-ai-workbench`') -and $extensionText.Contains('Version: `0.1.0`'))) { throw 'The planning extension ID or version does not match the README registration example.' }
+if (-not $readmeText.Contains('{"id":"dotnet-ai-workbench","version":"0.2.0"}')) { throw 'README registration example does not match the extension ID and version.' }
+if (-not ($extensionText.Contains('ID: `dotnet-ai-workbench`') -and $extensionText.Contains('Version: `0.2.0`'))) { throw 'The planning extension ID or version does not match the README registration example.' }
 
 # Anchors that the README and the skills link to must exist as headings.
 if (-not $engineeringText.Contains('## Local workbench deployment (M0039)')) { throw 'docs/ENGINEERING.md has no Local workbench deployment (M0039) heading that the README links.' }
