@@ -24,3 +24,7 @@ Read [M0045 findings](../research/M0045-razor-parser-feasibility.md) and retaine
 ## Owner decision: structural whitespace (2026-12-07)
 
 Variant B accepted: normalize ordinary markup structural whitespace even if inter-element whitespace changes rendering; preserve mixed text content, whitespace-sensitive elements and explicit preserve-whitespace regions. This is a bounded permitted consequence, not blanket permission for semantic changes. The concrete protection boundaries and edit eligibility, layout portfolio, parser architecture, integration and validation remain in planning. No implementation authorized.
+
+## Owner decision: embedded C# layout only (2026-12-07)
+
+Apply layout only to safely isolated embedded C# regions with Roslyn where appropriate. Do not apply C# modernization or token-changing canonicalization to Razor snippets; preserve unsupported or ambiguous fragments. Existing standalone C# policy is unchanged. Fragment handling and validation require concrete design before readiness. No extraction, target-project acquisition for snippet modernization, or implementation authorization.
