@@ -1,9 +1,9 @@
 # Execution Obligation Ledger — M0046-biome-project-exclusions
 
 **Milestone:** docs/milestones/M0046-biome-project-exclusions.md
-**Updated:** 2026-12-07 (A1 planner amendment)
+**Updated:** 2026-12-07 (A1 planner acceptance)
 
-**Current status:** A1 implemented; focused validation recorded (below). AC-01 and AC-03 done; AC-04 retains earlier native evidence with reduced final scope; DOC-01 left `reopened` for planner review.
+**Current status:** COMPLETE — A1 accepted by planner at source revision `b938638002e9a48219aa3f5f4f7f4743b3b20ac4`; pending owner integration.
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
@@ -11,17 +11,17 @@
 | AC-02 | Respect project exclusions before Biome preflight, batching and ownership calculation for implicit, directory and explicit selection, without parsing managed source languages or adding a redundant native analysis pass. | done | A1: accepted path-only selection evidence retained; no matcher change authorized. Historical evidence: Selection applies the compiled exclusions before size preflight, batching and ownership. Implicit/directory runs skip excluded candidates with one aggregate notice; explicit excluded paths are skipped with a per-file notice. Excluded files are read-only ledger context. Excluded oversized bundle (3,354,926 bytes) is never preflighted; an eligible oversized source still fails. |
 | AC-03 | Preserve the existing shared execution, source guards, native completion verification and truthful counts/rules/metrics, including excluded-only and mixed-language runs. | done | A1 (F02) implemented: `PreparedRun.ExcludedContext` carries excluded in-scope files independently of native Biome work; `PrepareBiome` returns them when no target remains; they are registered as read-only context whenever any language executes, and zero eligible union still skips snapshot and checkpoint. Controlled tests `AGitHiddenWriteToAnExcludedFileIsCaughtWhenNoBiomeWorkRemains` (fault) and `AnUntouchedExcludedFileIsContextWithoutAnyNativeProcessWhenOnlyCSharpRuns` (contrast) in `BiomeExclusionTests`. F03: `MixedSelectionRunsTheCSharpThenRazorThenBiomeOrderAndCountsEachSourceOnce` extended with a committed `gen/bundle.js` under root `!gen`: no native argument, bytes unchanged, one exclusion notice, phase order and selectedFiles 3 unchanged. Historical evidence: Shared coordinator unchanged in ordering; excluded-only folder/file runs execute zero phases; Git-hidden mutation of an excluded context file is caught (`changed context import 'gen/x.ts'`, ledger wording). Native exact-count verification unchanged. |
 | AC-04 | Demonstrate the correction against real Biome 2.6.10 and the generated-bundle regression, with contrasting eligible oversized and normal source cases. | done | A1: prior actual native regression accepted; no native rerun authorized, narrow permanent parity loop and defer validation performance investigation. Historical evidence: Real Biome 2.6.10 on Windows x64 via the committed fixture (`AUTOFORMAT_BIOME_FIXTURE`). `NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts`, `NativeOversizedEligibleSourceStillFailsWhileTheExcludedBundleIsNotPreflighted`, and `NativeProcessedSetAgreesWithTheExclusionMatcherForEverySupportedPatternShape` (25 patterns, parity against native `format --verbose`). |
-| DOC-01 | Reconcile the direct product and agent-facing authority with the new configuration ownership, adoption and selection behavior; record final evidence and completion. | reopened | A1: planner owns reconciliation; target docs amended, final factual review pending. Historical evidence: Updated `README.md` (Biome section), `src/DotNetAiWorkbench.Autoformat.Cli/Skill/SKILL.md`, `docs/specs/REWRITES.md`, `docs/ARCHITECTURE.md`, `docs/ENGINEERING.md` (M0046 section), `docs/MILESTONES.md`. `eng/validate-readme.ps1` passed. |
+| DOC-01 | Reconcile the direct product and agent-facing authority with the new configuration ownership, adoption and selection behavior; record final evidence and completion. | done | A1: planner reconciled product authority, embedded skill/README (already corrected in A1 plan), engineering, research, index, milestone and ledger against accepted code and focused evidence. Historical evidence: Updated `README.md` (Biome section), `src/DotNetAiWorkbench.Autoformat.Cli/Skill/SKILL.md`, `docs/specs/REWRITES.md`, `docs/ARCHITECTURE.md`, `docs/ENGINEERING.md` (M0046 section), `docs/MILESTONES.md`. `eng/validate-readme.ps1` passed. |
 
-**Final evidence**
+**Historical pre-A1 evidence**
 - Autoformat aggregate with `AUTOFORMAT_BIOME_FIXTURE`: `eng/autoformat/validate.ps1` — 234 total, 234 passed, 0 failed, 0 skipped (12m 38s).
 - Hygiene Unit (`eng/hygiene/validate.ps1 -Category Unit`): Core 108/108 passed, CLI 44/44 passed, exit 0.
 - `eng/validate-readme.ps1`: passed.
 
 **Deviations and limitations**
-- Native eligibility-only enumeration is unavailable in Biome 2.6.10 (inspect output is a concrete syntax tree, with no bulk listing), so selection uses the specified path-only matcher. Parity with native formatting is verified over 25 pattern shapes; it is not a general proof.
+- Native eligibility-only enumeration is unavailable in Biome 2.6.10 (inspect output is a concrete syntax tree, with no bulk listing), so selection uses the specified path-only matcher. Pre-A1 parity with native formatting was checked over the broad 26-entry pattern matrix; it is not a general proof. A1 retains four representative permanent comparisons, not rerun.
 - Supported exclusion subset is literal segments, `*` within one segment, and whole-segment `**`. Brace alternatives, character classes, `?`, backslashes, absolute paths, and embedded or consecutive `**` are refused with an actionable error rather than approximated.
-- Legacy migration requires the exact installed Biome; it runs in a scratch copy and never on the consumer file directly.
+- Historical only: pre-A1 migration ran in scratch via installed Biome; A1 removed that capability entirely.
 - arm64 was not executed; only the Windows x64 native path was verified.
 - The Hygiene Unit Core count is 108 in this run; an earlier M0042 record cited 110. The count is reported as measured here, not reconciled to that older figure.
 
@@ -38,3 +38,7 @@ Reviewed `de6d4cafe57f26dd85a05b0044f91530e5b2db2e`: real native generated-bundl
 - Not executed in A1: full Autoformat aggregate, Hygiene Unit, `BiomeNativeInteropTests` (including the 710 s test and the reduced native parity loop), native consumer field tests, `eng/validate-readme.ps1`. Pre-A1 evidence (234/234 aggregate, 108/108 Core and 44/44 CLI Hygiene Unit) is historical only.
 - Limitation: the new F02 fault test was not run against the pre-A1 head, so its failure-before-fix is not demonstrated; it passes on the A1 head.
 - Limitation: the excluded-only native behavior (AC-02/04) was not reconfirmed against the A1 head; earlier native evidence is retained as the planner directed.
+
+### Planner acceptance
+
+Source inspected at `b938638002e9a48219aa3f5f4f7f4743b3b20ac4`; AC-01/03 accepted, AC-02/04 prior evidence retained, DOC-01 closed. 16 focused passes in 58 s reported, no independent runtime execution by planner. The F02/F03 tests omit a few secondary explicit assertions (resolver count, HEAD/index equality, some exact selected/changed/workload fields); direct inspection of the zero-target branch, existing boundary checks and union reporting resolves them for this bounded correction. Do not treat those assertions or post-A1 native reruns as executed. No lengthy validation in M0046 A1. Full follow-up performance investigation remains pending.
