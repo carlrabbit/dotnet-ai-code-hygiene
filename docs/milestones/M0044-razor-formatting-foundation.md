@@ -40,3 +40,7 @@ C# → Razor → Biome, shared existing lifecycle and identical Razor layout in 
 ## Owner decision: malformed Razor source (2026-12-07)
 
 Skip malformed Razor files unchanged with explicit file-specific notices; continue processing other eligible sources. Do not repair syntax or retry SDK discovery for input errors. Absence of parser diagnostics alone does not establish structural validity. Parser incompatibility or internal formatter failure is not malformed source. Selection/adoption details and exact eligibility/protection/reporting contracts remain to be finalized; no implementation authorized.
+
+## Owner direction: whitespace-preservation policy violation (2026-12-07)
+
+Treat disabled Blazor whitespace optimization as a policy violation, not just discouragement. Proposed enforcement: a valid @preservewhitespace true in selected Razor or applicable ancestor imports produces a file-specific blocking error during preflight, with no mutation or automatic removal. Default and explicit false allowed. Planner proposes rejecting true regardless of a local false override; no global unrelated-file audit. Supersedes prior proposal for a preserve-whitespace formatting mode, not the protection of literal/mixed text or raw/whitespace-sensitive markup. Concrete scope and error contract still to be finalized; no implementation authorized.
