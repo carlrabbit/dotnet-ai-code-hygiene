@@ -106,17 +106,44 @@ sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
 Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
-foreach (string mode in new[] { "report", "export" })
+var reportCommand = new Command("report", "Render a human chronological report for one session (optionally one exact actor), or the combined store with --all.");
 {
-    var read = new Command(mode, mode == "report" ? "Render a human chronological report." : "Export raw versioned events and labeled derived interpretations.");
-    var session = Session(); var repo = Repo();
-    var format = new Option<string>("--format") { DefaultValueFactory = _ => mode == "report" ? "text" : "json", Description = mode == "report" ? "text or markdown." : "json or jsonl." };
+    var repo = Repo();
+    var session = Optional("--session", "Session key to report, as listed by 'sessions'. Mutually exclusive with --all.");
+    var actor = Optional("--actor", "Exact actor key within --session; only that actor's records are projected.");
+    var all = new Option<bool>("--all") { Description = "Combined report of every session in the store, grouped in stable session-key order. Mutually exclusive with --session." };
+    var format = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text or markdown." };
     var output = Optional("--out", "Write to a file instead of stdout.");
-    ProtectedOptions.Output = output;
-    read.Options.Add(session); read.Options.Add(repo); read.Options.Add(format); read.Options.Add(output);
-    Handle(read, p => Task.FromResult(Render(mode, Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? (mode == "report" ? "text" : "json"), p.GetValue(output))));
-    root.Subcommands.Add(read);
+    ProtectedOptions.Outputs[reportCommand.Name] = output;
+    reportCommand.Options.Add(repo); reportCommand.Options.Add(session); reportCommand.Options.Add(actor); reportCommand.Options.Add(all); reportCommand.Options.Add(format); reportCommand.Options.Add(output);
+    Handle(reportCommand, p => Task.FromResult(RenderReport(Service(p.GetValue(repo)), p.GetValue(session), p.GetValue(actor), p.GetValue(all), p.GetValue(format) ?? "text", p.GetValue(output))));
+    root.Subcommands.Add(reportCommand);
 }
+
+var exportCommand = new Command("export", "Export raw versioned events and labeled derived interpretations for one session.");
+{
+    var session = Session(); var repo = Repo();
+    var format = new Option<string>("--format") { DefaultValueFactory = _ => "json", Description = "json or jsonl." };
+    var output = Optional("--out", "Write to a file instead of stdout.");
+    ProtectedOptions.Outputs[exportCommand.Name] = output;
+    exportCommand.Options.Add(session); exportCommand.Options.Add(repo); exportCommand.Options.Add(format); exportCommand.Options.Add(output);
+    Handle(exportCommand, p => Task.FromResult(RenderExport(Service(p.GetValue(repo)), p.GetValue(session)!, p.GetValue(format) ?? "json", p.GetValue(output))));
+    root.Subcommands.Add(exportCommand);
+}
+
+// Operator-local policy. Command capture is the only setting; it lives outside every repository (see CommandCapturePolicy).
+var configCommand = new Command("config", "Show or set operator-local AgentTrace policy. Only command capture is configurable.");
+{
+    var capture = new Command("capture", "Show the effective command-capture mode for a repository, or set it with --mode. Full capture is operator-only.");
+    var mode = Optional("--mode", "full or fingerprint. Omit to show the effective mode without changing anything.");
+    var repo = Repo();
+    var settings = Optional("--settings", "Absolute operator settings file for disposable administration; default is the OS LocalApplicationData file.");
+    capture.Options.Add(mode); capture.Options.Add(repo); capture.Options.Add(settings);
+    Handle(capture, p => Task.FromResult(RunCaptureConfig(p.GetValue(mode), p.GetValue(repo), p.GetValue(settings))));
+    configCommand.Subcommands.Add(capture);
+}
+
+root.Subcommands.Add(configCommand);
 
 // Native hook ingestion: one documented payload on stdin, no stdout, never exit 2, never blocking. Deliberately bypasses the
 // metrics wrapper and the generic Catch so that no metrics are enabled implicitly and only exit 0 or 1 is returned.
@@ -124,7 +151,10 @@ var ingest = new Command("ingest", "Record one native runtime hook payload from 
 foreach (string source in new[] { "claude", "codex" })
 {
     var ingestSource = new Command(source, $"Read one {source} hook JSON payload from stdin. Prints nothing on success or skip; exits 1 with a sanitized message on malformed supported input.");
-    ingestSource.SetAction(_ => IngestHookPayload(source));
+    // Test seam only: registered hooks never pass it, so the installed default operator settings file is used.
+    var settings = new Option<string?>("--settings") { Description = "Absolute operator settings file (disposable test seam).", Hidden = true };
+    ingestSource.Options.Add(settings);
+    ingestSource.SetAction(parse => IngestHookPayload(source, parse.GetValue(settings)));
     ingest.Subcommands.Add(ingestSource);
 }
 
@@ -184,10 +214,13 @@ static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
         if (!string.IsNullOrWhiteSpace(repo)) { directories.Add(Path.GetFullPath(repo)); }
     }
 
-    if (ProtectedOptions.Output is not null && parse.GetValue(ProtectedOptions.Output) is string output) { files.Add(Path.GetFullPath(output, cwd)); }
+    if (ProtectedOptions.Outputs.TryGetValue(parse.CommandResult.Command.Name, out Option<string?>? outputOption) && parse.GetValue(outputOption) is string output)
+    {
+        files.Add(Path.GetFullPath(output, cwd));
+    }
+
     return (directories.ToArray(), files.ToArray());
 }
-static string? StringOption(ParseResult parse, string name) => parse.CommandResult.Command.Options.FirstOrDefault(option => option.Name == name) is Option<string?> typed ? parse.GetValue(typed) : null;
 static string OperationName(ParseResult parse)
 {
     var names = new List<string>();
@@ -203,7 +236,7 @@ static string OperationName(ParseResult parse)
 static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly())); return 0; }
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 
-static int IngestHookPayload(string source)
+static int IngestHookPayload(string source, string? settingsArgument)
 {
     string payload;
     try
@@ -217,7 +250,23 @@ static int IngestHookPayload(string source)
 
     try
     {
-        NativeHookRecorder.Ingest(source, payload);
+        string? settingsPath = null;
+        if (!string.IsNullOrWhiteSpace(settingsArgument))
+        {
+            if (!Path.IsPathFullyQualified(settingsArgument))
+            {
+                throw new HookIngestException("--settings must be an absolute file path.");
+            }
+
+            settingsPath = Path.GetFullPath(settingsArgument);
+        }
+
+        HookIngestOutcome outcome = NativeHookRecorder.Ingest(source, payload, settingsPath);
+        if (outcome.Warning is not null)
+        {
+            Console.Error.WriteLine(NativeHookRecorder.WarningLine(source, outcome.Warning));
+        }
+
         return 0;
     }
     catch (HookIngestException ex)
@@ -263,9 +312,48 @@ static int WriteSessions(IReadOnlyList<TraceSessionSummary> sessions, string for
 
     return 0;
 }
-static int Render(string mode, TraceService service, string session, string format, string? output)
+// report: exactly one of --session or --all; --actor narrows --session only. Selection errors are explicit, never inferred.
+static int RenderReport(TraceService service, string? session, string? actor, bool all, string format, string? output)
 {
-    string content = mode == "report" ? format switch { "text" => service.Report(session, false), "markdown" => service.Report(session, true), _ => throw new TraceException("report --format must be text or markdown.") } : format switch { "json" => service.ExportJson(session), "jsonl" => service.ExportJsonl(session), _ => throw new TraceException("export --format must be json or jsonl.") };
+    if (actor is not null && session is null)
+    {
+        throw new TraceException("report --actor requires --session <key>.");
+    }
+
+    if (all && session is not null)
+    {
+        throw new TraceException("report --all and --session are mutually exclusive; choose one.");
+    }
+
+    if (!all && session is null)
+    {
+        throw new TraceException("report requires --session <key> or --all.");
+    }
+
+    if (actor is not null && string.IsNullOrWhiteSpace(actor))
+    {
+        throw new TraceException("report --actor must be a nonempty actor key.");
+    }
+
+    string content = format switch
+    {
+        "text" => all ? service.ReportAll(false) : service.Report(session!, false, actor),
+        "markdown" => all ? service.ReportAll(true) : service.Report(session!, true, actor),
+        _ => throw new TraceException("report --format must be text or markdown.")
+    };
+    WriteContent(content, output);
+    return 0;
+}
+
+static int RenderExport(TraceService service, string session, string format, string? output)
+{
+    string content = format switch { "json" => service.ExportJson(session), "jsonl" => service.ExportJsonl(session), _ => throw new TraceException("export --format must be json or jsonl.") };
+    WriteContent(content, output);
+    return 0;
+}
+
+static void WriteContent(string content, string? output)
+{
     if (string.IsNullOrWhiteSpace(output))
     {
         Console.Write(content);
@@ -274,6 +362,95 @@ static int Render(string mode, TraceService service, string session, string form
     {
         File.WriteAllText(Path.GetFullPath(output), content, new System.Text.UTF8Encoding(false));
     }
+}
+
+// config capture: read-only without --mode (creates nothing); with --mode, adopted repositories only, serialized and atomic.
+static int RunCaptureConfig(string? mode, string? repo, string? settings)
+{
+    string settingsPath = SettingsPath(settings);
+    string root = CaptureRepository(repo);
+    if (mode is null)
+    {
+        try
+        {
+            CommandCapturePolicy.Load(settingsPath);
+        }
+        catch (TraceException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+
+        (CommandCaptureMode effective, _) = CommandCapturePolicy.Effective(settingsPath, root);
+        Console.WriteLine($"command capture: {(effective == CommandCaptureMode.Full ? "full" : "fingerprint")} for {root}");
+        Console.WriteLine($"settings: {settingsPath} ({(File.Exists(settingsPath) ? "present" : "absent; fingerprint is the default")})");
+        Console.WriteLine(effective == CommandCaptureMode.Full
+            ? "Full mode stores exact command text on hook command starts only; it can contain sensitive values."
+            : "Fingerprint mode stores a SHA-256 fingerprint and sensitivity flag, never command text.");
+        return 0;
+    }
+
+    if (mode is not ("full" or "fingerprint"))
+    {
+        throw new TraceException("config capture --mode must be full or fingerprint.");
+    }
+
+    try
+    {
+        if (!NativeHookRecorder.IsAdopted(root))
+        {
+            throw new TraceException($"Repository '{root}' is not adopted by AgentTrace; add .agenttrace.json or the .gitignore entry first. Nothing was changed.");
+        }
+    }
+    catch (HookIngestException ex)
+    {
+        throw new TraceException(ex.Message);
+    }
+
+    bool changed = CommandCapturePolicy.Set(settingsPath, root, mode == "full" ? CommandCaptureMode.Full : CommandCaptureMode.Fingerprint);
+    Console.WriteLine(changed ? $"command capture set to {mode} for {root}." : $"command capture is already {mode} for {root}; no change.");
+    Console.WriteLine($"settings: {settingsPath}");
+    if (mode == "full")
+    {
+        Console.WriteLine("Full capture stores exact command text on hook command starts for this repository. It is operator-only: ordinary agents must not enable it, and commands carrying secrets are then stored as written.");
+    }
 
     return 0;
+}
+
+static string SettingsPath(string? settings)
+{
+    if (string.IsNullOrWhiteSpace(settings))
+    {
+        return CommandCapturePolicy.DefaultPath();
+    }
+
+    if (!Path.IsPathFullyQualified(settings))
+    {
+        throw new TraceException("--settings must be an absolute file path.");
+    }
+
+    return Path.GetFullPath(settings);
+}
+
+static string CaptureRepository(string? repo)
+{
+    if (!string.IsNullOrWhiteSpace(repo))
+    {
+        string target = Path.GetFullPath(repo);
+        if (Directory.Exists(Path.Combine(target, ".git")) || File.Exists(Path.Combine(target, ".git")))
+        {
+            return target;
+        }
+
+        throw new TraceException("--repo must be the root of a Git repository.");
+    }
+
+    DirectoryInfo? directory = new(Environment.CurrentDirectory);
+    while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, ".git")) && !File.Exists(Path.Combine(directory.FullName, ".git")))
+    {
+        directory = directory.Parent;
+    }
+
+    return directory?.FullName ?? throw new TraceException("Current directory is not inside a Git repository. Supply --repo <path>.");
 }

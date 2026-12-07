@@ -160,29 +160,42 @@ public sealed class NativeHookTests
         post["tool_input"]!.AsObject()["command"] = "echo SENTINEL-COMMAND-TEXT";
         post["tool_response"] = new JsonObject { ["stdout"] = "SENTINEL-RESPONSE-TEXT" };
 
-        var defaultEnv = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "capture-default" };
-        var captureEnv = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "capture-explicit", ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
-        foreach (IReadOnlyDictionary<string, string?> env in new[] { defaultEnv, captureEnv })
-        {
-            ProcessResult first = await fx.Ingest("claude", pre, repo, env);
-            ProcessResult second = await fx.Ingest("claude", post, repo, env);
-            await Assert.That(first.ExitCode).IsEqualTo(0);
-            await Assert.That(second.ExitCode).IsEqualTo(0);
-            await Assert.That(second.Stdout).IsEqualTo("");
-        }
+        // Default repository: stale inherited capture variables are ignored, so only the fingerprint is stored.
+        string defaultRepo = fx.NewRepo("capture-default");
+        var staleEnv = new Dictionary<string, string?> { ["AGENTTRACE_CAPTURE_COMMANDS"] = "1", ["AGENTTRACE_SESSION"] = "stale-session" };
+        JsonObject defaultPre = HookFixture.Payload("claude", "preBashOk", defaultRepo);
+        defaultPre["tool_input"]!.AsObject()["command"] = "echo SENTINEL-COMMAND-TEXT";
+        JsonObject defaultPost = HookFixture.Payload("claude", "postBashOk", defaultRepo);
+        defaultPost["tool_input"]!.AsObject()["command"] = "echo SENTINEL-COMMAND-TEXT";
+        defaultPost["tool_response"] = new JsonObject { ["stdout"] = "SENTINEL-RESPONSE-TEXT" };
+        await Assert.That((await fx.Ingest("claude", defaultPre, defaultRepo, staleEnv, fx.SettingsFile("absent-settings.json"))).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", defaultPost, defaultRepo, staleEnv, fx.SettingsFile("absent-settings.json"))).ExitCode).IsEqualTo(0);
 
-        string store = fx.ReadStore(repo);
+        // Operator-authorized repository: the same payloads store the command text on the command start only.
+        string capturedRepo = fx.NewRepo("capture-explicit");
+        JsonObject capturedPre = HookFixture.Payload("claude", "preBashOk", capturedRepo);
+        capturedPre["tool_input"]!.AsObject()["command"] = "echo SENTINEL-COMMAND-TEXT";
+        JsonObject capturedPost = HookFixture.Payload("claude", "postBashOk", capturedRepo);
+        capturedPost["tool_input"]!.AsObject()["command"] = "echo SENTINEL-COMMAND-TEXT";
+        capturedPost["tool_response"] = new JsonObject { ["stdout"] = "SENTINEL-RESPONSE-TEXT" };
+        string settings = fx.SettingsFile("full-settings.json", (capturedRepo, "full"));
+        await Assert.That((await fx.Ingest("claude", capturedPre, capturedRepo, staleEnv, settings)).ExitCode).IsEqualTo(0);
+        ProcessResult second = await fx.Ingest("claude", capturedPost, capturedRepo, staleEnv, settings);
+        await Assert.That(second.ExitCode).IsEqualTo(0);
+        await Assert.That(second.Stdout).IsEqualTo("");
+
+        string store = fx.ReadStore(defaultRepo) + fx.ReadStore(capturedRepo);
         await Assert.That(CountOccurrences(store, "SENTINEL-COMMAND-TEXT")).IsEqualTo(1);
         await Assert.That(store.Contains("SENTINEL-RESPONSE-TEXT", StringComparison.Ordinal)).IsFalse();
         await Assert.That(store.Contains("SENTINEL-TRANSCRIPT-PATH", StringComparison.Ordinal)).IsFalse();
 
-        using JsonDocument defaults = await fx.Export(repo, "capture-default");
+        using JsonDocument defaults = await fx.Export(defaultRepo, "claude:claude-sess-1");
         JsonElement defaultStart = defaults.RootElement.GetProperty("events")[0];
         await Assert.That(defaultStart.GetProperty("sensitive").GetBoolean()).IsTrue();
         await Assert.That(defaultStart.TryGetProperty("commandText", out _)).IsFalse();
         await Assert.That(defaults.RootElement.GetRawText().Contains("echo", StringComparison.Ordinal)).IsFalse();
 
-        using JsonDocument captured = await fx.Export(repo, "capture-explicit");
+        using JsonDocument captured = await fx.Export(capturedRepo, "claude:claude-sess-1");
         JsonElement capturedStart = captured.RootElement.GetProperty("events")[0];
         await Assert.That(capturedStart.GetProperty("commandText").GetString()).IsEqualTo("echo SENTINEL-COMMAND-TEXT");
         await Assert.That(capturedStart.GetProperty("sensitive").GetBoolean()).IsFalse();
@@ -225,13 +238,15 @@ public sealed class NativeHookTests
 
         string configured = fx.NewRepo("configured", gitignore: null);
         File.WriteAllText(Path.Combine(configured, ".agenttrace.json"), """{"schemaVersion":1,"storage":{"provider":"jsonl","path":"custom-store"}}""");
-        var keys = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "M0041-example", ["AGENTTRACE_ACTOR"] = "implementer-a" };
-        ProcessResult configuredResult = await fx.Ingest("claude", HookFixture.Payload("claude", "preBashOk", configured), fx.Root, keys);
+        // Stale inherited AgentTrace identity variables are ignored: identity is always the provider-native key.
+        var stale = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "M0041-example", ["AGENTTRACE_ACTOR"] = "implementer-a" };
+        ProcessResult configuredResult = await fx.Ingest("claude", HookFixture.Payload("claude", "preBashOk", configured), fx.Root, stale);
         await Assert.That(configuredResult.ExitCode).IsEqualTo(0);
         await Assert.That(Directory.Exists(Path.Combine(configured, "custom-store"))).IsTrue();
         await Assert.That(Directory.Exists(Path.Combine(configured, ".agenttrace"))).IsFalse();
-        using JsonDocument explicitKeys = await fx.Export(configured, "M0041-example");
-        await Assert.That(explicitKeys.RootElement.GetProperty("events")[0].GetProperty("actor").GetString()).IsEqualTo("implementer-a");
+        using JsonDocument nativeKeys = await fx.Export(configured, "claude:claude-sess-1");
+        await Assert.That(nativeKeys.RootElement.GetProperty("events")[0].GetProperty("actor").GetString()).IsEqualTo("claude:claude-sess-1");
+        await Assert.That(nativeKeys.RootElement.GetProperty("events")[0].GetProperty("session").GetString()).IsEqualTo("claude:claude-sess-1");
     }
 
     [Test]
@@ -275,14 +290,16 @@ public sealed class NativeHookTests
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("mixed-app");
-        var keys = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "mixed", ["AGENTTRACE_ACTOR"] = "agent-x" };
+        // One logical session holds both manual records (caller keys) and hook observations (native keys) that must never pair.
+        const string session = "claude:claude-sess-1";
+        var stale = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "mixed", ["AGENTTRACE_ACTOR"] = "agent-x" };
 
-        await Assert.That((await fx.Cli(repo, "command", "start", "--session", "mixed", "--actor", "agent-x", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "preBashOk", repo), repo, keys)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "postBashOk", repo), repo, keys)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Cli(repo, "command", "end", "--session", "mixed", "--actor", "agent-x", "--command", "dotnet build", "--exit-code", "0")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "start", "--session", session, "--actor", "agent-x", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "preBashOk", repo), repo, stale)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "postBashOk", repo), repo, stale)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "end", "--session", session, "--actor", "agent-x", "--command", "dotnet build", "--exit-code", "0")).ExitCode).IsEqualTo(0);
 
-        using JsonDocument export = await fx.Export(repo, "mixed");
+        using JsonDocument export = await fx.Export(repo, session);
         JsonElement events = export.RootElement.GetProperty("events");
         await Assert.That(events[0].TryGetProperty("source", out _)).IsFalse();
         await Assert.That(events[3].TryGetProperty("source", out _)).IsFalse();
@@ -295,7 +312,7 @@ public sealed class NativeHookTests
         await Assert.That(commands[1].GetProperty("startIndex").GetInt32()).IsEqualTo(1);
         await Assert.That(commands[1].GetProperty("endIndex").GetInt32()).IsEqualTo(2);
 
-        ProcessResult report = await fx.Cli(repo, "report", "--session", "mixed", "--repo", repo);
+        ProcessResult report = await fx.Cli(repo, "report", "--session", session, "--repo", repo);
         await Assert.That(report.ExitCode).IsEqualTo(0);
         await Assert.That(report.Stdout.Contains("Event sources: claude=2; manual=2", StringComparison.Ordinal)).IsTrue();
         await Assert.That(report.Stdout.Contains("hook-observed claude", StringComparison.Ordinal)).IsTrue();
@@ -425,6 +442,7 @@ public sealed class NativeHookTests
         foreach (string runtime in new[] { "claude", "codex" })
         {
             string repo = fx.NewRepo("direct-" + runtime);
+            string session = NativeSession(runtime);
             var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "direct-" + runtime };
             ProcessResult start = await fx.Ingest(runtime, HookFixture.Payload(runtime, "sessionStart", repo), repo, env);
             await Assert.That(start.ExitCode).IsEqualTo(0);
@@ -447,7 +465,7 @@ public sealed class NativeHookTests
                 await Assert.That(failure.ExitCode).IsEqualTo(0);
             }
 
-            using JsonDocument export = await fx.Export(repo, "direct-" + runtime);
+            using JsonDocument export = await fx.Export(repo, session);
             JsonElement root = export.RootElement;
             await Assert.That(root.GetProperty("events").GetArrayLength()).IsEqualTo(1);
             await Assert.That(root.GetProperty("events")[0].GetProperty("type").GetString()).IsEqualTo("start");
@@ -471,6 +489,7 @@ public sealed class NativeHookTests
         foreach (string runtime in new[] { "claude", "codex" })
         {
             string repo = fx.NewRepo("observed-" + runtime);
+            string session = NativeSession(runtime);
             var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "observed-" + runtime };
             for (int i = 0; i < observed.Length; i++)
             {
@@ -478,7 +497,7 @@ public sealed class NativeHookTests
                 await Assert.That(result.ExitCode).IsEqualTo(0);
             }
 
-            using JsonDocument export = await fx.Export(repo, "observed-" + runtime);
+            using JsonDocument export = await fx.Export(repo, session);
             JsonElement events = export.RootElement.GetProperty("events");
             await Assert.That(events.GetArrayLength()).IsEqualTo(observed.Length);
             for (int i = 0; i < events.GetArrayLength(); i++)
@@ -490,10 +509,10 @@ public sealed class NativeHookTests
         }
 
         string captureRepo = fx.NewRepo("observed-capture");
-        var captureEnv = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "observed-capture", ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
-        ProcessResult captured = await fx.Ingest("claude", ShellEdge("claude", "preBashOk", captureRepo, "agenttrace report && dotnet build", "toolu_capture"), captureRepo, captureEnv);
+        string captureSettings = fx.SettingsFile("observed-settings.json", (captureRepo, "full"));
+        ProcessResult captured = await fx.Ingest("claude", ShellEdge("claude", "preBashOk", captureRepo, "agenttrace report && dotnet build", "toolu_capture"), captureRepo, null, captureSettings);
         await Assert.That(captured.ExitCode).IsEqualTo(0);
-        using JsonDocument capturedExport = await fx.Export(captureRepo, "observed-capture");
+        using JsonDocument capturedExport = await fx.Export(captureRepo, "claude:claude-sess-1");
         await Assert.That(capturedExport.RootElement.GetProperty("events")[0].GetProperty("commandText").GetString()).IsEqualTo("agenttrace report && dotnet build");
     }
 
@@ -502,7 +521,7 @@ public sealed class NativeHookTests
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("pairing-app");
-        var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "pairing" };
+        var env = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "stale-session" };
         JsonObject[] sequence =
         [
             ShellEdge("claude", "preBashOk", repo, "dotnet build", "toolu_ordinary"),
@@ -516,7 +535,7 @@ public sealed class NativeHookTests
             await Assert.That(result.ExitCode).IsEqualTo(0);
         }
 
-        using JsonDocument export = await fx.Export(repo, "pairing");
+        using JsonDocument export = await fx.Export(repo, "claude:claude-sess-1");
         JsonElement root = export.RootElement;
         JsonElement events = root.GetProperty("events");
         await Assert.That(events.GetArrayLength()).IsEqualTo(2);
@@ -536,17 +555,18 @@ public sealed class NativeHookTests
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("attribution-app");
-        var hook = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "attrib", ["AGENTTRACE_ACTOR"] = "agent-y", ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
+        const string session = "claude:claude-sess-1";
+        string settings = fx.SettingsFile("attrib-settings.json", (repo, "full"));
 
-        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", repo), repo, hook)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "preBashOk", repo, "hook-only-step", "toolu_h1"), repo, hook)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "postBashOk", repo, "hook-orphan-step", "toolu_h2"), repo, hook)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "preRead", repo), repo, hook)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Cli(repo, "command", "start", "--session", "attrib", "--actor", "agent-y", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Cli(repo, "command", "end", "--session", "attrib", "--actor", "agent-y", "--command", "dotnet test", "--exit-code", "0")).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Cli(repo, "operation", "start", "--session", "attrib", "--actor", "agent-y", "--kind", "external", "--name", "svc")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", repo), repo, null, settings)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "preBashOk", repo, "hook-only-step", "toolu_h1"), repo, null, settings)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", ShellEdge("claude", "postBashOk", repo, "hook-orphan-step", "toolu_h2"), repo, null, settings)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "preRead", repo), repo, null, settings)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "start", "--session", session, "--actor", "agent-y", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "command", "end", "--session", session, "--actor", "agent-y", "--command", "dotnet test", "--exit-code", "0")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(repo, "operation", "start", "--session", session, "--actor", "agent-y", "--kind", "external", "--name", "svc")).ExitCode).IsEqualTo(0);
 
-        ProcessResult report = await fx.Cli(repo, "report", "--session", "attrib", "--repo", repo);
+        ProcessResult report = await fx.Cli(repo, "report", "--session", session, "--repo", repo);
         await Assert.That(report.ExitCode).IsEqualTo(0);
         string[] lines = report.Stdout.Split('\n');
 
@@ -573,6 +593,9 @@ public sealed class NativeHookTests
 
         await Assert.That(report.Stdout.Contains("(manual=3, hook-observed=4)", StringComparison.Ordinal)).IsTrue();
     }
+
+    /// <summary>The automatic native session key the fixture payloads produce for each provider.</summary>
+    private static string NativeSession(string runtime) => runtime == "claude" ? "claude:claude-sess-1" : "codex:codex-thread-1";
 
     private static JsonObject ShellEdge(string runtime, string name, string repo, string command, string toolUseId)
     {
@@ -643,11 +666,36 @@ internal sealed class HookFixture : IDisposable
         return (JsonObject)all[name]!.DeepClone();
     }
 
-    public Task<ProcessResult> Ingest(string source, string stdin, string workingDirectory, IReadOnlyDictionary<string, string?>? env = null)
-        => RunAsync(workingDirectory, env, stdin, "ingest", source);
+    /// <summary>Runs the real ingest command. <paramref name="settings"/> is the disposable operator settings file (test seam; hooks never pass it).</summary>
+    public Task<ProcessResult> Ingest(string source, string stdin, string workingDirectory, IReadOnlyDictionary<string, string?>? env = null, string? settings = null)
+        => settings is null
+            ? RunAsync(workingDirectory, env, stdin, "ingest", source)
+            : RunAsync(workingDirectory, env, stdin, "ingest", source, "--settings", settings);
 
-    public Task<ProcessResult> Ingest(string source, JsonObject payload, string workingDirectory, IReadOnlyDictionary<string, string?>? env = null)
-        => Ingest(source, payload.ToJsonString(), workingDirectory, env);
+    public Task<ProcessResult> Ingest(string source, JsonObject payload, string workingDirectory, IReadOnlyDictionary<string, string?>? env = null, string? settings = null)
+        => Ingest(source, payload.ToJsonString(), workingDirectory, env, settings);
+
+    /// <summary>
+    /// Writes one operator settings file inside the disposable root. With no entries the path is returned and nothing is created,
+    /// which models an absent operator file.
+    /// </summary>
+    public string SettingsFile(string name, params (string Repo, string Mode)[] entries)
+    {
+        string path = Path.Combine(Root, name);
+        if (entries.Length == 0)
+        {
+            return path;
+        }
+
+        var list = new JsonArray();
+        foreach ((string repo, string mode) in entries)
+        {
+            list.Add(new JsonObject { ["repositoryRoot"] = Path.GetFullPath(repo), ["mode"] = mode });
+        }
+
+        File.WriteAllText(path, new JsonObject { ["schemaVersion"] = 1, ["commandCapture"] = list }.ToJsonString());
+        return path;
+    }
 
     public Task<ProcessResult> Cli(string workingDirectory, params string[] args) => RunAsync(workingDirectory, null, null, args);
 

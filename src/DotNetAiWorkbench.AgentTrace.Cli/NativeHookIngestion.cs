@@ -6,14 +6,17 @@ namespace DotNetAiWorkbench.AgentTrace;
 /// <summary>Malformed supported input or a recorder failure. The CLI reports it on stderr and exits 1; it never blocks the runtime.</summary>
 internal sealed class HookIngestException(string message) : Exception(message);
 
+/// <summary>
+/// The result of one accepted payload: whether an event was appended, and an optional sanitized warning for the operator
+/// (for example unusable capture settings). A quiet skip is not recorded and carries no warning.
+/// </summary>
+internal readonly record struct HookIngestOutcome(bool Recorded, string? Warning);
+
 /// <summary>Documented native hook vocabulary shared by the Claude Code and Codex registrations.</summary>
 internal static class NativeHooks
 {
     public const string Claude = "claude";
     public const string Codex = "codex";
-    public const string SessionVariable = "AGENTTRACE_SESSION";
-    public const string ActorVariable = "AGENTTRACE_ACTOR";
-    public const string CaptureVariable = "AGENTTRACE_CAPTURE_COMMANDS";
     public const int HookTimeoutSeconds = 5;
 
     private static readonly string[] SharedEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
@@ -31,14 +34,24 @@ internal static class NativeHookRecorder
 {
     private static readonly string[] IgnoredIdentities = [".agenttrace/", "/.agenttrace/", ".agenttrace/sessions/", "/.agenttrace/sessions/", "**/.agenttrace/"];
 
-    /// <summary>Returns true when an event was appended; false for a quiet skip (unsupported event name, no repository, or unadopted repository).</summary>
-    public static bool Ingest(string source, string payloadText)
+    /// <summary>
+    /// The one-line sanitized stderr form of a warning. Hooks never print to stdout, so this is the only non-empty output on success.
+    /// </summary>
+    public static string WarningLine(string source, string warning) => $"AgentTrace ingest {source}: {warning}";
+
+    /// <summary>
+    /// Records one payload. Identity is always provider-native: the session is <c>provider:native session_id</c> and the actor adds
+    /// <c>:agent_id</c> when the payload names a subagent. No inherited AgentTrace variable is read. Command capture follows the
+    /// operator-local policy for the payload's Git root; <paramref name="settingsPath"/> is null for the installed default.
+    /// Quiet skips (unsupported event, no repository, unadopted repository) return Recorded = false.
+    /// </summary>
+    public static HookIngestOutcome Ingest(string source, string payloadText, string? settingsPath = null)
     {
         JsonObject payload = ParsePayload(payloadText);
         string eventName = RequiredString(payload, "hook_event_name");
         if (!NativeHooks.Events(source).Contains(eventName, StringComparer.Ordinal))
         {
-            return false;
+            return new HookIngestOutcome(false, null);
         }
 
         string nativeSession = RequiredString(payload, "session_id");
@@ -52,21 +65,21 @@ internal static class NativeHookRecorder
         string? root = FindGitRoot(cwd);
         if (root is null || !IsAdopted(root))
         {
-            return false;
+            return new HookIngestOutcome(false, null);
         }
 
-        string session = NonEmptyVariable(NativeHooks.SessionVariable) ?? $"{source}:{nativeSession}";
-        string actor = NonEmptyVariable(NativeHooks.ActorVariable) ?? (agentId is null ? $"{source}:{nativeSession}" : $"{source}:{nativeSession}:{agentId}");
-        bool capture = Environment.GetEnvironmentVariable(NativeHooks.CaptureVariable) == "1";
+        string session = $"{source}:{nativeSession}";
+        string actor = agentId is null ? session : $"{session}:{agentId}";
+        (CommandCaptureMode mode, string? warning) = CommandCapturePolicy.Effective(settingsPath ?? CommandCapturePolicy.DefaultPath(), root);
 
-        TraceEvent? item = Translate(source, eventName, payload, nativeSession, agentId, session, actor, capture);
+        TraceEvent? item = Translate(source, eventName, payload, nativeSession, agentId, session, actor, mode == CommandCaptureMode.Full);
         if (item is null)
         {
-            return false;
+            return new HookIngestOutcome(false, null);
         }
 
         new TraceService(root).RecordHookEvent(item);
-        return true;
+        return new HookIngestOutcome(true, warning);
     }
 
     private static TraceEvent? Translate(string source, string eventName, JsonObject payload, string nativeSession, string? agentId, string session, string actor, bool capture)
@@ -227,12 +240,6 @@ internal static class NativeHookRecorder
     private static bool IsTrue(JsonObject payload, string name)
         => payload.TryGetPropertyValue(name, out JsonNode? node) && node is JsonValue value && value.TryGetValue(out bool flag) && flag;
 
-    private static string? NonEmptyVariable(string name)
-    {
-        string? value = Environment.GetEnvironmentVariable(name);
-        return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
     /// <summary>Nearest ancestor of the payload cwd holding a .git directory or worktree .git file; the recorder's own directory is never consulted.</summary>
     private static string? FindGitRoot(string cwd)
     {
@@ -251,7 +258,7 @@ internal static class NativeHookRecorder
     }
 
     /// <summary>A repository is adopted by a valid root .agenttrace.json or a root .gitignore entry that covers the default store.</summary>
-    private static bool IsAdopted(string root)
+    internal static bool IsAdopted(string root)
     {
         if (File.Exists(Path.Combine(root, ".agenttrace.json")))
         {

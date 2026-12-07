@@ -8,22 +8,45 @@ The normal distribution mechanism is a local deployment from committed source. N
 
 ### Workstation setup (operator only)
 
-Use Windows 11, PowerShell 7, Git and the .NET 11 SDK. Choose an ordinary local source checkout and a separate local installation root outside all source and consumer worktrees. Clone the [workbench repository](https://github.com/carlrabbit/dotnet-ai-code-hygiene) or reuse your clean checkout. Set the following machine-local variables (replace placeholders):
+Use Windows 11, PowerShell 7, Git and the .NET 11 SDK. Choose an ordinary local source checkout and a separate installation root on a fixed local volume, outside all source and consumer worktrees. Clone the [workbench repository](https://github.com/carlrabbit/dotnet-ai-code-hygiene) or reuse your clean checkout. Replace the placeholders below with your own absolute paths; do not track actual machine paths.
+
+Save the installation root once. Setup writes only that root to an operator-local setup file under your local application data folder. It changes no environment variable, PATH entry or hook:
 
 ```powershell
-$env:WORKBENCH_SOURCE = '<absolute path to workbench checkout>'
-$env:WORKBENCH_HOME = '<absolute path to installation root>'
+& '<absolute path to workbench checkout>\eng\setup.ps1' -InstallationRoot '<absolute path to installation root>'
 ```
 
-The root must be absent, empty or owned by the current installation protocol. Set these values in your user environment for independent shells; do not track actual paths. No administrative install is needed. On the dedicated development workstation, the operator should also set the user environment variable `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` to prevent SDK first-run initialization in disposable CLI homes from growing the user PATH. Keep any required real global-tool directories configured explicitly. The workbench does not change this persistent setting itself. From clean updated main:
+The root must be absent, empty, or an existing owned installation. An existing owned protocol-2 root is accepted by setup: setup only records the root and never changes its installation files, and ordinary deploy still refuses a protocol-2 root until `-UpgradeLauncher` (below) is run. From a clean committed checkout of main, deploy and check the result:
 
 ```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1')
-$env:Path = "$(Join-Path $env:WORKBENCH_HOME 'bin');$env:Path"
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/status.ps1')
+& '<absolute path to workbench checkout>\eng\deploy.ps1'
+& '<absolute path to workbench checkout>\eng\status.ps1'
 ```
 
-Add the configured bin directory to user PATH once, and open a fresh shell. The script does not change persistent environment or PATH. Migration from the earlier revision-pinning installation: use a new absent or empty installation root, deploy main there, replace the old workbench bin entry in user PATH and clear obsolete WORKBENCH_REVISION settings. Keep the old root untouched until no tools are running and you decide to remove it. An old protocol installation cannot be upgraded in place by deploy. No automatic migration or removal.
+Add `<absolute path to installation root>\bin` to your user PATH once, then open a fresh shell. The scripts never change persistent PATH or environment variables. Ordinary commands do not read any Workbench environment variable: the launchers find their installation from their own location and always use the default channel, except that a leading `--workbench-dev` argument selects the development channel for that one invocation. Setting `WORKBENCH_HOME`, `WORKBENCH_DEV`, `WORKBENCH_SOURCE` or `WORKBENCH_REVISION` has no effect; status reports any that remain set. Set `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` on a dedicated development workstation if SDK first-run initialization grows your user PATH; the workbench does not change that setting itself.
+
+**Persistence and overrides.** `eng\setup.ps1 -InstallationRoot <path>` is the only command that persists the installation root; it saves that root to the setup file, and it never creates, repairs or modifies installation files. `-InstallationRoot <path>` on deploy or status is an invocation override for that one run and is never saved. `-SettingsPath <path>` replaces the setup file location for disposable administration and tests.
+
+**Upgrading a protocol-2 installation (before M0043).** Ordinary deploy refuses a protocol-2 root with this instruction. Close every agent runtime and other Workbench tool, then run the explicit in-place upgrade against the same root:
+
+```powershell
+& '<absolute path to workbench checkout>\eng\deploy.ps1' -UpgradeLauncher
+```
+
+The upgrade builds the complete new deployment and the complete new launcher set first, and verifies them in a staged copy before anything installed is touched. It then backs up the previous ownership marker, default pointer and bin directory into an identified folder under the root, installs the new set, and verifies all three entrypoints under absent and contradictory stale variables. If the switch cannot be verified, the previous marker, pointer and bin are restored byte-for-byte and the old launcher is checked again. The upgrade never changes the development channel and is not combined with `-Dev`. Old deployments are retained and remain unused. A protocol-1 installation (the earlier revision-pinning launchers) is not upgraded in place. Migrate it by deploying to a new absent or empty root, replacing the old bin entry in user PATH, and clear obsolete WORKBENCH_REVISION settings, leaving the old root untouched until no tools are running.
+
+**Recovering from an upgrade that was interrupted abruptly (manual, operator only).** A caught failure is rolled back automatically: the deploy output then says `restored exactly`, and the previous files are already back in place and verified; no manual step is needed. If the output instead says the previous installation `could not be fully restored`, follow the recovery locations it names with this procedure. Use this procedure also when a process was killed or the machine stopped during `-UpgradeLauncher` and no rollback message was printed.
+
+1. Stop all Workbench activity: agent runtimes, `dotnet autoformat`, `dotnet hygiene`, `agenttrace`, and any shell that has the installation's `bin` on its PATH. Do not run deploy or upgrade while anything is still running.
+2. Identify the backup belonging to the interrupted attempt, using the recovery path printed by deploy if available. Otherwise identify the unique directory created during that invocation under `<root>\upgrade-backups\<UTC stamp>-<id>\`. The timestamp records the switch/backup creation time **after** the build and staging checks, not the command start time. Never use an older backup merely because it is complete. If no backup exists for the attempt and the original installation is demonstrably intact, no switch recovery is necessary. If the attempt or original state cannot be identified, stop and report rather than guess.
+3. Inspect the state before moving or overwriting anything. The backup marker and optional default pointer are written before the original bin is moved. Compare the marker, pointer and bin at the root and in the identified backup:
+   - If the original protocol-2 bin is still at the root and the backup has no bin, the move may not have occurred, or rollback may already have returned it. Confirm the original marker and default pointer are intact against known prior state or complete backup copies. If they are intact, proceed to verification without replacing the bin. Otherwise stop and report.
+   - If the backup contains the complete original protocol-2 bin and marker, and the root bin is missing, restore the original bin as below.
+   - If the backup contains the complete original protocol-2 bin and marker, and the root bin exists, preserve the current root bin by moving it to a new, unused sibling location inside this attempt's backup before restoring the original bin. Never overwrite an earlier preserved directory.
+   - If the backup is incomplete or it is not clear which bin or pointer is original, stop and report.
+4. When restoration is necessary, move the identified original backup bin to `<root>\bin`. Copy the exact saved `workbench-installation.json` over the root marker. Copy the saved `active.json` over the root default pointer, or remove the root default pointer only if its original absence is established. Leave `dev.json`, deployment directories and other backups untouched.
+5. Verify the restored original installation in a separate disposable PowerShell process. Within that process set `WORKBENCH_HOME` to the installation root and `WORKBENCH_DEV` to `0`; invoke the original launcher by absolute path (`& '<root>\bin\agenttrace.exe' --build-info`). Confirm its deployment ID matches the established original default pointer. Close that process without changing persistent environment settings or PATH. If the original default pointer was absent, there is no default deployment to verify: confirm its absence and the original marker/bin instead. A mismatch or uncertain state means stop and report.
+6. Only after establishing the original state may the operator retry the explicit upgrade, or leave the original installation in place. Retain the backup and staging evidence until recovery is confirmed; no cleanup is required to retry.
 
 ### Ordinary use
 
@@ -50,8 +73,8 @@ All three should identify the same deployment in the selected channel. No consum
 Update the source checkout to the desired clean committed main revision using the normal Git workflow, then run:
 
 ```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/deploy.ps1')
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/status.ps1')
+& '<absolute path to workbench checkout>\eng\deploy.ps1'
+& '<absolute path to workbench checkout>\eng\status.ps1'
 ```
 
 Deploy builds all three tools and makes the complete result the default in one explicit operation. It does not fetch, switch branches, increment versions, pack, publish or run release qualification. A failed deployment leaves the previous selected version unchanged. No separate activation step. To restore an earlier main revision, deploy again from a clean checkout of that known-good commit. Running processes keep their already-selected executable; later invocations follow the current channel. Old build directories are not selectable through the launcher and are not automatically deleted; an operator may remove unused ones when no commands are running. No automatic rollback or retained-version management.
@@ -61,14 +84,12 @@ Deploy builds all three tools and makes the complete result the default in one e
 There is one shared development channel, separate from the default. An explicitly authorized workbench developer can build from a clean committed development branch/worktree:
 
 ```powershell
-& (Join-Path $hotfixWorktree 'eng/deploy.ps1') -Dev
-$env:WORKBENCH_DEV = '1'
-dotnet autoformat --build-info
-# Run only the authorized development or hotfix task.
-Remove-Item Env:\WORKBENCH_DEV
+& '<absolute path to hotfix worktree>\eng\deploy.ps1' -Dev
+agenttrace --workbench-dev --build-info
+# Run only the authorized development or hotfix task with the leading --workbench-dev argument.
 ```
 
-Here $hotfixWorktree is the local path of the authorized clean workbench worktree. Deploy -Dev changes only the development channel; it never changes the default. The environment selector chooses development only when set to 1; unset, empty or 0 chooses the default. Other values are configuration errors. Selecting development before it has been deployed fails with an instruction to deploy it; it never silently falls back. Set the selector only in development processes, not the persistent user environment. Independent shells need their own selector. Both channels are deliberately mutable: the next invocation sees the latest deployment of its channel. Coordinate development-channel updates serially; no per-agent versions. Ordinary consumer milestones do not prescribe hotfixes, channel selection or version pinning.
+Deploy -Dev changes only the development channel; it never changes the default. Selection is per invocation: a leading `--workbench-dev` argument selects the development channel for that one command and nothing else, and no environment variable selects it. Ordinary invocations always use the default channel. Selecting development before it has been deployed fails with exit code 70 and a message to deploy it; it never silently falls back. Both channels are deliberately mutable: the next invocation sees the latest deployment of its channel. Coordinate development-channel updates serially; no per-agent versions. Ordinary consumer milestones do not prescribe hotfixes, channel selection or version pinning.
 
 A workbench defect can be fixed in a separately authorized workbench branch and PR; use the dev channel to test it without changing the default, disclose the fix to the consumer reviewer if relevant, then return to default use. New policy and architecture remain planner decisions. A merge does not itself deploy anything.
 
@@ -77,7 +98,7 @@ A workbench defect can be fixed in a separately authorized workbench branch and 
 Old global tools, explicit tool paths, or ancestor local manifests may resolve before the intended command. Inspect resolution from the actual consumer directory:
 
 ```powershell
-& (Join-Path $env:WORKBENCH_SOURCE 'eng/status.ps1')
+& '<absolute path to workbench checkout>\eng\status.ps1'
 Get-Command dotnet-autoformat,dotnet-hygiene,agenttrace -All -ErrorAction SilentlyContinue
 dotnet tool list --global
 dotnet tool list --local
@@ -89,9 +110,9 @@ agenttrace --build-info
 Inspect ancestor manifests and any previously configured tool paths too; a PATH listing alone does not establish which command `dotnet` actually runs. Compare with the intended launcher directly:
 
 ```powershell
-& (Join-Path $env:WORKBENCH_HOME 'bin/dotnet-autoformat.exe') --build-info
-& (Join-Path $env:WORKBENCH_HOME 'bin/dotnet-hygiene.exe') --build-info
-& (Join-Path $env:WORKBENCH_HOME 'bin/agenttrace.exe') --build-info
+& '<absolute path to installation root>\bin\dotnet-autoformat.exe' --build-info
+& '<absolute path to installation root>\bin\dotnet-hygiene.exe' --build-info
+& '<absolute path to installation root>\bin\agenttrace.exe' --build-info
 ```
 
 If an older installation shadows the launcher, correct your user PATH or explicitly uninstall only the conflicting workbench package in its original scope. For example, if the global listing shows the old Hygiene package, an authorized operator can run `dotnet tool uninstall --global DotNetAiCodeHygiene.Tool`. For a local manifest use `dotnet tool uninstall --local <workbench-package-id> --tool-manifest <manifest-path>` only after confirming the manifest and reviewing its change; for a tool path use `dotnet tool uninstall --tool-path <old-tool-path> <workbench-package-id>`. Preserve unrelated packages and local configuration. Do not remove installations automatically. Use the direct configured launcher until conflicts are resolved. Recheck all three build-info outputs; do not proceed with an unexpected revision.
@@ -144,23 +165,24 @@ Run these commands only for the runtimes you use, after deploying the updated Wo
 
 **Adoption (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. Other repositories are skipped without creating any files. Each callback is routed to the Git root of its payload's working directory, so a runtime that moves between repositories records each callback in the repository it reports.
 
-**Launch context (optional, inherited by the runtime).** Set keys before launching the runtime so that hook events from that launch share one logical session and actor. Without them the keys fall back to `<runtime>:<native session id>`, and subagents add their native agent identity to the actor.
+**Native identity (no launch variables).** Each hook event carries the runtime's own identity. The session is `<runtime>:<native session id>` (for example `claude:<id>` or `codex:<id>`), and the actor is that session, or `<session>:<agent id>` for a subagent. Two concurrent sessions therefore never share a stream, even when they use the same tool-use identifier. Use the printed key with reports: `agenttrace sessions` lists them, `agenttrace report --session <key>` reports one session (add `--actor <actor>` to select a subagent), and `agenttrace report --all` reports every session with no cross-session pairing. Launch keys such as `AGENTTRACE_SESSION`, `AGENTTRACE_ACTOR` and `AGENTTRACE_CAPTURE_COMMANDS` are no longer read and are reported by status if they remain set.
+
+**Command capture policy (operator, per repository).** By default a hook records the command fingerprint, never the command text. Full command text on command starts is an explicit operator setting stored outside the repository, in `DotNetAiWorkbench/agenttrace-settings.json` under your local application data folder, for one canonical repository root:
 
 ```powershell
-$env:AGENTTRACE_SESSION = 'M0041-field-test'
-$env:AGENTTRACE_ACTOR   = 'implementer-a'
-# Explicit operator opt-in: store full shell command text on command starts only.
-# $env:AGENTTRACE_CAPTURE_COMMANDS = '1'
-claude # or codex
+agenttrace config capture --repo '<absolute path to repository>' --mode full
+agenttrace config capture --repo '<absolute path to repository>' --mode fingerprint
 ```
 
-Launch from the adopted repository. After the runtime exits, from that same repository run `agenttrace sessions` and `agenttrace report --session M0041-field-test`. For another repository, append `--repo` followed by its actual path. These PowerShell variables persist in the launching shell; clear them before unrelated work with `Remove-Item Env:AGENTTRACE_SESSION, Env:AGENTTRACE_ACTOR, Env:AGENTTRACE_CAPTURE_COMMANDS -ErrorAction SilentlyContinue`. Without launch keys, use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
+Matching is an exact, case-insensitive canonical-root comparison on Windows. A malformed, duplicate or unknown policy fails closed to fingerprint capture, and the hook prints a sanitized warning on stderr; the runtime is never blocked.
 
-**Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. `AGENTTRACE_CAPTURE_COMMANDS=1` in the launch environment stores the full text on command starts only. Tool responses, error strings, prompts, file contents, patch text, transcript paths, arbitrary tool arguments and raw hook JSON are never persisted. Hooks never print decisions and never exit 2. A malformed supported payload or recorder failure exits 1 with a sanitized stderr message; the runtime is not blocked. Hooks are synchronous with a 5-second timeout.
+Launch from the adopted repository. After the runtime exits, from that same repository run `agenttrace sessions`, identify the recorded native session that is yours, and run `agenttrace report --session <that key>`; if several concurrent sessions make yours uncertain, use `agenttrace report --all` and disclose the uncertainty. For another repository, append `--repo` followed by its actual path. No launch variables are needed; use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
+
+**Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. The operator capture policy above stores the full text on command starts only for a repository configured with `--mode full`. Tool responses, error strings, prompts, file contents, patch text, transcript paths, arbitrary tool arguments and raw hook JSON are never persisted. Hooks never print decisions and never exit 2. A malformed supported payload or recorder failure exits 1 with a sanitized stderr message; the runtime is not blocked. Hooks are synchronous with a 5-second timeout.
 
 **Coverage limits.** Hook observation is not complete process monitoring. Background commands, cancellations before a hook fires, input rewrites, missing terminal hooks and runtime switches can leave gaps, which reports show as unmatched or unattributed. Claude `PostToolUseFailure` is used only for Claude. Codex `PostToolUse` means a result arrived and has no reliable native exit code, so its outcome is recorded as `observed-result`. Native exit codes are never inferred from text. Compaction pairs first in, first out by actor, scoped to the native session.
 
-**Field testing (deferred, not a milestone gate).** For one repository: install the hooks for the runtime you use, trust them in that runtime, launch it with `AGENTTRACE_SESSION` set, do ordinary work that runs shell commands and reads or edits files, then run `agenttrace report --session M0041-field-test` (or use the actual key listed by `agenttrace sessions`). Compare event counts, fingerprints or opted-in command text, and observed pairs with the work performed. Default fingerprint-only traces cannot display readable command text. Record gaps such as commands missing from the trace, unexpected manual/hook duplicates, or missing ends. Keep registration for ongoing use, or remove it with the matching uninstall command above. Report any dispatch or coverage problems; successful registration is not proof of actual runtime compatibility.
+**Field testing (deferred, not a milestone gate).** For one repository: install the hooks for the runtime you use, trust them in that runtime, launch it normally, do ordinary work that runs shell commands and reads or edits files, then run `agenttrace sessions` and report the recorded native session that is yours (`agenttrace report --session <key>`), or `agenttrace report --all` if concurrent sessions leave attribution uncertain. Compare event counts, fingerprints or opted-in command text, and observed pairs with the work performed. Default fingerprint-only traces cannot display readable command text. Record gaps such as commands missing from the trace, unexpected manual/hook duplicates, or missing ends. Keep registration for ongoing use, or remove it with the matching uninstall command above. Report any dispatch or coverage problems; successful registration is not proof of actual runtime compatibility.
 
 ## Independent Autoformat
 
@@ -278,7 +300,7 @@ The pre-1.0 planning policy is in [Project Guidance](docs/PROJECT-GUIDANCE.md), 
 
 ## Planning for workbench usage
 
-The provider's [planning extension](docs/planning-extension/EXTENSION.md) explains when and how planners prescribe existing workbench operations in a consumer milestone. It is declarative Markdown for Agentic Project Guides 1.2.0, not executable integration. When a project explicitly adopts it, copy the file at an approved provider commit to `.guide/extensions/dotnet-ai-workbench/EXTENSION.md`, record that commit and any local modifications in its provenance, and add `{"id":"dotnet-ai-workbench","version":"0.2.0"}` to the project's schema-2 `planningExtensions` array in `.guide-profile.json`. Preserve existing registrations. Select tool scopes and local skills during adoption. The planner resolves the extension into ordinary milestone authority and concrete prompt instructions; the implementer uses the tools directly. No automatic activation, installer or registry.
+The provider's [planning extension](docs/planning-extension/EXTENSION.md) explains when and how planners prescribe existing workbench operations in a consumer milestone. It is declarative Markdown for Agentic Project Guides 1.2.0, not executable integration. When a project explicitly adopts it, copy the file at an approved provider commit to `.guide/extensions/dotnet-ai-workbench/EXTENSION.md`, record that commit and any local modifications in its provenance, and add `{"id":"dotnet-ai-workbench","version":"0.3.0"}` to the project's schema-2 `planningExtensions` array in `.guide-profile.json`. Preserve existing registrations. Select tool scopes and local skills during adoption. The planner resolves the extension into ordinary milestone authority and concrete prompt instructions; the implementer uses the tools directly. No automatic activation, installer or registry.
 
 ## Self-Contained Agent Skills
 

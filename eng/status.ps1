@@ -1,32 +1,44 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Read-only report of the local workbench installation: both channels, the effective channel and command-resolution conflicts.
+Read-only report of the local workbench installation: root, protocol, both channels and command-resolution conflicts.
 
 .DESCRIPTION
-Reports the default and development deployments, the channel that this process's WORKBENCH_DEV selects, and the entrypoints
-that PATH would resolve. A missing development channel is normal unless it is the selected channel; a missing default is an
-error when it is selected. It changes nothing and removes nothing. It exits nonzero when a selected channel is absent or
-invalid, a present channel is invalid, the selector is invalid, or another command shadows a workbench entrypoint.
+Reports the installation root and where it came from, the ownership protocol, the default and development deployments, the
+entrypoints that PATH would resolve, and any obsolete Workbench environment variables that are set (they are never read). It
+changes nothing and removes nothing. It exits nonzero when the root is unconfigured, a present channel is invalid, an entrypoint
+is missing or shadowed, the installation needs the protocol-2 upgrade, or the ownership marker or a channel is invalid. Obsolete
+Workbench environment variables that remain set are reported as informational only: protocol 3 ignores them, so they never change
+the exit code, and their values are never printed.
 #>
 [CmdletBinding()]
-param([switch] $Help)
+param(
+    [string] $InstallationRoot,
+    [string] $SettingsPath,
+    [switch] $Help
+)
 $ErrorActionPreference = 'Stop'
 
 if ($Help) {
-    Write-Output 'Usage: .\eng\status.ps1'
-    Write-Output 'Read-only: shows the default and development deployments, the effective channel for WORKBENCH_DEV, and PATH or manifest conflicts.'
+    Write-Output 'Usage: .\eng\status.ps1 [-InstallationRoot <path>] [-SettingsPath <path>]'
+    Write-Output 'Read-only: shows the installation root, both channels and PATH resolution. Obsolete Workbench variables are listed by name as informational only.'
     return
 }
 
 Import-Module (Join-Path $PSScriptRoot 'deployment/Deployment.psm1') -Force
 $problems = [System.Collections.Generic.List[string]]::new()
-$root = Get-WorkbenchConfiguredRoot
-Write-Output "Installation root: $root"
-try { Assert-WorkbenchOwnedRoot -Root $root; Write-Output 'Ownership marker: valid' }
+try { $resolved = Resolve-WorkbenchRoot -InstallationRoot $InstallationRoot -SettingsPath $SettingsPath }
+catch {
+    Write-Output "Installation root: $($_.Exception.Message)"
+    Write-Output 'Status: attention required (root).'
+    exit 1
+}
+$root = $resolved.Root
+Write-Output "Installation root: $root (from $($resolved.Source))"
+try { Assert-WorkbenchOwnedRoot -Root $root; Write-Output 'Ownership marker: valid (protocol 3)' }
 catch { Write-Output "Ownership marker: $($_.Exception.Message)"; $problems.Add('ownership') }
 
-# Each channel: its selected deployment, or 'absent' (normal for development when unselected), or an invalid pointer or deployment.
+# Each channel: its selected deployment, or 'absent' (normal for development when never deployed), or an invalid pointer or deployment.
 $selectedIds = @{}
 $channelLabels = @{ default = 'Default channel'; development = 'Development channel' }
 foreach ($channel in 'default', 'development') {
@@ -50,31 +62,20 @@ foreach ($channel in 'default', 'development') {
     }
 }
 
-$selector = [Environment]::GetEnvironmentVariable('WORKBENCH_DEV')
-$selectorText = if ([string]::IsNullOrEmpty($selector)) { 'unset' } else { "'$selector'" }
-try {
-    $effective = Get-WorkbenchChannelSelection -Value $selector
-    Write-Output "Selector WORKBENCH_DEV: $selectorText selects the $effective channel."
-    if ($selectedIds.ContainsKey($effective)) {
-        Write-Output "Effective channel: $effective ($($selectedIds[$effective]))"
-    }
-    else {
-        Write-Output "Effective channel: $effective has no valid deployment. Run eng/deploy.ps1$(if ($effective -eq 'development') { ' -Dev' }) from a clean committed checkout, or correct WORKBENCH_DEV."
-        $problems.Add('effective')
-    }
-}
-catch {
-    Write-Output "Selector WORKBENCH_DEV: $selectorText is invalid. $($_.Exception.Message)"
-    Write-Output 'Effective channel: none.'
-    $problems.Add('selector')
-}
+Write-Output 'Launch channel: ordinary commands use the default channel; a leading --workbench-dev selects the development channel per invocation.'
+if (-not $selectedIds.ContainsKey('default')) { Write-Output 'Default channel: no valid deployment; ordinary commands cannot run until .\eng\deploy.ps1 succeeds.'; $problems.Add('default-missing') }
+
+# Informational only: protocol 3 never reads these names, so their presence is not a health problem and needs no cleanup.
+$obsolete = @(Get-WorkbenchObsoleteVariables | Where-Object { $null -ne [Environment]::GetEnvironmentVariable($_) })
+if ($obsolete.Count -gt 0) { Write-Output "Obsolete environment variable names set (ignored by protocol 3; no action required): $($obsolete -join ', ')" }
+else { Write-Output 'Obsolete environment variables: none set.' }
 
 $bin = Join-Path $root 'bin'
 Write-Output 'Command resolution:'
 foreach ($entry in @((Get-WorkbenchEntrypoints).Values)) {
     $expected = Join-Path $bin $entry
     $candidates = @(Get-Command ([IO.Path]::GetFileNameWithoutExtension($entry)) -All -CommandType Application -ErrorAction SilentlyContinue)
-    if ($candidates.Count -eq 0) { Write-Output "  ${entry}: not on PATH; attention required (add the configured bin directory to PATH, or invoke $expected directly)"; $problems.Add('missing'); continue }
+    if ($candidates.Count -eq 0) { Write-Output "  ${entry}: not on PATH; add $bin to PATH, or invoke $expected directly."; $problems.Add('missing'); continue }
     $first = $candidates[0].Source
     if ([string]::Equals($first, $expected, [StringComparison]::OrdinalIgnoreCase)) { Write-Output "  ${entry}: resolves to the configured launcher" }
     else { Write-Output "  ${entry}: CONFLICT, PATH resolves $first first; remove or reorder the shadowing command, or invoke $expected directly."; $problems.Add('shadowed') }

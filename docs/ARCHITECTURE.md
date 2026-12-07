@@ -304,8 +304,9 @@ clean committed source checkout
   -> SDK publish (one complete immutable directory per deployment)
   -> default deploy: atomically replace active.json
   -> dev deploy:     atomically replace dev.json
-bin/ native launchers
-  -> WORKBENCH_DEV == 1: dev.json; otherwise active.json (valid 0/unset/empty)
+bin/ native launchers (protocol 3; root = parent of bin, read from the launcher's own location)
+  -> leading --workbench-dev argument (per invocation): dev.json; otherwise active.json
+  -> no Workbench environment variable is read (WORKBENCH_HOME, WORKBENCH_DEV, WORKBENCH_SOURCE, WORKBENCH_REVISION)
   -> selected deployment manifest -> absolute product apphost
 ```
 

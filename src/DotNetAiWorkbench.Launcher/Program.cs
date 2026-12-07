@@ -8,18 +8,28 @@ namespace DotNetAiWorkbench.Launcher;
 /// product is returned unchanged. Resolution failures are reported on stderr and exit with <see cref="FailureExitCode"/>;
 /// the launcher never falls back to another channel, binary or source build.
 /// </summary>
+/// <remarks>
+/// The installation is found from this launcher's own location (its parent <c>bin</c> directory). No Workbench environment
+/// variable is read. A leading <see cref="DevelopmentSelector"/> argument selects the development channel for this one
+/// invocation and is removed before the remaining arguments are forwarded unchanged.
+/// </remarks>
 internal static class Program
 {
     /// <summary>Exit status for a launcher resolution or configuration failure (not a product result).</summary>
     internal const int FailureExitCode = 70;
+
+    /// <summary>The only launcher-reserved argument: selects the development channel when it is the first argument.</summary>
+    internal const string DevelopmentSelector = "--workbench-dev";
 
     private static int Main(string[] args)
     {
         string name = Path.GetFileNameWithoutExtension(Environment.ProcessPath ?? "dotnet-workbench");
         try
         {
-            ProductLaunch launch = Installation.Resolve(Environment.ProcessPath, Environment.GetEnvironmentVariable("WORKBENCH_HOME"), Environment.GetEnvironmentVariable("WORKBENCH_DEV"));
-            return Forward(launch, args);
+            bool development = args.Length > 0 && args[0] == DevelopmentSelector;
+            string[] forwarded = development ? args[1..] : args;
+            ProductLaunch launch = Installation.Resolve(Environment.ProcessPath, development);
+            return Forward(launch, forwarded);
         }
         catch (LauncherException error)
         {
