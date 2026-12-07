@@ -1,0 +1,137 @@
+{
+  "schema": "m0047-concurrency-comparison-v1",
+  "baseline": {
+    "head": "050f33dedc3066e5e0bb6c9520772edff187d4f3",
+    "fixtureCommit": "27a69b852c9e58413c5619d44812fab5ce02c4eb (disposable scratch Biome 2.6.10, clean)"
+  },
+  "build": {
+    "buildOnce": "dotnet build of the CLI and the Autoformat test project, Release, once before the runs; 0 errors",
+    "testDllSha256": "bb8427d97699b821e62a5300116baa0a39ca32d315a4a4299f302e9c79837c6e",
+    "testExeSha256": "11823ebdaf48a66e8dd052791f0f2e372e70475039eab1bd50a23ed1dc0b3a34",
+    "tunitPackage": "1.72.16 (pinned in tests/DotNetAiWorkbench.Autoformat.Tests/DotNetAiWorkbench.Autoformat.Tests.csproj)",
+    "concurrencyOption": {
+      "name": "--maximum-parallel-tests",
+      "verified": "present in the built test executable's --help output (TUnit 1.72.16 runner)",
+      "help": "Override maximum parallel tests (defaults to auto-detected optimal value)"
+    },
+    "sdk": "11.0.100 (active), 11.0.100-rc.3.26522.148 also installed",
+    "runtime": ".NET 11.0.0",
+    "bun": "1.4.5",
+    "biome": "2.6.10 (exact, scratch fixture)"
+  },
+  "invocation": {
+    "command": "DotNetAiWorkbench.Autoformat.Tests.exe [--maximum-parallel-tests N] run directly from the built binary, working directory = repository root, AUTOFORMAT_BIOME_FIXTURE set to the scratch fixture",
+    "scope": "complete Autoformat suite, no filter",
+    "sequence": "unrestricted, 4, 8, 16, sequential, 10 s pause between runs",
+    "supervision": "owned-process deadline of 300 s per run, taskkill /T on overrun (no overrun occurred)"
+  },
+  "hostEnvironment": {
+    "os": "Microsoft Windows 10.0.26300",
+    "logicalProcessors": 8,
+    "physicalMemoryGiB": 15.8
+  },
+  "runs": {
+    "unrestricted": {
+      "wallSecondsOrchestrator": 160.184,
+      "runnerReportedDuration": "2m 39s 526ms",
+      "exitCode": 0,
+      "timedOut": false,
+      "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+      "source": "stdout summary; TUnit report not preserved (see limitations)"
+    },
+    "p4": {
+      "wallSecondsOrchestrator": 148.8,
+      "runnerReportedDuration": "2m 28s 026ms",
+      "exitCode": 0,
+      "timedOut": false,
+      "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+      "source": "stdout summary; TUnit report not preserved (see limitations)"
+    },
+    "p8": {
+      "wallSecondsOrchestrator": 132.265,
+      "runnerReportedDuration": "2m 11s 273ms",
+      "exitCode": 0,
+      "timedOut": false,
+      "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+      "source": "stdout summary; TUnit report not preserved (see limitations)"
+    },
+    "p16": {
+      "wallSecondsOrchestrator": 142.021,
+      "runnerReportedDuration": "2m 21s 238ms",
+      "exitCode": 0,
+      "timedOut": false,
+      "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+      "tunitReportTotalDurationSeconds": 141.052,
+      "source": "stdout summary and preserved TUnit report"
+    }
+  },
+  "resources": {
+    "method": "one-second sampling: Get-Counter processor total and available memory; Win32_Process counts of git.exe, biome.exe, dotnet.exe (classified by command line as format, restore, or other), testhost.exe; runner working set by PID",
+    "samples": { "unrestricted": 87, "p4": 127, "p8": 102, "p16": 81 },
+    "cpuPct": {
+      "unrestricted": { "mean": 73.3, "peak": 100.0 },
+      "p4": { "mean": 78.3, "peak": 100.0 },
+      "p8": { "mean": 90.2, "peak": 100.0 },
+      "p16": { "mean": 82.2, "peak": 100.0 }
+    },
+    "hostUsedMemoryMBPeak": { "unrestricted": 11824, "p4": 11485, "p8": 11721, "p16": 11799 },
+    "runnerProcessWorkingSetMBPeak": { "unrestricted": 531, "p4": 415, "p8": 414, "p16": 477 },
+    "childProcessWorkingSetMBPeak": { "unrestricted": 1543, "p4": 572, "p8": 828, "p16": 840 },
+    "peakConcurrentChildProcesses_sampledLowerBound": {
+      "unrestricted": { "git": 37, "biome": 1, "sdkFormat": 8, "sdkRestore": 3, "otherDotnet": 22, "allChildren": 45 },
+      "p4": { "git": 10, "biome": 1, "sdkFormat": 6, "sdkRestore": 2, "otherDotnet": 4, "allChildren": 12 },
+      "p8": { "git": 12, "biome": 1, "sdkFormat": 9, "sdkRestore": 2, "otherDotnet": 8, "allChildren": 14 },
+      "p16": { "git": 22, "biome": 1, "sdkFormat": 7, "sdkRestore": 2, "otherDotnet": 13, "allChildren": 27 }
+    },
+    "meanConcurrentChildProcesses_sampled": {
+      "unrestricted": { "git": 5.41, "sdkFormat": 1.46, "sdkRestore": 0.23, "otherDotnet": 7.62, "allChildren": 14.77 },
+      "p4": { "git": 1.67, "sdkFormat": 1.3, "sdkRestore": 0.09, "otherDotnet": 1.76, "allChildren": 4.83 },
+      "p8": { "git": 3.04, "sdkFormat": 1.97, "sdkRestore": 0.18, "otherDotnet": 2.75, "allChildren": 7.96 },
+      "p16": { "git": 4.9, "sdkFormat": 1.81, "sdkRestore": 0.3, "otherDotnet": 3.69, "allChildren": 10.73 }
+    },
+    "biomeNote": "native Biome is short-lived; a 1 s sampler sees at most one at a time"
+  },
+  "concurrency": {
+    "measuredOnlyFor": "p16",
+    "basis": "TUnit startTime (whole seconds) plus durationMs, sampled each second over the report window",
+    "p16": {
+      "windowSeconds": 141,
+      "meanConcurrentTests": 13.87,
+      "peakConcurrentTests": 47,
+      "summedTestSeconds": 1783.1
+    },
+    "unavailable": [ "unrestricted", "p4", "p8" ],
+    "note": "a peak of 47 exceeds the configured limit of 16. This may be an artifact of whole-second start times that overlap adjacent tests; it is not verified."
+  },
+  "longRunningTestsFromRunnerSlowLines": {
+    "meaning": "tests reported by the runner as still running after 60 s",
+    "unrestricted": { "count": 14 },
+    "p4": { "count": 0 },
+    "p8": { "count": 2, "tests": [ "EngineCanonicalizesCompactFlowBoundariesInOnePass", "SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint" ] },
+    "p16": { "count": 3, "tests": [ "EngineCanonicalizesCompactFlowBoundariesInOnePass", "EngineNormalizesDisposableSdkProjectAndSecondPassIsStable", "SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint" ] }
+  },
+  "expensiveTestSecondsFromPreservedReport": {
+    "onlyAvailableFor": "p16",
+    "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass": 87.37,
+    "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable": 79.24,
+    "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint": 78.69,
+    "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete": 57.68,
+    "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts": 21.32,
+    "BiomeNativeInteropTests.NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions": 32.29
+  },
+  "wallTimeRanking": [
+    { "config": "p8", "wallSeconds": 132.265, "vsUnrestrictedPercent": -17.4 },
+    { "config": "p16", "wallSeconds": 142.021, "vsUnrestrictedPercent": -11.3 },
+    { "config": "p4", "wallSeconds": 148.8, "vsUnrestrictedPercent": -7.1 },
+    { "config": "unrestricted", "wallSeconds": 160.184, "vsUnrestrictedPercent": 0.0 }
+  ],
+  "limitations": [
+    "Each configuration ran once; differences of a few percent are within the noise of single runs.",
+    "Per-run TUnit reports for unrestricted, p4 and p8 were not preserved. The report-copy step read the repository TestResults folder, but the runner writes under the test project's bin folder, and each run overwrote the same file. Only the p16 report survived. Per-test durations, concurrency and failed or skipped test identities are therefore unavailable for those three runs, and this is recorded rather than estimated.",
+    "The resource samples used whole-second sampling, so short-lived child processes (git, native Biome) are undercounted and the peaks are lower bounds.",
+    "Host used memory includes all processes on the machine, not only the test run.",
+    "A locale decimal separator split the CPU column in some sample rows; the analysis rejoined those fields. Values are otherwise unchanged.",
+    "No synthetic load, retries or additional validation runs were used. Wall times are orchestrator-measured from process start to exit."
+  ],
+  "decisionNote": "This file reports factual measurements only. It does not select a concurrency limit; that decision belongs to the planner."
+}
