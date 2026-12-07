@@ -357,10 +357,20 @@ Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
 Research note (non-authoritative): `docs/research/M0045-razor-parser-feasibility.md`; reproducible probe: `docs/research/experiments/M0045/`.
 
 ## M0046 — Biome project-owned file exclusions
-**State:** COMPLETE — A1 accepted by planner (PR #75; not merged). 16 focused passes in 58 s; pre-A1 aggregate 234/234 retained; lengthy validation and performance investigation follow M0046.
+**State:** COMPLETE — merged PR #75 at 1dc21cf2b8fa2d9c0eb294d8ed8f658f5bc98d1e. 16 focused passes in 58 s; pre-A1 aggregate 234/234 retained; deferred validation addressed by M0047.
 **Mode:** AI-executed; ordinary independent PR review
 
 Preserve consumer-owned native Biome root exclusions during explicit adoption and use them before selection preflight, ownership and native batches. Keep canonical mechanical policy, native source processing, existing size bound and shared lifecycle. No separate ignore configuration, generated-file heuristic, legacy Biome migration, consumer integration or release qualification.
 
 Primary milestone: `docs/milestones/M0046-biome-project-exclusions.md`.
 Planner-seeded ledger: `.execution/M0046-biome-project-exclusions.md`.
+
+## M0047 — Validation performance assessment
+**State:** READY — measurement-first investigation and narrow exact-byte assertion correction (2026-12-07)
+**Mode:** AI-executed; ordinary independent PR review
+
+Correct the source-confirmed quadratic and unordered byte assertions, retain real coverage, measure dominant native fixture and SDK/test-runner costs with one bounded post-M0046 Autoformat aggregate and Hygiene Unit selection. No test architecture redesign, product changes or release; planner decides optimization from evidence.
+
+Primary milestone: `docs/milestones/M0047-validation-performance-assessment.md`.
+Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
+Research: `docs/research/M0047-validation-performance-assessment.md`.
