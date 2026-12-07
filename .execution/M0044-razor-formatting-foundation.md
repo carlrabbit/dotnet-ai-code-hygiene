@@ -1,15 +1,15 @@
 # Execution Obligation Ledger — M0044-razor-formatting-foundation
 
 **Milestone:** docs/milestones/M0044-razor-formatting-foundation.md
-**Updated:** 2026-12-07 (planner seed)
+**Updated:** 2026-12-07 (A1 planner reconciliation; executor owns ongoing statuses)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
 | AC-01 | Implement built-in tracked .razor selection (including _Imports.razor), explicit/folder/implicit routing, pruning, notices and project-free Razor-only execution; keep C#/Biome/Hygiene behavior. | pending | — |
-| AC-02 | Resolve the consumer-selected installed SDK lazily, initialize a reusable isolated compiler adapter with cached accessors and a compact full-fidelity projection, and implement one bounded rediscovery with fail-closed preflight. | pending | — |
-| AC-03 | Enforce the whitespace-optimization policy on selected files and applicable imports before any source mutation; report offending directive locations, skip malformed sources unchanged, preserve unsupported regions safely. | pending | — |
-| AC-04 | Implement canonical Razor markup/directive/control-flow layout with the specified source-span edit/protection rules and exact expected formatting, including variant B structural whitespace. | pending | — |
-| AC-05 | Implement layout-only formatting of eligible embedded C# regions with Roslyn, preserving tokens, literals/comments and unsupported fragments; verify proposed edits before publication. | pending | — |
+| AC-02 | Resolve the consumer-selected installed SDK lazily, initialize a reusable isolated compiler adapter with cached accessors and a compact full-fidelity projection, and implement one bounded rediscovery with fail-closed preflight. | in progress | Discovery/isolated host checkpoint exists; retry/lifecycle/integration and real regression evidence remain. |
+| AC-03 | Enforce the whitespace-optimization policy on selected files and applicable imports before any source mutation; report offending directive locations, skip malformed sources unchanged, preserve unsupported regions safely. | in progress | Initial eligibility code exists; strict policy, imports, encoding, diagnostic distinctions and tests remain. |
+| AC-04 | Implement canonical Razor markup/directive/control-flow layout with the specified source-span edit/protection rules and exact expected formatting, including variant B structural whitespace. | in progress | Layout planner checkpoint exists; reported exploratory A–D, source-span/protection/newline defects and tests remain. |
+| AC-05 | Implement layout-only formatting of eligible embedded C# regions with Roslyn, preserving tokens, literals/comments and unsupported fragments; verify proposed edits before publication. | in progress | Roslyn layout/verifier checkpoint exists; explicit-expression/structure/trivia corrections, raw-string investigation and tests remain. |
 | AC-06 | Integrate Razor into the single C# → Razor → Biome coordinator lifecycle with common snapshot/restore and pending/completed/context byte guards, single result and truthful phase/workload/metrics reporting. | pending | — |
 | DOC-01 | Update directly affected product authority, CLI help, embedded skill and README/engineering guidance for the new capability, limits, diagnostic and unchanged modes; reconcile milestone/index/ledger and completion evidence. | pending | — |
 
@@ -29,3 +29,7 @@
 **Limitation found:** raw string literals (`"""`) are reported as unterminated by the SDK parser with `UseRoslynTokenizer=false`, so files containing them are skipped as malformed. Must be documented under DOC-01.
 
 **Decision requested from planner:** confirm whether the remaining AC-01/AC-03/AC-06 scope should continue in this milestone or be split into a follow-up executor pass.
+
+## A1 — Planner continuation decision (2026-12-07)
+
+Review of `4fcde102be9bcb9325d02df4889f22e715ba00a5`: prior BLOCKED report preserved above as executor history, not accepted as a genuine blocker. All seven original obligations remain in this milestone; no split or new IDs. AC-02/03/04/05 have partial code only (in progress); AC-01/06 and DOC-01 remain pending. A1 in the milestone specifies role/owner-mediated escalation, correction findings and focused validation. Resume from exact A1 handoff revision, reconcile statuses against delivered outcomes, continue independently. Report to project owner; no planner session lookup or messaging. The reported raw-string limitation is unverified and contradicted as a blanket claim by accepted M0045 F2 evidence. The reported DeleteTree failure is executor-reported, not independently established by planner. No completion or validation waiver.
