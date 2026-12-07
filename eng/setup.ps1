@@ -5,8 +5,8 @@ Saves the operator's local installation root, the one persistent setting of the 
 
 .DESCRIPTION
 Writes DotNetAiWorkbench/setup.json under LocalApplicationData (or -SettingsPath for disposable administration and tests). The
-root must be an absolute, local, fixed-volume directory that is absent, empty, or already owned by this workbench at the current
-protocol. Setup never deploys and never changes PATH, environment variables or hooks. Without -InstallationRoot it reports the
+root must be an absolute, local, fixed-volume directory that is absent, empty, or an owned protocol-2 or protocol-3
+installation. Setup never deploys and never changes PATH, environment variables or hooks. Without -InstallationRoot it reports the
 saved root, and the status is read-only.
 #>
 [CmdletBinding()]
