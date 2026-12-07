@@ -350,3 +350,61 @@ Reconcile AC-01/06 against the actual focused result, all seven ledger IDs, fina
 The A5 CLI evidence correction is complete. `RazorCliContractTests` now verifies the built CLI's JSON reports for format and normalize, and the invocation-level metrics record, and the policy-violation failure contract on separated streams. Focused results on the final code: `RazorCliContractTests` 2 of 2 passed; `eng/validate-readme.ps1` passed. No product code changed in A5, so the accepted A4 aggregate and Hygiene Unit evidence stand for unchanged production behavior; no new aggregate was run for these test and documentation changes.
 
 All seven obligation IDs (AC-01 through AC-06 and DOC-01) are done. Limitations carried forward unchanged: native Biome interop skipped without `AUTOFORMAT_BIOME_FIXTURE`; the tokenizer remains `UseRoslynTokenizer=false`, with the observed multi-line raw-string skip documented for that configuration only. Not merged.
+
+## A6 — Use the modern SDK Razor tokenizer (2026-12-07)
+
+**Authority:** Owner approved the tokenizer correction after A5 acceptance, before merging PR #73. Resume from exact A6 handoff revision, retaining the implementation and accepted evidence at `2fd084d3869cf7f5c8684a2279518ea8781ab447`. This is a material parser-configuration correction, not a new formatting capability, compatibility project or milestone. A6 supersedes the earlier requirement to retain `UseRoslynTokenizer=false` and the associated accepted multiline raw-string limitation in A1/A4/A5; historical evidence remains unchanged. All seven original obligation IDs and meanings remain effective. The opening milestone-local role remains operative.
+
+### Why change
+
+M0045 proved the isolated SDK compiler and source-fidelity projection using directly computed component options. Those options had UseRoslynTokenizer=false; we incorrectly treated this as the normal modern SDK project configuration. A temporary executor probe recorded at e2d0569c8286ad5452073b196caf93f54ecc86e0 parsed the exact failing multiline raw-string sample with zero diagnostics when the option was true, versus two unterminated-string diagnostics when false. It did not run the formatter with true. The public evidence now establishes why:
+- [Microsoft .NET blog — New Features for Enhanced Razor Productivity](https://devblogs.microsoft.com/dotnet/enhancing-razor-productivity-with-new-features/): Roslyn-based C# lexing addresses raw and verbatim interpolated strings and C# preprocessor handling.
+- [.NET SDK Razor targets](https://github.com/dotnet/sdk/blob/main/src/RazorSdk/Targets/Sdk.Razor.CurrentVersion.targets): .NET 10 and 11 target-framework branches default _RazorUseRoslynTokenizer to true and propagate use-roslyn-tokenizer=true to compiler features. This is target-framework configuration, not a guarantee about every project using a given SDK or explicit overrides.
+- [RazorParserOptions source](https://source.dot.net/Microsoft.CodeAnalysis.Razor.Compiler/Language/RazorParserOptions.cs.html): WithFlags has an optional useRoslynTokenizer argument; UseRoslynTokenizer exposes the effective value. It preserves other flags, directives, file kind and CSharpParseOptions. This is rolling source evidence; the actual selected SDK's API must be verified by the adapter.
+- [Microsoft Learn — Razor compiler breaking changes since .NET 9](https://learn.microsoft.com/en-us/aspnet/core/_razor/docs/compiler%20breaking%20changes%20-%20dotnet%209?view=aspnetcore-10.0): C# preprocessor directives must begin on their own line (leading whitespace allowed), and disabled branches are treated as disabled text, not Razor markup.
+
+### Binding implementation (AC-02)
+
+Use the modern Roslyn tokenizer unconditionally for the isolated installed-SDK Razor adapter. Keep consumer-root SDK discovery, invocation-local host, existing component engine, full-fidelity projection and one fresh initialization retry. No project loading, TFM inspection, user switch, alternative tokenizer, version-specific compatibility layer or legacy fallback. Do not change Workbench's separate Roslyn formatting dependencies or C# or Biome behavior.
+
+Modify `RazorCompilerHost.BindComponentOptions` (current source lines 237–251), after ComputeParserOptions(Component,null) returns. Use the actual SDK assembly's public immutable options API. The source-reviewed equivalent in that assembly is:
+```csharp
+var componentOptions = ComputeParserOptions(RazorFileKind.Component, null);
+var options = componentOptions.WithFlags(useRoslynTokenizer: true);
+if (!options.UseRoslynTokenizer) throw /* existing adapter initialization error */;
+```
+For the reflection boundary, bind the WithFlags overload by runtime parameter names/types (one useRoslynTokenizer parameter, return compatible with original options), use a default/empty value for every other optional parameter (not false; false would disable existing features). If the selected SDK has Optional<bool> parameters, create the runtime optional value with true using its actual bool constructor or conversion method; use the default value-type instance for omitted Optional values. For a bool parameter use the declared default for other arguments and explicit true for the named flag. Verify actual signature and property on SDK 11.0.100 before applying; do not assume compile-time Workbench Roslyn types equal SDK types. If necessary use the already-proven equivalent immutable options API from the executor probe, only if component options/directives/other flags are preserved and effective true is verified. Bind once per host, not per file. No mutation of private backing fields, no bare default options, no repeated reflection in layout rules. Require ParseLeadingDirectives false. Extend the existing sentinel to independently prove a recognized component directive, modern multiline literal and existing component/control shape with complete source coverage and no error diagnostics, and assert effective tokenizer true. Failure to enable or validate belongs to existing initialization retry/error path; no silent legacy fallback. Keep loaded SDK Roslyn identity check and actual default-context coexistence. Expose a narrow internal read-only effective tokenizer fact for test assertion if useful; no public config or new telemetry schema.
+
+### Layout/source protection (AC-03/04/05)
+
+Do not assume the previous projection's token segmentation is identical with the modern tokenizer. Run existing exact oracles A–D/E and all existing protection, eligibility, policy and verifier tests against the actual changed host. Keep independent expected outputs and source invariants. Adapt only concrete token-kind/region recognition or fragment protection defects revealed by the new parser, retaining strict lossless coverage, structural signatures, diagnostics severity, paired markup checking and protected content. Do not weaken verification globally, discard unsupported content or replace the parser with scanning. A supported source previously formatted must still format; a real modern parser error is still a skip, not a repair. In particular retain strict valid parsed @preservewhitespace true blocking even when overridden locally, including unselected imports; no false positives from string/comment contents.
+
+Replace `MultiLineRawStringInsideCodeIsAParserErrorAndTheFileIsSkipped` with a positive real-host test using the **same input**. Expected outcome is eligible, no parser error, exact raw-literal bytes and independent structural sibling formatted. Existing C# layout already conservatively retains a member/statement fragment containing a multiline literal with a targeted notice; preserve that behavior rather than implement literal reindentation. For the existing fixture:
+```razor
+@code {
+    private string A = """
+<FakeTag /> 
+""";
+}
+<div><span>x</span></div>
+```
+The raw literal includes the trailing space after <FakeTag />; use the existing exact test string as the oracle, not retyped/trimmed content. Preserve the C# member body including the literal delimiters, indentation and line endings, allow safe outer block layout if the existing contract permits it, and expect `<div>\n    <span>x</span>\n</div>\n` as the sibling output. Assert Skip is null, exact literal substring, and exact changed sibling (not a no-op or blanket skip). Preserve existing single-line raw string and M0045 F2 contrasts. No requirement to format the interior of a multiline literal or every C# fragment containing one.
+
+**Preprocessor protection:** No project-specific symbol evaluation in this layout-only tool. Protect the entire parser-owned C# member or statement region containing real preprocessor directives/disabled text (including all branch bytes, directive lines, relative layout and delimiter adjacency). Recognize via actual Razor projection or isolated Roslyn syntax/trivia for an established C# region; no raw-text # search inside literals, no formatting inactive branches under assumed symbols. If a conditional crosses Razor boundaries and a reliable protected range/policy scan cannot be established, skip the selected file with precise notice under the existing unsupported-region rules. Do not broaden to skipping ordinary C# blocks or unrelated markup. Test one actual valid fixture with an inactive branch that looks like markup (the inactive content need not be valid C#):
+```razor
+@code {
+#if false
+    <FakeTag  X="a  b"/>
+#else
+    private int Count;
+#endif
+}
+<section><A/><B/></section>
+```
+Expect no parser error/skip for this valid fixture on the modern host, exact C# conditional region bytes (including inactive fake markup and directive lines), and the section formatted to the existing literal structural oracle. Use actual parser spans; if the fixture's exact parser shape differs from expected, demonstrate the equivalent valid construct with real evidence rather than weakening the protection oracle. Add a representative malformed misplaced directive at non-leading line position and confirm the existing error/skip behavior; no new repair policy. Retain protected literal/comment/opaque/mixed-region checks.
+
+### Verification and completion
+
+Use established executor and authoritative scripts. First run focused RazorFormattingTests (including effective flag assertion, multiline positive and conditional protection tests); run RazorIntegrationTests and RazorCliContractTests, keeping the exact A5 JSON and metrics assertions. Run full Autoformat aggregate once after production adapter changes and any necessary narrow regression corrections. Record actual SDK/compiler/Roslyn identities, actual effective tokenizer, counts and limitations. Existing Hygiene Unit evidence (152 passed) stands if no shared coordinator/C# delegation changed; rerun only if changed or affected. Native Biome fixture skip remains permitted when absent; no new install, release, broad compatibility matrix or performance gate. Run eng/validate-readme.ps1 for planner-reconciled documentation. Do not require old tokenizer tests or new M0045 investigation; the accepted probe remains historical. If a modern-tokenizer incompatibility survives bounded local correction, report concrete input, parser/API evidence and affected obligation, not a silent fallback or general scope reduction. Proceed independently on unaffected obligations.
+
+Planner reconciles current documentation and project direction to the A6 target in this handoff. It is not evidence that the change already works; on completion remove any A6 pending-verification qualification only if the actual results establish it, report deviations rather than claiming success. No general documentation rewrite delegated. Reconcile AC-02/03/04/05 and DOC-01 in the existing ledger, retaining all original IDs and prior accepted evidence; AC-01/06 require regression confirmation through the specified CLI/aggregate tests but their underlying design is unchanged. Record the A6 completion note and index, commit and push to PR #73; do not merge. No release authorization.
