@@ -376,10 +376,10 @@ Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
 Research: `docs/research/M0047-validation-performance-assessment.md`.
 
 ## M0049 — Project-owned native configuration and minimal Autoformat reporting
-**State:** READY — A1 includes C# and Hygiene configuration ownership (2026-12-07)
+**State:** READY — A2 targeted C# compatibility (2026-12-07)
 **Mode:** AI-executed; ordinary independent PR review
 
-Delegate native Biome eligibility/size and SDK C# effective configuration to project-owned native settings; seed defaults only when absent. Remove C# mechanical conformity and Hygiene coupling, retain authorized scope, project context and custom transformations, simplify reporting. M0048 reserved for independent validation performance planning. No consumer deployment or release.
+Delegate native Biome eligibility/size and SDK C# effective configuration to project-owned native settings; seed defaults only when absent. Remove C# structural conformity and Hygiene profile coupling; reject known incompatible native preferences in normalize through existing Roslyn context, retain authorized scope, project context and custom transformations, simplify reporting. M0048 reserved for independent validation performance planning. No consumer deployment or release.
 
 Primary milestone: `docs/milestones/M0049-native-biome-selection.md`.
 Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
