@@ -81,7 +81,7 @@ public sealed class BiomeExclusionTests
             string text = BiomePolicy.Render(Exclusions);
             await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), text);
             await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Adopted);
-            BiomePolicy.BiomeInitOutcome outcome = BiomePolicy.InitializeWithOutcome(root, null);
+            BiomePolicy.BiomeInitOutcome outcome = BiomePolicy.InitializeWithOutcome(root);
             await Assert.That(outcome.State).IsEqualTo(BiomePolicy.BiomeInitState.Ready);
             await Assert.That(outcome.PreservedExclusions).IsEqualTo(4);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(text);
@@ -109,14 +109,14 @@ public sealed class BiomeExclusionTests
             await File.WriteAllTextAsync(path, drift);
             await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
 
-            BiomePolicy.BiomeInitOutcome outcome = BiomePolicy.InitializeWithOutcome(root, null);
+            BiomePolicy.BiomeInitOutcome outcome = BiomePolicy.InitializeWithOutcome(root);
             await Assert.That(outcome.State).IsEqualTo(BiomePolicy.BiomeInitState.Repaired);
             await Assert.That(outcome.PreservedExclusions).IsEqualTo(2);
             string repaired = await File.ReadAllTextAsync(path);
             await Assert.That(repaired).IsEqualTo(BiomePolicy.Render(["!src/DotNet/**/wwwroot/js/**", "!!assets/generated"]));
             await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Adopted);
 
-            await Assert.That(BiomePolicy.InitializeWithOutcome(root, null).State).IsEqualTo(BiomePolicy.BiomeInitState.Ready);
+            await Assert.That(BiomePolicy.InitializeWithOutcome(root).State).IsEqualTo(BiomePolicy.BiomeInitState.Ready);
             await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(repaired);
         }
         finally { DeleteTree(root); }
@@ -147,7 +147,7 @@ public sealed class BiomeExclusionTests
             {
                 string path = Path.Combine(root, "biome.json");
                 await File.WriteAllTextAsync(path, text);
-                ProductException? error = Capture(() => BiomePolicy.InitializeWithOutcome(root, null));
+                ProductException? error = Capture(() => BiomePolicy.InitializeWithOutcome(root));
                 await Assert.That(error).IsNotNull();
                 await Assert.That(error!.Message).Contains("Reconcile it manually");
                 await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(text);
@@ -171,7 +171,7 @@ public sealed class BiomeExclusionTests
             await Assert.That(classify).IsNotNull();
             await Assert.That(classify!.Message).Contains("unsupported exclusion");
             await Assert.That(classify.Message).Contains("brace alternatives");
-            ProductException? init = Capture(() => BiomePolicy.InitializeWithOutcome(root, null));
+            ProductException? init = Capture(() => BiomePolicy.InitializeWithOutcome(root));
             await Assert.That(init).IsNotNull();
             await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(text);
         }
@@ -179,39 +179,31 @@ public sealed class BiomeExclusionTests
     }
 
     [Test]
-    public async Task LegacyConfigurationsAreConflictsAndUnsafeScopesAreRefusedWithoutNativeWork()
+    public async Task AnOldShapedBiome1RootIsRefusedByTheCurrentPolicyValidationWithoutAnyWrite()
     {
-        string root = CreateRoot();
-        try
+        // A1: no Biome 1.x migration. A root with files.include or files.ignore is an unsupported selection mechanism, refused before any write.
+        foreach (string legacy in new[]
         {
-            string path = Path.Combine(root, "biome.json");
-            const string restricted = "{\"files\":{\"include\":[\"src/**\"],\"ignore\":[\"dist/**\"]},\"formatter\":{\"enabled\":true}}";
-            await File.WriteAllTextAsync(path, restricted);
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-            ProductException? error = Capture(() => BiomePolicy.InitializeWithOutcome(root, null));
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("restricted");
-            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(restricted);
-        }
-        finally { DeleteTree(root); }
-    }
-
-    [Test]
-    public async Task BroadLegacyMigrationRequiresTheVerifiedExecutableAndChangesNothingWithoutIt()
-    {
-        string root = CreateRoot();
-        try
+            "{\"files\":{\"include\":[\"**\"],\"ignore\":[\"**/dist/**\"]}}",
+            "{\"files\":{\"include\":[\"src/**\"]},\"formatter\":{\"enabled\":true}}",
+        })
         {
-            string path = Path.Combine(root, "biome.json");
-            const string legacy = "{\"$schema\":\"https://biomejs.dev/schemas/1.9.4/schema.json\",\"files\":{\"include\":[\"**\"],\"ignore\":[\"**/dist/**\"]}}";
-            await File.WriteAllTextAsync(path, legacy);
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-            ProductException? error = Capture(() => BiomePolicy.InitializeWithOutcome(root, null));
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains(BiomePolicy.InstallInstruction);
-            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(legacy);
+            string root = CreateRoot();
+            try
+            {
+                string path = Path.Combine(root, "biome.json");
+                await File.WriteAllTextAsync(path, legacy);
+                await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
+                ProductException? error = Capture(() => BiomePolicy.InitializeWithOutcome(root));
+                await Assert.That(error).IsNotNull();
+                await Assert.That(error!.Message).Contains("unsupported file selection mechanism");
+                await Assert.That(error.Message).Contains("negative 'files.includes' patterns");
+                await Assert.That(error.Message).Contains("Reconcile it manually");
+                await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(legacy);
+                await Assert.That(File.Exists(Path.Combine(root, ".editorconfig"))).IsFalse();
+            }
+            finally { DeleteTree(root); }
         }
-        finally { DeleteTree(root); }
     }
 
     [Test]
@@ -318,6 +310,65 @@ public sealed class BiomeExclusionTests
             await Assert.That(error.Message).Contains("left for inspection");
         }
         finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task AGitHiddenWriteToAnExcludedFileIsCaughtWhenNoBiomeWorkRemains()
+    {
+        // M0046 A1 (F02): the explicit excluded file is the only Biome path, so no native work exists; it is still read-only context during the C# phase.
+        string root = CreateExcludedCSharpFixture(out string excluded);
+        try
+        {
+            Git(root, "update-index", "--skip-worktree", "gen/x.ts");
+            var calls = new List<string[]>();
+            var csharp = new CSharpSeams((_, phase, _, _, _, _) =>
+            {
+                if (phase == "sdk-combined") { File.WriteAllText(excluded, "let mutated = 1;\n"); }
+                return (0, string.Empty);
+            }, _ => (0, string.Empty));
+
+            ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "gen/x.ts"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("C# formatting changed context import 'gen/x.ts'");
+            await Assert.That(calls.Count).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(excluded)).IsEqualTo("let mutated = 1;\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task AnUntouchedExcludedFileIsContextWithoutAnyNativeProcessWhenOnlyCSharpRuns()
+    {
+        string root = CreateExcludedCSharpFixture(out string excluded);
+        try
+        {
+            var calls = new List<string[]>();
+            var phases = new List<string>();
+            var csharp = new CSharpSeams((_, phase, _, _, _, _) => { phases.Add(phase); return (0, string.Empty); }, _ => (0, string.Empty));
+
+            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "gen/x.ts"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp);
+            await Assert.That(result.TargetCount).IsEqualTo(1);
+            await Assert.That(result.ExecutedPhases.Any(phase => phase.StartsWith("biome-", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(result.ExecutedPhases.Contains("sdk-combined")).IsTrue();
+            await Assert.That(result.Notices.Any(notice => notice.Contains("gen/x.ts", StringComparison.Ordinal))).IsTrue();
+            await Assert.That(calls.Count).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(excluded)).IsEqualTo("let   g = 1;\n");
+        }
+        finally { DeleteTree(root); }
+    }
+
+    /// <summary>A committed adopted repository with an SDK project (Modern.cs) and a consumer-excluded `gen/x.ts` under the root `!gen` negative.</summary>
+    private static string CreateExcludedCSharpFixture(out string excluded)
+    {
+        string root = LifecycleTestSupport.CreateRepository(true);
+        File.WriteAllText(Path.Combine(root, "biome.json"), BiomePolicy.Render(["!gen"]), new System.Text.UTF8Encoding(false));
+        Directory.CreateDirectory(Path.Combine(root, "gen"));
+        excluded = Path.Combine(root, "gen", "x.ts");
+        File.WriteAllText(excluded, "let   g = 1;\n");
+        CommitAll(root, "excluded context");
+        return root;
     }
 
     private static BiomeSeams Seams(Func<string, IReadOnlyList<string>, (int ExitCode, string Output)> runner) =>

@@ -31,7 +31,7 @@ internal sealed record BiomeSelection(IReadOnlyList<string> Targets, IReadOnlySe
 /// <summary>
 /// The prepared Biome work: validated targets, planned native argument batches and the consumer-excluded context files. Nothing has been written.
 /// </summary>
-internal sealed record BiomePreparation(BiomeWork Work, IReadOnlyList<string[]> Batches, IReadOnlyList<string> ExcludedContext);
+internal sealed record BiomePreparation(BiomeWork Work, IReadOnlyList<string[]> Batches);
 
 /// <summary>
 /// The concrete Biome pipeline: tracked-candidate inventory and selection, preparation (preflight and bounded argument batches), native
@@ -149,7 +149,7 @@ internal static class BiomePipeline
     /// Preparation before any mutation: every selected target is an existing regular file within the native size bound, and the batches of
     /// the fixed invocation are planned (a single path that cannot fit is rejected here, not in a native call).
     /// </summary>
-    internal static BiomePreparation Prepare(string root, BiomeWork work, IReadOnlyList<string> excludedContext)
+    internal static BiomePreparation Prepare(string root, BiomeWork work)
     {
         foreach (string relative in work.Targets)
         {
@@ -162,7 +162,7 @@ internal static class BiomePipeline
             }
         }
 
-        return new BiomePreparation(work, Batches(work, Path.Combine(root, BiomePolicy.ConfigFileName)), excludedContext);
+        return new BiomePreparation(work, Batches(work, Path.Combine(root, BiomePolicy.ConfigFileName)));
     }
 
     /// <summary>Deterministic argument batches: ordinal relative order, each path as its own argument with a `./` prefix.</summary>

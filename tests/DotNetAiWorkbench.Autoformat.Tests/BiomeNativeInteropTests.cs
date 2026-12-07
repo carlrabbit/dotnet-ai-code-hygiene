@@ -217,51 +217,6 @@ public sealed class BiomeNativeInteropTests
     }
 
     [Test]
-    public async Task NativeLegacyMigrationPreservesTheObservedRootExclusionsAndIsStableOnReinit()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            // The BlazorFlowGraph main legacy root configuration (provenance f384015a0cd751c51225dff429b0fb1865ad26a9), byte for byte.
-            const string legacy = """
-                {"$schema":"https://biomejs.dev/schemas/1.9.4/schema.json","files":{"include":["**"],"ignore":["**/dist/**","**/node_modules/**","artifacts/**","**/bin/**","**/obj/**","src/DotNet/**/wwwroot/js/**","**/coverage/**","**/*.tsbuildinfo",".guide/system/**",".agenttrace/**","tests/E2E/test-results/**","tests/E2E/playwright-report/**"]},"formatter":{"enabled":true,"indentStyle":"space","indentWidth":2,"lineWidth":100},"organizeImports":{"enabled":true},"linter":{"enabled":true,"rules":{"recommended":true,"performance":{"noDelete":"off"},"style":{"noNonNullAssertion":"off"}}}}
-                """ + "\n";
-            File.WriteAllText(Path.Combine(root, "biome.json"), legacy, new System.Text.UTF8Encoding(false));
-            Directory.CreateDirectory(Path.Combine(root, "src", "DotNet", "Library", "wwwroot", "js"));
-            File.WriteAllText(Path.Combine(root, "src", "DotNet", "Library", "wwwroot", "js", "dataflow-visualizer.js"), new string(' ', FieldBundleBytes));
-            File.WriteAllText(Path.Combine(root, "src", "app.ts"), "const   a=1\n");
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "legacy");
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-
-            BiomePolicy.BiomeInitOutcome migrated = BiomePolicy.InitializeWithOutcome(root, null);
-            await Assert.That(migrated.State).IsEqualTo(BiomePolicy.BiomeInitState.Migrated);
-            string[] expected =
-            [
-                "!**/dist/**", "!**/node_modules/**", "!**/artifacts/**", "!**/bin/**", "!**/obj/**", "!**/src/DotNet/**/wwwroot/js/**",
-                "!**/coverage/**", "!**/*.tsbuildinfo", "!**/.guide/system/**", "!**/.agenttrace/**", "!**/tests/E2E/test-results/**",
-                "!**/tests/E2E/playwright-report/**",
-            ];
-            await Assert.That(migrated.PreservedExclusions).IsEqualTo(expected.Length);
-            string migratedText = await File.ReadAllTextAsync(Path.Combine(root, "biome.json"));
-            await Assert.That(migratedText).IsEqualTo(BiomePolicy.Render(expected));
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Adopted);
-            await Assert.That(BiomePolicy.InitializeWithOutcome(root, null).State).IsEqualTo(BiomePolicy.BiomeInitState.Ready);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(migratedText);
-
-            // The migrated exclusions govern a real implicit format: the bundle stays byte-identical and the eligible source is formatted.
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "adopt legacy");
-            RewriteResult formatted = AutoformatCoordinator.Run(root, "format", [], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(formatted.SelectedPaths.Any(path => path.Contains("wwwroot/js/", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "app.ts"))).IsEqualTo("const a = 1;\n");
-            await Assert.That(new FileInfo(Path.Combine(root, "src", "DotNet", "Library", "wwwroot", "js", "dataflow-visualizer.js")).Length).IsEqualTo((long)FieldBundleBytes);
-        }
-        finally { DeleteTree(root); }
-    }
-
-    [Test]
     public async Task NativeProcessedSetAgreesWithTheExclusionMatcherForEverySupportedPatternShape()
     {
         string fixture = FixtureOrSkip();
@@ -270,9 +225,9 @@ public sealed class BiomeNativeInteropTests
         {
             WriteParityMatrix(root);
             string biome = Path.Combine(root, "node_modules", "@biomejs", "cli-win32-x64", "biome.exe");
-            string[] patterns = ["*.ts", "src/*", "a/**/b.ts", "**/x.ts", ".hidden.ts", ".dot/*", "**/x/*", "deep/**", "deep/**/z", "deep/y", "src/x", "**/b.ts",
-                "a/x/**", "src", "*/x.ts", "ax.ts/**", "ax.ts", "ay/**", "ay", "src/DotNet/**/wwwroot/js/**", "!assets/generated", "**/*.snapshot.json",
-                "docs/_generated", "Src/**", "**", "src/DotNet/Library/wwwroot/js/d.js"];
+            // A1 (F04): four representative native comparisons, one per shape class: root/file wildcard, interior globstar over an ancestor,
+            // trailing globstar, and force-ignore (`!!`). The broader 26-pattern observation is historical; fast in-process coverage is in BiomeExclusionTests.
+            string[] patterns = ["*.ts", "a/**/b.ts", "ax.ts/**", "!assets/generated"];
             var mismatches = new List<string>();
             foreach (string pattern in patterns)
             {

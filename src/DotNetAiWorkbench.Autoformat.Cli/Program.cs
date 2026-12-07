@@ -28,7 +28,7 @@ foreach (string mode in new[] { "format", "normalize" })
     root.Subcommands.Add(command);
 }
 var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy. With --biome, opt the repository root into the fixed Biome policy instead (writes only biome.json; preserves its root file exclusions).");
-var biomeInit = new Option<bool>("--biome") { Description = "Opt in to the fixed Biome policy at the repository root. Writes only biome.json: creates it, replaces Workbench-owned Biome settings while preserving the root files.includes exclusions, or migrates a legacy Biome 1.x biome.json with the installed Biome. No .editorconfig, project evaluation or dependency install." };
+var biomeInit = new Option<bool>("--biome") { Description = "Opt in to the fixed Biome policy at the repository root. Writes only biome.json: creates it, replaces Workbench-owned Biome settings while preserving the root files.includes exclusions. Biome 1.x configuration is refused: migrate it with Biome before adopting. No .editorconfig, project evaluation or dependency install." };
 init.Options.Add(output);
 init.Options.Add(biomeInit);
 init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => parse.GetValue(biomeInit) ? InitializeBiome(parse.GetValue(output) ?? "text", invocation.Root) : Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
@@ -118,7 +118,7 @@ static int InitializeBiome(string output, ExecutionScope scope)
     BiomePolicy.BiomeInitOutcome outcome;
     using (ExecutionScope policy = scope.Child("policy.biome", measureResources: false))
     {
-        outcome = BiomePolicy.InitializeWithOutcome(repo, policy);
+        outcome = BiomePolicy.InitializeWithOutcome(repo);
         policy.Finish(ExecutionOutcome.Complete);
     }
 
@@ -144,7 +144,6 @@ static string BiomeInitMessage(BiomePolicy.BiomeInitOutcome outcome)
     {
         BiomePolicy.BiomeInitState.Created => "Initialized the fixed Biome policy in biome.json. Install the exact dependency with: " + BiomePolicy.InstallInstruction,
         BiomePolicy.BiomeInitState.Repaired => $"Replaced the Workbench-owned Biome settings in biome.json with the fixed policy; {exclusions}. Install the exact dependency with: " + BiomePolicy.InstallInstruction,
-        BiomePolicy.BiomeInitState.Migrated => $"Migrated the legacy Biome configuration in biome.json with the installed Biome and replaced its settings with the fixed policy; {exclusions}. Install the exact dependency with: " + BiomePolicy.InstallInstruction,
         _ => $"The root biome.json already matches the fixed Biome policy and is unchanged ({exclusions}).",
     };
 }

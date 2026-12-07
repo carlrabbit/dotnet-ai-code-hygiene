@@ -87,10 +87,7 @@ public static class BiomePolicy
         Ready,
 
         /// <summary>Workbench-owned settings were replaced with the canonical policy; the consumer's root exclusions were preserved.</summary>
-        Repaired,
-
-        /// <summary>A legacy Biome 1.x configuration was migrated by the installed Biome; its root exclusions were preserved.</summary>
-        Migrated
+        Repaired
     }
 
     /// <summary>The result of an explicit initialization: the state reached and the number of consumer exclusions preserved in the root.</summary>
@@ -105,7 +102,6 @@ public static class BiomePolicy
             BiomeInitState.Created => "initialized",
             BiomeInitState.Ready => "ready",
             BiomeInitState.Repaired => "repaired",
-            _ => "migrated",
         };
     }
 
@@ -114,13 +110,13 @@ public static class BiomePolicy
 
     /// <summary>
     /// Explicit opt-in initialization: creates the canonical root biome.json when no root configuration exists, leaves an adopted one byte-preserved,
-    /// repairs Workbench-owned settings while preserving the consumer's root exclusions, migrates a legacy configuration through the installed
-    /// Biome, and refuses anything unsupported without mutation. Creates no .editorconfig and evaluates no project.
+    /// repairs Workbench-owned settings while preserving the consumer's root exclusions, and refuses anything unsupported (including Biome 1.x
+    /// configuration) without mutation. Creates no .editorconfig and evaluates no project.
     /// </summary>
-    public static bool Initialize(string root) => InitializeWithOutcome(root, null).Changed;
+    public static bool Initialize(string root) => InitializeWithOutcome(root).Changed;
 
-    /// <summary>The explicit initialization with its outcome; the legacy migration records its native invocation in <paramref name="scope"/>.</summary>
-    public static BiomeInitOutcome InitializeWithOutcome(string root, ExecutionScope? scope)
+    /// <summary>The explicit initialization with its outcome. It never invokes Biome.</summary>
+    public static BiomeInitOutcome InitializeWithOutcome(string root)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         string json = Path.Combine(root, ConfigFileName);
@@ -138,13 +134,7 @@ public static class BiomePolicy
                 : "a root biome.jsonc exists; remove it so that the root biome.json is the only configuration");
         }
 
-        string text = File.ReadAllText(json);
-        if (BiomeRootPolicy.IsLegacy(text))
-        {
-            return MigrateLegacy(root, text, scope ?? ExecutionInvocation.Disabled.Root);
-        }
-
-        RootReading reading = RootReading.Read(text);
+        RootReading reading = RootReading.Read(File.ReadAllText(json));
         if (reading.Refusal is not null) { throw Refusal(reading.Refusal); }
         if (reading.Invalid is not null) { throw Refusal(reading.Invalid); }
         if (reading.CanonicalPositives && reading.OwnedEqual)
@@ -246,21 +236,6 @@ public static class BiomePolicy
     private static ProductException Refusal(string reason) =>
         new($"Biome cannot be adopted by init --biome: {reason}. Reconcile it manually, keeping the root file exclusions as explicit negative patterns after the canonical positive scope, then rerun init --biome. No changes were made.");
 
-    private static ProductException Migration(string reason) => new($"Legacy Biome migration refused: {reason}. Reconcile the root exclusions manually, then rerun init --biome. No changes were made.");
-
-    private static BiomeInitOutcome MigrateLegacy(string root, string legacyText, ExecutionScope scope)
-    {
-        string reason = BiomeRootPolicy.LegacyShapeRefusal(legacyText);
-        if (reason is not null) { throw Migration(reason); }
-        BiomeTool tool = BiomeToolchain.Resolve(root);
-        string migrated = BiomeLegacyMigration.Migrate(tool, legacyText, scope);
-        RootReading reading = RootReading.Read(migrated);
-        if (reading.Refusal is not null) { throw Migration($"the native migration produced an unsupported selection ({reading.Refusal})"); }
-        if (reading.Invalid is not null) { throw Migration($"the native migration produced an unsupported exclusion ({reading.Invalid})"); }
-        WriteRepaired(Path.Combine(root, ConfigFileName), reading.Negatives);
-        return new BiomeInitOutcome(BiomeInitState.Migrated, reading.Negatives.Count);
-    }
-
     /// <summary>Writes the canonical text with the preserved exclusions, after proving the complete result is adopted with exactly those exclusions.</summary>
     private static void WriteRepaired(string path, IReadOnlyList<string> negatives)
     {
@@ -328,13 +303,7 @@ public static class BiomePolicy
                     : "a root biome.jsonc exists", AdoptionState.Conflict);
             }
 
-            string text = File.ReadAllText(json);
-            if (IsLegacy(text))
-            {
-                return NotAdopted("the root biome.json is a legacy Biome 1.x configuration; `init --biome` migrates it with the installed Biome and preserves its root exclusions", AdoptionState.Conflict);
-            }
-
-            RootReading reading = RootReading.Read(text);
+            RootReading reading = RootReading.Read(File.ReadAllText(json));
             if (reading.Refusal is not null) { return NotAdopted(reading.Refusal, AdoptionState.Conflict); }
             if (reading.Invalid is not null && reading.CanonicalPositives && reading.OwnedEqual)
             {
@@ -354,45 +323,6 @@ public static class BiomePolicy
             }
 
             return new BiomeRootPolicy(AdoptionState.Adopted, BiomeExclusions.Compile(reading.Negatives), string.Empty);
-        }
-
-        /// <summary>Whether a root biome.json uses Biome 1.x `files.include` or `files.ignore` (a legacy configuration).</summary>
-        internal static bool IsLegacy(string text)
-        {
-            try
-            {
-                using JsonDocument document = JsonDocument.Parse(text);
-                return document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("files", out JsonElement files)
-                    && files.ValueKind == JsonValueKind.Object
-                    && (files.TryGetProperty("include", out _) || files.TryGetProperty("ignore", out _));
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
-
-        /// <summary>The refusal for a legacy configuration whose inputs cannot be migrated safely, or null when the native migration may run.</summary>
-        internal static string? LegacyShapeRefusal(string text)
-        {
-            using JsonDocument document = JsonDocument.Parse(text);
-            JsonElement files = document.RootElement.GetProperty("files");
-            if (files.TryGetProperty("include", out JsonElement include))
-            {
-                bool broad = include.ValueKind == JsonValueKind.Array && include.GetArrayLength() == 1 && include[0].ValueKind == JsonValueKind.String && include[0].GetString() == "**";
-                if (!broad) { return "the legacy 'files.include' is restricted; only the broad \"**\" scope migrates safely"; }
-            }
-
-            if (files.TryGetProperty("ignore", out JsonElement ignore))
-            {
-                if (ignore.ValueKind != JsonValueKind.Array || ignore.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))
-                {
-                    return "the legacy 'files.ignore' is not an array of strings";
-                }
-            }
-
-            return null;
         }
 
         /// <summary>The actionable refusal for a non-adopted policy, naming the purpose and the reason.</summary>
