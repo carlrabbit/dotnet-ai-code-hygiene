@@ -416,3 +416,5 @@ The modern SDK Razor tokenizer is enabled unconditionally on the isolated instal
 Results on the final code: `RazorFormattingTests` 50/50, `RazorIntegrationTests` 22/22, `RazorCliContractTests` 2/2 (A5 assertions unchanged), full Autoformat aggregate 216 total, 213 passed, 0 failed, 3 native Biome skips. Identities: SDK 11.0.100, Razor compiler 11.1.0.0, Roslyn 5.12.0.0, `UseRoslynTokenizer` effective true.
 
 All seven obligation IDs are done. Not merged. No release authorization.
+
+**Planner acceptance reconciliation:** A6 accepted on source review and the reported final aggregate. Ledger statuses reconciled to all seven done; stale documentation qualifications corrected directly. The README validator's 43 literal checks were independently reproduced against the final documents, all passing; the executor did not explicitly record the script exit result, and the planner did not execute PowerShell or .NET. Native Biome skips and verified SDK scope remain as recorded. Ready for owner merge decision; not merged.
