@@ -101,7 +101,8 @@
       "summedTestSeconds": 1783.1
     },
     "unavailable": [ "unrestricted", "p4", "p8" ],
-    "note": "a peak of 47 exceeds the configured limit of 16. This may be an artifact of whole-second start times that overlap adjacent tests; it is not verified."
+    "note": "a peak of 47 exceeds the configured limit of 16. Sequential runs (see sequentialExtension) show the same artifact: p1 reports a peak of 26 and p2 a peak of 34, both impossible under their limits. The whole-second start-time method therefore overstates overlap and its peak and mean values are not used. Mean concurrency is taken as summed test seconds divided by report wall time instead, which gives 1.00 for p1 and 1.97 for p2.",
+    "correctedMeanConcurrencyP16": 12.6
   },
   "longRunningTestsFromRunnerSlowLines": {
     "meaning": "tests reported by the runner as still running after 60 s",
@@ -119,6 +120,92 @@
     "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts": 21.32,
     "BiomeNativeInteropTests.NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions": 32.29
   },
+  "sequentialExtension": {
+    "added": "2026-12-07, configurations p1 (--maximum-parallel-tests 1) and p2 (--maximum-parallel-tests 2)",
+    "commonConditions": "same test binaries (hashes verified against this file), same scratch Biome fixture commit 27a69b8, same orchestrator wall definition (process start to exit), owned-process deadline 600 s, reports copied immediately after each run to conc3/<config>, sequential runs with a 10 s pause",
+    "methodDifference": "the resource sampler now formats numbers with invariant culture; the earlier four runs needed a repair for decimal-comma rows, and the sampling method is otherwise identical",
+    "buildEvidence": "no rebuild; hashes bb8427d9… (dll) and 11823ebd… (exe) verified before the runs",
+    "interruptedRerun": "an earlier rerun of the four original configurations was stopped by user request after unrestricted and p4 completed; its output is marked ABORTED and is not used as evidence",
+    "runs": {
+      "p1": {
+        "wallSecondsOrchestrator": 289.452,
+        "exitCode": 0,
+        "timedOut": false,
+        "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+        "tunitReportTotalSeconds": 288.6,
+        "reportInsideRunWindow": true,
+        "summedTestSeconds": 288.4,
+        "meanConcurrencyFromSummedSeconds": 1.00,
+        "resources": {
+          "samples": 265,
+          "cpuPct": { "mean": 22.5, "peak": 50.3 },
+          "hostUsedMemoryMBPeak": 10857,
+          "runnerProcessWorkingSetMBPeak": 357,
+          "childProcessWorkingSetMBPeak": 256,
+          "peakConcurrentChildProcesses_sampledLowerBound": { "git": 3, "biome": 0, "sdkFormat": 3, "sdkRestore": 1, "otherDotnet": 2, "allChildren": 3 },
+          "meanConcurrentChildProcesses_sampled": { "git": 0.38, "sdkFormat": 0.32, "sdkRestore": 0.02, "otherDotnet": 0.47, "allChildren": 1.20 }
+        },
+        "expensiveTestSeconds": {
+          "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete": 7.24,
+          "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass": 21.77,
+          "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable": 17.61,
+          "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint": 25.17,
+          "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts": 2.59,
+          "BiomeNativeInteropTests.NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions": 3.41
+        },
+        "runnerSlowLinesAfter60s": 0
+      },
+      "p2": {
+        "wallSecondsOrchestrator": 185.682,
+        "exitCode": 0,
+        "timedOut": false,
+        "summary": { "total": 234, "passed": 234, "failed": 0, "skipped": 0 },
+        "tunitReportTotalSeconds": 184.7,
+        "reportInsideRunWindow": true,
+        "summedTestSeconds": 363.0,
+        "meanConcurrencyFromSummedSeconds": 1.97,
+        "resources": {
+          "samples": 166,
+          "cpuPct": { "mean": 41.0, "peak": 75.4 },
+          "hostUsedMemoryMBPeak": 10872,
+          "runnerProcessWorkingSetMBPeak": 401,
+          "childProcessWorkingSetMBPeak": 460,
+          "peakConcurrentChildProcesses_sampledLowerBound": { "git": 6, "biome": 1, "sdkFormat": 5, "sdkRestore": 2, "otherDotnet": 2, "allChildren": 6 },
+          "meanConcurrentChildProcesses_sampled": { "git": 0.81, "sdkFormat": 0.60, "sdkRestore": 0.05, "otherDotnet": 0.85, "allChildren": 2.31 }
+        },
+        "expensiveTestSeconds": {
+          "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete": 8.02,
+          "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass": 26.29,
+          "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable": 20.00,
+          "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint": 30.23,
+          "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts": 3.08,
+          "BiomeNativeInteropTests.NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions": 7.11
+        },
+        "runnerSlowLinesAfter60s": 0
+      }
+    },
+    "expensiveTestComparisonAgainstP16": {
+      "note": "p16 values come from the preserved p16 report; p1 and p2 values are single runs",
+      "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass": { "p16": 87.37, "p2": 26.29, "p1": 21.77 },
+      "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable": { "p16": 79.24, "p2": 20.00, "p1": 17.61 },
+      "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint": { "p16": 78.69, "p2": 30.23, "p1": 25.17 },
+      "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete": { "p16": 57.68, "p2": 8.02, "p1": 7.24 },
+      "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts": { "p16": 21.32, "p2": 3.08, "p1": 2.59 }
+    },
+    "sequentialQuestion": {
+      "sdkBackedDurations": "sequential execution reduces each SDK-backed test to roughly a quarter to a third of its p16 duration (canonicalizer tests 87 s and 79 s to 22 s and 18 s; fixture test 79 s to 25 s; HeadOrIndex 58 s to 7 s)",
+      "compensation": "it does not compensate. Summed test seconds stay near the wall time, so the run takes about 289 s against 142 s at p16 and 132 s at p8. The per-test gains are smaller than the loss of parallelism.",
+      "resourceUse": "sequential execution uses far less CPU (mean 22.5% against 73–90% for the parallel configurations) and less child-process working set"
+    }
+  },
+  "wallTimeRankingAllSix": [
+    { "rank": 1, "config": "p8", "wallSeconds": 132.265, "vsUnrestrictedPercent": -17.4 },
+    { "rank": 2, "config": "p16", "wallSeconds": 142.021, "vsUnrestrictedPercent": -11.3 },
+    { "rank": 3, "config": "p4", "wallSeconds": 148.8, "vsUnrestrictedPercent": -7.1 },
+    { "rank": 4, "config": "unrestricted", "wallSeconds": 160.184, "vsUnrestrictedPercent": 0.0 },
+    { "rank": 5, "config": "p2", "wallSeconds": 185.682, "vsUnrestrictedPercent": 15.9 },
+    { "rank": 6, "config": "p1", "wallSeconds": 289.452, "vsUnrestrictedPercent": 80.7 }
+  ],
   "wallTimeRanking": [
     { "config": "p8", "wallSeconds": 132.265, "vsUnrestrictedPercent": -17.4 },
     { "config": "p16", "wallSeconds": 142.021, "vsUnrestrictedPercent": -11.3 },
