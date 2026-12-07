@@ -357,10 +357,10 @@ Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
 Research note (non-authoritative): `docs/research/M0045-razor-parser-feasibility.md`; reproducible probe: `docs/research/experiments/M0045/`.
 
 ## M0046 — Biome project-owned file exclusions
-**State:** COMPLETE — implemented on PR #75 (not merged); validation recorded in `.execution/M0046-biome-project-exclusions.md`
+**State:** READY — A1 owner-approved current-only correction and bounded validation (PR #75; not merged). Prior aggregate 234/234, performance investigation follows M0046.
 **Mode:** AI-executed; ordinary independent PR review
 
-Preserve consumer-owned native Biome root exclusions during explicit adoption and use them before selection preflight, ownership and native batches. Keep canonical mechanical policy, native source processing, existing size bound and shared lifecycle. No separate ignore configuration, generated-file heuristic, consumer migration or release qualification.
+Preserve consumer-owned native Biome root exclusions during explicit adoption and use them before selection preflight, ownership and native batches. Keep canonical mechanical policy, native source processing, existing size bound and shared lifecycle. No separate ignore configuration, generated-file heuristic, legacy Biome migration, consumer integration or release qualification.
 
 Primary milestone: `docs/milestones/M0046-biome-project-exclusions.md`.
 Planner-seeded ledger: `.execution/M0046-biome-project-exclusions.md`.
