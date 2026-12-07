@@ -7,7 +7,7 @@
 ## Result summary
 
 - The SDK-shipped Microsoft Razor compiler parses component-mode input through its own configured engine, and its full-fidelity syntax tree traverses with exact UTF-16 coverage on every well-formed fixture (SDK-only run: 42 of 42 assertions passed).
-- In the Workbench's current Roslyn graph (`Microsoft.CodeAnalysis*` 5.0.0), the SDK compiler coexists only when it runs in an isolated load context. Loading it into the default context fails reproducibly (`FileNotFoundException` for `Microsoft.CodeAnalysis` 5.12.0.0). With isolation, the fixtures and the Roslyn checks pass in one process (45 of 45).
+- In the Workbench's current Roslyn graph (`Microsoft.CodeAnalysis*` 5.0.0), the SDK compiler coexisted in the tested isolated load context. Loading it into the default context fails reproducibly (`FileNotFoundException` for `Microsoft.CodeAnalysis` 5.12.0.0). With isolation, the fixtures and the Roslyn checks pass in one process (45 of 45).
 - Distribution is not established: the SDK's license is Microsoft Software License Terms and no MIT or redistribution evidence for these assemblies was obtained.
 
 ## Environment (observed)
@@ -106,8 +106,8 @@ Important caveat: `Microsoft.Build.Locator` and `Microsoft.CodeAnalysis.Workspac
 
 ### Deployment and packaging implications (assessment, not verified in a shipped build)
 
-- **Runtime resolution of the installed SDK.** The compiler and Roslyn 5.12 would be resolved from the installed SDK at run time, through an explicit path derived from `MSBuildSDKsPath`. This requires an SDK of the same family present wherever the Workbench runs, and it ties the Workbench to that SDK's compiler and Roslyn versions. Isolation is required in all cases.
-- **Bundling.** Copying the compiler and Roslyn 5.12 closure into a Workbench deployment also requires the isolated context, plus a second Roslyn version shipped beside 5.0.0. The redistribution basis is not established (see below).
+- **Runtime resolution of the installed SDK.** The compiler and Roslyn 5.12 would be resolved from the installed SDK at run time, through an explicit path derived from `MSBuildSDKsPath`. This requires an SDK of the same family present wherever the Workbench runs, and it ties the Workbench to that SDK's compiler and Roslyn versions. Isolation was required for the tested 5.0.0/5.12.0 combination; other version combinations were not tested.
+- **Bundling.** Copying the compiler and Roslyn 5.12 closure into a Workbench deployment would require isolation for the tested dependency combination, plus a second Roslyn version shipped beside 5.0.0. The redistribution basis is not established (see below).
 - **Licensing.** The installed SDK ships under `LICENSE.txt` ("Microsoft Software License Terms"). `ThirdPartyNotices.txt` lists no Razor or Roslyn assembly, only an unrelated analyzer notice. No MIT or redistribution evidence for these assemblies was obtained, so this is an open item rather than a finding.
 - No production dependency, package reference, solution file or deployment was changed.
 
@@ -136,6 +136,10 @@ Important caveat: `Microsoft.Build.Locator` and `Microsoft.CodeAnalysis.Workspac
 2. The only tested route that coexists with the current Workbench Roslyn graph is an isolated load context with a single reflection adapter. Loading the compiler into the default context is not viable.
 3. Before M0044 relies on this route, planning should decide: (a) whether runtime dependence on an installed SDK is acceptable, or whether bundling is required; (b) the redistribution license for the compiler and Roslyn 5.12 assets if bundling; (c) the acceptable maintenance risk of reflection over private and internal members, possibly pinned per SDK version; (d) whether `UseRoslynTokenizer` or a different parser option set changes results.
 4. In the observed signatures, the public surface offers no component-mode syntax-tree traversal without private or internal access. That gap should be weighed against the candidates above in planning, not resolved here.
+
+## Planner acceptance (2026-12-07)
+
+Owner accepted completion after independent source and retained-evidence review of `21cccd0d19fddda673b3fdcd04460422f30757b6`. Reviewed the probe, fixtures, runner, tree dumps, positive assertion logs (42 and 45 passes), and same-context failure log; planner did not rerun .NET. The findings establish feasibility on the tested SDK and dependency combination, not universal necessity of isolation, a public API contract, or production performance. The prototype resolves members repeatedly, creates an engine per parse and stores subtree text at every node. It is not production-ready or a production seed to copy verbatim; cached accessors, reusable parser configuration and compact source spans should be considered in M0044. Runner writes retained evidence in the repository; the scratch build itself is outside it. Licensing, installed SDK version support, tokenizer variants and MSBuild integration remain open as applicable. No further experiment required for acceptance.
 
 ## Reproduction
 
