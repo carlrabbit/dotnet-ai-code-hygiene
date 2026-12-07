@@ -329,7 +329,7 @@ Primary milestone: `docs/milestones/M0042-biome-integration.md`.
 Planner-seeded ledger: `.execution/M0042-biome-integration.md`.
 
 ## M0045 — Razor parser feasibility experiment
-**State:** COMPLETE — investigation executed on PR #74 (not merged); SDK-shipped compiler parses component mode with exact fidelity on the fixtures, coexists with the Workbench Roslyn 5.0.0 graph only in an isolated load context; distribution and redistribution licensing open; no production implementation.
+**State:** COMPLETE — planner reviewed and owner accepted (2026-12-07; PR #74); production architecture remains M0044 planning-owned.
 **Mode:** AI-executed; ordinary independent PR review
 
 Probe the actual SDK-shipped Razor compiler in disposable scratch projects, component-mode parsing, full-fidelity traversal, independent source-boundary assertions and compatibility with the current Workbench Roslyn dependency graph. Retain reproducible evidence, including negative findings. M0044 remains a planning draft; no extraction, formatter implementation, production dependency change or release qualification. Independent branch from M0042 main; preserve M0043/M0044 index entries during planner reconciliation.
