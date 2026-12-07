@@ -366,7 +366,7 @@ Primary milestone: `docs/milestones/M0046-biome-project-exclusions.md`.
 Planner-seeded ledger: `.execution/M0046-biome-project-exclusions.md`.
 
 ## M0047 — Validation performance assessment
-**State:** READY — measurement-first investigation and narrow exact-byte assertion correction (2026-12-07)
+**State:** COMPLETE — planner accepted PR #76; post-M0046 validation green, six concurrency configurations measured; optimization follows M0048 (2026-12-07).
 **Mode:** AI-executed; ordinary independent PR review
 
 Correct the source-confirmed quadratic and unordered byte assertions, retain real coverage, measure dominant native fixture and SDK/test-runner costs with one bounded post-M0046 Autoformat aggregate and Hygiene Unit selection. No test architecture redesign, product changes or release; planner decides optimization from evidence.

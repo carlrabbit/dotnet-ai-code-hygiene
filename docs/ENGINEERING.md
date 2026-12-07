@@ -398,3 +398,7 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 - Hygiene delegation is unchanged in shape; its normalize report lists the derived reported rule identifiers.
 
 **M0040 A1 quality assessment:** determinism for identical inputs remains required; normalizing already-normalized output to a fixed point is not a general milestone or release requirement. The focused real SDK fixture happens to be byte-idempotent, but the measured real targets are not. Retain the existing test evidence; do not add iterative normalization or extra SDK passes to chase convergence. See PROJECT-GUIDANCE and REWRITES.
+
+## M0047 validation performance evidence
+
+See [M0047 assessment](research/M0047-validation-performance-assessment.md) and its evidence files. Post-M0046 Autoformat 234/234 and Hygiene Unit 152/152 passed. Exact ordered byte equality replaces three unordered assertions. Same-binary complete Autoformat execution p1 289.5 s, p2 185.7 s, p4 148.8 s, p8 132.3 s, p16 142.0 s, default 160.2 s; p8 fastest observed on eight-logical-processor Windows executor. One run each; lost default/p4/p8 per-test reports, sampled resource lower bounds, no reliable timestamp-derived concurrency peaks. No permanent runner policy change yet. M0048 owns follow-up. No release qualification or production changes in M0047.
