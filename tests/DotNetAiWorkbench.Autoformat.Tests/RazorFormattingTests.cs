@@ -106,6 +106,42 @@ public sealed class RazorFormattingTests
     }
 
     [Test]
+    public async Task OpaquePreBodyAndItsDescendantTagKeepTheirExactBytesInsideMixedContent()
+    {
+        const string input = "<div>Before <pre><b  class=\"x\">z</b></pre> after</div>\n";
+        await Assert.That(RazorTestSupport.Format(input)).IsEqualTo(input);
+    }
+
+    [Test]
+    public async Task OpaqueTextareaBodyWithDoubledSpacesAndNestedTagIsNotRewrittenInMixedContent()
+    {
+        const string input = "<p>Hi <textarea>  a  <b  class=\"x\">z</b>  </textarea> there</p>\n";
+        await Assert.That(RazorTestSupport.Format(input)).IsEqualTo(input);
+    }
+
+    [Test]
+    public async Task EmptyElementSequenceInsideSectionNormalizesToMultilineChildren()
+    {
+        await Assert.That(RazorTestSupport.Format("<section><A/><B/></section>\n"))
+            .IsEqualTo("<section>\n    <A />\n    <B />\n</section>\n");
+    }
+
+    [Test]
+    public async Task TextIslandInAnOrdinaryContainerKeepsItsBytesWhileSiblingsFormat()
+    {
+        await Assert.That(RazorTestSupport.Format("<div>\n<text>a  <b  class=\"x\">z</b></text>\n<span>x</span></div>\n"))
+            .IsEqualTo("<div>\n    <text>a  <b  class=\"x\">z</b></text>\n    <span>x</span>\n</div>\n");
+    }
+
+    [Test]
+    public async Task TextIslandAndAtColonLiteralInsideAControlBodyKeepTheirBytes()
+    {
+        string output = RazorTestSupport.Format("@if (ready)\n{\n<text>literal  <b  class=\"x\">z</b></text>\n  @:literal  text\n}\n");
+        await Assert.That(output).Contains("<text>literal  <b  class=\"x\">z</b></text>");
+        await Assert.That(output).Contains("  @:literal  text");
+    }
+
+    [Test]
     public async Task DirectiveSpacingIsCanonicalizedOnlyAfterTheDirectiveName()
     {
         await Assert.That(RazorTestSupport.Format("@inject  IFoo  Foo\n")).IsEqualTo("@inject IFoo  Foo\n");

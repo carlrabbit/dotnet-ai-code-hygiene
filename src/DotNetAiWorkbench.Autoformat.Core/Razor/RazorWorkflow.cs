@@ -150,6 +150,7 @@ internal static class RazorWorkflow
         prepare.AddCount("razorEligible", eligible.Count);
         prepare.AddCount("razorSkipped", skipped.Count);
         prepare.Finish(ExecutionOutcome.Complete);
+        provider.AfterPreparation?.Invoke(root);
         return new RazorPreparation(
             eligible.OrderBy(source => source.Relative, StringComparer.Ordinal).ToArray(),
             guarded.OrderBy(entry => entry.Relative, StringComparer.Ordinal).ToArray(),

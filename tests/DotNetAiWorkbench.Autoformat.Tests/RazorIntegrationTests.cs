@@ -112,8 +112,10 @@ public sealed class RazorIntegrationTests
         var calls = new List<string[]>();
         try
         {
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor", "web/app.ts"], noRestore: true,
-                ExecutionInvocation.Disabled.Root, LifecycleTestSupport.Seams(LifecycleTestSupport.FakeNative(root, calls)), LifecycleTestSupport.RecordingSdk(phases));
+                invocation.Root, LifecycleTestSupport.Seams(LifecycleTestSupport.FakeNative(root, calls)), LifecycleTestSupport.RecordingSdk(phases));
+            ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
             string sequence = string.Join("|", result.ExecutedPhases);
             int razor = sequence.IndexOf("razor-layout", StringComparison.Ordinal);
             await Assert.That(razor).IsGreaterThan(-1);
@@ -122,6 +124,8 @@ public sealed class RazorIntegrationTests
             await Assert.That(File.ReadAllText(Path.Combine(root, "Widget.razor"))).IsEqualTo(RazorFormattingTests.OracleBAfter);
             await Assert.That(result.ChangedPaths.Count(path => path == "Widget.razor")).IsEqualTo(1);
             await Assert.That(result.TargetCount).IsEqualTo(3);
+            // One selectedFiles workload total for the eligible union of the three sources, never one per language.
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }
@@ -181,21 +185,87 @@ public sealed class RazorIntegrationTests
     }
 
     [Test]
-    public async Task CSharpWritingAnAssumeUnchangedPendingRazorSourceIsRejected()
+    public async Task PendingRazorSourceChangedThroughAGitInvisiblePathIsRejectedByTheByteLedger()
     {
         string root = Fixture(false, ("Widget.razor", "<div><A/></div>\n"));
         try
         {
-            var csharp = new CSharpSeams((_, _, _, _, _, _) =>
+            // Hidden from Git before the run: the tracked-change and selected-set checks cannot see the write, so only the byte ledger can reject it.
+            LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "Widget.razor");
+            var csharp = new CSharpSeams((_, phase, _, _, _, _) =>
             {
-                File.WriteAllText(Path.Combine(root, "Widget.razor"), "<div>changed by csharp</div>\n");
+                if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "Widget.razor"), "<div>changed by csharp</div>\n"); }
+                return (0, string.Empty);
+            }, _ => (0, string.Empty));
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, null, csharp));
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("C# formatting changed pending Razor source file 'Widget.razor'");
+            // The Razor owner never ran on the tampered bytes: they remain exactly as the C# write left them.
+            await Assert.That(File.ReadAllText(Path.Combine(root, "Widget.razor"))).IsEqualTo("<div>changed by csharp</div>\n");
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task CompletedRazorSourceChangedThroughAGitInvisiblePathIsCaughtByTheLedgerNotByGit()
+    {
+        string root = Fixture(true, ("Widget.razor", "<div><A/></div>\n"), ("web/app.ts", "let value = 1;\n"));
+        try
+        {
+            LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "Widget.razor");
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Widget.razor", "web/app.ts"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, LifecycleTestSupport.Seams((_, _) =>
+                {
+                    File.WriteAllText(Path.Combine(root, "Widget.razor"), "<div>changed by biome</div>\n");
+                    return (0, "Checked 1 file in 1ms. Fixed 0 files.");
+                }), LifecycleTestSupport.RecordingSdk([])));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("Biome changed the Razor source 'Widget.razor' that Razor formatting had already processed");
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task RazorAfterPublishMutationOfAHiddenPendingBiomeFileIsRejectedWithoutAnyBiomeInvocation()
+    {
+        string root = Fixture(true, ("Widget.razor", "<div><A/></div>\n"), ("web/app.ts", "let value = 1;\n"));
+        var calls = new List<string[]>();
+        var seams = new RazorSeams(RazorSdkDiscovery.Discover, RazorCompilerHost.Create, repository =>
+        {
+            File.WriteAllText(Path.Combine(repository, "web", "app.ts"), "tampered\n");
+        });
+        try
+        {
+            LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "web/app.ts");
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Widget.razor", "web/app.ts"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, LifecycleTestSupport.Seams(LifecycleTestSupport.FakeNative(root, calls)), LifecycleTestSupport.RecordingSdk([]), seams));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("'web/app.ts'");
+            await Assert.That(calls.Count).IsEqualTo(0);
+            await Assert.That(File.ReadAllText(Path.Combine(root, "web", "app.ts"))).IsEqualTo("tampered\n");
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task HiddenReadOnlyImportContextChangedByCSharpIsRejectedByTheSameByteGuard()
+    {
+        string root = Fixture(false, ("_Imports.razor", "@using System\n"), ("Widget.razor", "<div><A/></div>\n"));
+        try
+        {
+            LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "_Imports.razor");
+            var csharp = new CSharpSeams((_, phase, _, _, _, _) =>
+            {
+                if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "_Imports.razor"), "@using Tampered\n"); }
                 return (0, string.Empty);
             }, _ => (0, string.Empty));
             ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor"], noRestore: true,
                 ExecutionInvocation.Disabled.Root, null, csharp));
             await Assert.That(error).IsNotNull();
-            // The C# pipeline's selected-set check reports the selected Razor file first; the rejection itself is the protected behavior.
-            await Assert.That(error!.Message).Contains("C# formatting changed tracked files outside the selected set ('Widget.razor')");
+            await Assert.That(error!.Message).Contains("C# formatting changed context import '_Imports.razor'");
+            await Assert.That(File.ReadAllText(Path.Combine(root, "_Imports.razor"))).IsEqualTo("@using Tampered\n");
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }
@@ -229,6 +299,76 @@ public sealed class RazorIntegrationTests
                 noRestore: true, ExecutionInvocation.Disabled.Root, null, LifecycleTestSupport.RecordingSdk([]), seams));
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("changed the C# source 'Second.cs' that C# formatting had already processed");
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task SelectedRazorSourceChangedAfterPreparationIsRejectedBeforeAnyFormatting()
+    {
+        string root = Fixture(false, ("Widget.razor", "<div><A/></div>\n"));
+        var phases = new List<string>();
+        var seams = new RazorSeams(RazorSdkDiscovery.Discover, RazorCompilerHost.Create,
+            AfterPreparation: repository =>
+            {
+                // A committed change after preparation: the worktree stays clean, so only the ledger's byte proof can reject the stale plan.
+                File.WriteAllText(Path.Combine(repository, "Widget.razor"), "<div><B/></div>\n");
+                LifecycleTestSupport.CommitAll(repository, "concurrent change");
+            });
+        try
+        {
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Widget.razor"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, null, LifecycleTestSupport.RecordingSdk(phases), seams));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("Autoformat preflight changed Razor source file 'Widget.razor'; no formatting was applied");
+            await Assert.That(File.ReadAllText(Path.Combine(root, "Widget.razor"))).IsEqualTo("<div><B/></div>\n");
+            await Assert.That(phases.Count).IsEqualTo(0);
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task SelectedRazorSourceChangedAfterPreparationStopsBeforeRestoreWhenRestoreIsEnabled()
+    {
+        string root = Fixture(false, ("Widget.razor", "<div><A/></div>\n"));
+        var phases = new List<string>();
+        var restores = new List<string>();
+        var seams = new RazorSeams(RazorSdkDiscovery.Discover, RazorCompilerHost.Create,
+            AfterPreparation: repository =>
+            {
+                // A committed change after preparation: the worktree stays clean, so only the ledger's byte proof can reject the stale plan.
+                File.WriteAllText(Path.Combine(repository, "Widget.razor"), "<div><B/></div>\n");
+                LifecycleTestSupport.CommitAll(repository, "concurrent change");
+            });
+        try
+        {
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor"], noRestore: false,
+                ExecutionInvocation.Disabled.Root, null, LifecycleTestSupport.RecordingSdk(phases, restore: command => { restores.Add(command); return (0, string.Empty); }), seams));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("Autoformat preflight changed Razor source file 'Widget.razor'");
+            await Assert.That(restores.Count).IsEqualTo(0);
+            await Assert.That(phases.Count).IsEqualTo(0);
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task GuardedUnselectedImportChangedAfterPreparationIsRejectedBeforeAnyFormatting()
+    {
+        string root = Fixture(false, ("src/_Imports.razor", "@preservewhitespace false\n"), ("src/Widget.razor", "<div><A/></div>\n"));
+        var seams = new RazorSeams(RazorSdkDiscovery.Discover, RazorCompilerHost.Create,
+            AfterPreparation: repository =>
+            {
+                File.WriteAllText(Path.Combine(repository, "src", "_Imports.razor"), "@using System.Text\n");
+                LifecycleTestSupport.CommitAll(repository, "concurrent import change");
+            });
+        try
+        {
+            ProductException? error = LifecycleTestSupport.Capture(() => AutoformatCoordinator.Run(root, "normalize", ["src/Widget.razor"], noRestore: true,
+                ExecutionInvocation.Disabled.Root, null, LifecycleTestSupport.RecordingSdk([]), seams));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("Autoformat preflight changed context import 'src/_Imports.razor'");
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "Widget.razor"))).IsEqualTo("<div><A/></div>\n");
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }

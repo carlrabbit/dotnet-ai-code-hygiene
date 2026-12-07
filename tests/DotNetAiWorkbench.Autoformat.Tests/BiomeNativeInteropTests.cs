@@ -157,7 +157,7 @@ public sealed class BiomeNativeInteropTests
     private static string CloneFixture(string fixture)
     {
         string root = Path.Combine(Path.GetTempPath(), "biome-native-" + Guid.NewGuid().ToString("N"));
-        Process.Start(new ProcessStartInfo("git", ["clone", "--no-hardlinks", "-q", fixture, root]) { UseShellExecute = false })!.WaitForExit();
+        Process.Start(new ProcessStartInfo("git", ["clone", "--no-hardlinks", "-q", fixture, root]) { WorkingDirectory = Path.GetTempPath(), UseShellExecute = false })!.WaitForExit();
         Git(root, "config", "core.autocrlf", "false");
         Git(root, "config", "user.email", "fixture@example.invalid");
         Git(root, "config", "user.name", "fixture");

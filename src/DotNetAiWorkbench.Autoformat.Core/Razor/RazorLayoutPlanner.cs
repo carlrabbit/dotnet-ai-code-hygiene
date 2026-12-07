@@ -27,6 +27,9 @@ internal sealed class RazorLayoutPlanner
     private static readonly HashSet<string> HeaderKeywords = new(StringComparer.Ordinal) { "if", "for", "foreach", "while", "switch", "using", "lock", "catch" };
     private static readonly HashSet<string> OpaqueElements = new(StringComparer.OrdinalIgnoreCase) { "pre", "textarea", "script", "style" };
 
+    /// <summary>The explicit Razor literal element: its bytes are preserved verbatim in both ordinary and mixed traversal.</summary>
+    private const string LiteralIsland = "text";
+
     private readonly RazorDocument document;
     private readonly string text;
     private readonly string newline;
@@ -176,6 +179,9 @@ internal sealed class RazorLayoutPlanner
         RazorNode? endTag = ChildOfKind(element, "MarkupEndTag");
         if (startTag is null) { return; }
 
+        // An explicit Razor <text> island is literal bytes: the whole element is protected, not just its body.
+        if (ElementName(startTag) == LiteralIsland) { Protect(element.Start, element.End); return; }
+
         TagLayout(startTag, depth, mixed: false);
         if (endTag is not null) { EndTagLayout(endTag); }
         if (ChildOfKind(startTag, "ForwardSlash") is not null || endTag is null) { return; }
@@ -202,6 +208,9 @@ internal sealed class RazorLayoutPlanner
         RazorNode? endTag = ChildOfKind(element, "MarkupEndTag");
         if (startTag is null) { return ranges; }
 
+        // An explicit Razor <text> island is literal: no tag or descendant is rewritten, so the whole element stays protected.
+        if (ElementName(startTag) == LiteralIsland) { return ranges; }
+
         TagLayout(startTag, depth, mixed: true);
         ranges.Add((startTag.Start, startTag.End));
         if (endTag is not null)
@@ -210,7 +219,8 @@ internal sealed class RazorLayoutPlanner
             ranges.Add((endTag.Start, endTag.End));
         }
 
-        if (endTag is null || ChildOfKind(startTag, "ForwardSlash") is not null) { return ranges; }
+        // An opaque body (pre, textarea, script, style) keeps its outer tags laid out but its body, and every descendant tag, is protected.
+        if (endTag is null || ChildOfKind(startTag, "ForwardSlash") is not null || OpaqueElements.Contains(ElementName(startTag))) { return ranges; }
         foreach (RazorNode child in ChildNodes(element))
         {
             if (child.Kind == "MarkupElement") { ranges.AddRange(MixedTags(child, depth)); }

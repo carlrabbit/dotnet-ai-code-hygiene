@@ -307,6 +307,10 @@ public static class AutoformatCoordinator
             checkpoint.Finish(ExecutionOutcome.Complete);
         }
 
+        // Pre-mutation boundary: the checkpoint identity and every guarded and owned byte are proven before the first restore or language phase.
+        // Each later phase is proven by the restore or boundary check that already precedes it, with no intervening work.
+        VerifyPreMutation(span, root, ledger, head, index);
+
         if (cs is not null && !run.NoRestore && plan.RequiresEvaluatedProjects)
         {
             // Restore touches only the prepared C# roots, before any language executes; it never runs for a Razor-only or Biome-only selection.
@@ -360,6 +364,28 @@ public static class AutoformatCoordinator
             span.AddCount("changedFiles", changed.Length);
             return new RewriteResult(run.Command, selectedCount, changed.Length, Math.Max(0, selectedCount - changed.Length), selectedPaths, changed, selectedRules, notices, executed);
         }
+    }
+
+    /// <summary>
+    /// Pre-mutation proof: the checkpoint HEAD and index are unchanged since they were captured, and every guarded and owned byte holds its expected
+    /// value. A failure here is a preflight failure: no restore or formatting has begun, so no formatting was applied.
+    /// </summary>
+    private static void VerifyPreMutation(ExecutionScope parent, string root, SourceLedger ledger, string head, string index)
+    {
+        using ExecutionScope verify = parent.Child("preMutationVerify");
+        if (head.Length > 0)
+        {
+            string currentHead = AutoformatGit.TryGit(verify, root, "rev-parse", "--verify", "HEAD").Trim();
+            string currentIndex = AutoformatGit.Git(verify, root, "diff", "--cached", "--binary");
+            if (currentHead != head || currentIndex != index)
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException("Git HEAD or the index changed before formatting began; no formatting was applied. Inspect the worktree and rerun.");
+            }
+        }
+
+        ledger.VerifyBefore(verify, "Autoformat preflight");
+        verify.Finish(ExecutionOutcome.Complete);
     }
 
     /// <summary>

@@ -338,7 +338,7 @@ Primary milestone: `docs/milestones/M0043-environment-independent-workbench.md`.
 Planner-seeded ledger: `.execution/M0043-environment-independent-workbench.md`.
 
 ## M0044 — Razor formatting foundation
-**State:** READY — implementation under focused A4 corrections on PR #73 (2026-12-07)
+**State:** COMPLETE — A4 corrections implemented and validated on PR #73 (2026-12-07); full Autoformat aggregate green (212 total, 0 failed, 3 native Biome interop skips); not merged
 **Mode:** AI-executed; ordinary independent PR review
 
 Built-in Razor layout with installed consumer-selected SDK parser, isolated Roslyn dependency graph, strict whitespace-optimization policy, malformed-source skips, protected text and layout-only embedded C#, shared C# → Razor → Biome coordinator. No extraction, organizer, redistribution or release. M0045 accepted investigation evidence; M0043 merged into the accepted baseline.

@@ -4,7 +4,7 @@ namespace DotNetAiWorkbench.Autoformat.Core.Razor;
 
 /// <summary>Controlled seams for the Razor host: SDK discovery and host creation. Production passes null; tests observe the call counts and inject faults.</summary>
 internal sealed record RazorSeams(Func<ExecutionScope, string, RazorSdkIdentity> Discover, Func<RazorSdkIdentity, string, RazorCompilerHost> Create,
-    Action<string>? AfterPublish = null);
+    Action<string>? AfterPublish = null, Action<string>? AfterPreparation = null);
 
 /// <summary>
 /// The invocation-local Razor host. The consumer's SDK is discovered and the compiler host is initialized only when the first Razor source
@@ -25,6 +25,9 @@ internal sealed class RazorHostProvider(string root, ExecutionScope scope, Razor
 
     /// <summary>Controlled seam: runs after the Razor phase publishes, so a test can inject a write that the boundary proofs must catch. Null in production.</summary>
     internal Action<string>? AfterPublish => seams?.AfterPublish;
+
+    /// <summary>Controlled seam: runs after every selected source and applicable import has been read, before the coordinator's checkpoint. Null in production.</summary>
+    internal Action<string>? AfterPreparation => seams?.AfterPreparation;
 
     private RazorCompilerHost Acquire()
     {

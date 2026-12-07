@@ -317,3 +317,17 @@ Status: all seven obligations (AC-01 through AC-06, DOC-01) are implemented, doc
 Run focused changed-class/method tests through eng/autoformat/validate.ps1 -Class/-Method; use F03 representative built-source CLI execution and F01/F02/F04 regressions. Confirm isolation with previously failing method and affected class, then required Autoformat aggregate on final code, plus bounded second aggregate if original intermittent failure requires confirmation (do not run repeatedly seeking lucky pass). If remaining failure occurs, record exact command, method, exception/path, whether assertions passed and attempted remedy; use focused diagnostic evidence and report actual unresolved prerequisite/decision only if needed. No waiver granted here. Re-run Hygiene Unit because shared coordinator changes affect its delegation; reuse prior unaffected native Biome evidence where fixture unavailable and disclose skips, no native install. Run README validation. Use existing validation scripts and established environment. Record SDK identity and actual results; no full workbench, installation, release or arbitrary new compatibility/performance gate. Prior A1 source and parser tests remain valid unless affected; no need to redo M0045 investigation.
 
 Reconcile AC-01/04/06/DOC-01 and confirm all effective IDs against actual result. Preserve earlier evidence; amend inaccurate current ledger statements rather than deleting history. A4 is the owner's response to requested validation decision. Continue autonomously under opening milestone role section. No direct planner-session communication. Push to PR #73 and append brief A4 completion note with actual verification and limitations; do not merge. No completion based merely on green focused tests if required aggregate remains unresolved.
+
+## A4 completion note (executor, 2026-12-07)
+
+All six A4 corrections are implemented and validated on the final code (see the ledger's A4 section for the full evidence). Summary of the actual results:
+
+- Focused: `RazorFormattingTests` 47/47, `RazorIntegrationTests` 21/21, `RazorCliContractTests` 2/2, `CorrectionContractTests` 51/51 (including the previously intermittent nearest-project method).
+- Full `eng/autoformat/validate.ps1` aggregate, one run: 212 total, 209 passed, 0 failed, 3 skipped (native Biome interop, no `AUTOFORMAT_BIOME_FIXTURE`).
+- `eng/hygiene/validate.ps1 -Category Unit`: 108 and 44 passed, 0 failed.
+- `eng/validate-readme.ps1`: passed.
+- SDK: `dotnet --version` 11.0.100; fixture global.json selects `11.0.100-rc.1.26425.128` (`latestFeature`).
+
+Limitations: native Biome interop was skipped (no fixture) and arm64 was not run; the F06 root cause is the most plausible one (process-global cwd leaking into child processes) and is not separately proven by a red-before run; the F02 tests were not run against the pre-fix planner; the in-process C# nearest-project test no longer contrasts cwd, which the Razor built-CLI test covers only for Razor. The tokenizer remains `UseRoslynTokenizer=false`; the observed multi-line raw-string skip is documented for that configuration only.
+
+Not merged. Committed to PR #73's branch for owner review.

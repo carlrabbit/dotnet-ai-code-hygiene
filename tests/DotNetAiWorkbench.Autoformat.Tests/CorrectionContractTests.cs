@@ -1159,7 +1159,7 @@ public sealed class CorrectionContractTests
             Directory.CreateDirectory(outside);
             await File.WriteAllTextAsync(Path.Combine(outside, "Escaped.cs"), "class Escaped { }\n");
             await File.WriteAllTextAsync(Path.Combine(root, "Inside.cs"), "class Inside { }\n");
-            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
             {
                 await mklink.WaitForExitAsync();
                 await Assert.That(mklink.ExitCode).IsEqualTo(0);
@@ -1191,19 +1191,15 @@ public sealed class CorrectionContractTests
             Directory.CreateDirectory(nested);
             File.WriteAllText(Path.Combine(nested, "Nested.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(nested, "Probe.cs"), "class Probe { }\n");
+            // The ownership oracle is the root-relative path with two competing projects (root and nested). The process working directory is
+            // deliberately not changed: Environment.CurrentDirectory is process-global and would leak into concurrently running child processes.
             string relative = "src/Nested/Probe.cs";
-            string? savedDirectory = Environment.CurrentDirectory;
-            Environment.CurrentDirectory = nested;
-            try
-            {
-                using var session = new RepositorySession(root);
-                string[] targets = session.ResolveTargets([relative]);
-                var assigned = session.AssignTargets(targets, [relative]);
+            using var session = new RepositorySession(root);
+            string[] targets = session.ResolveTargets([relative]);
+            var assigned = session.AssignTargets(targets, [relative]);
 
-                string owner = assigned[targets[0]].Project.FilePath!;
-                await Assert.That(Path.GetFullPath(owner)).IsEqualTo(Path.GetFullPath(Path.Combine(nested, "Nested.csproj")));
-            }
-            finally { Environment.CurrentDirectory = savedDirectory!; }
+            string owner = assigned[targets[0]].Project.FilePath!;
+            await Assert.That(Path.GetFullPath(owner)).IsEqualTo(Path.GetFullPath(Path.Combine(nested, "Nested.csproj")));
         }
         finally { DeleteTree(root); }
     }
@@ -1243,7 +1239,7 @@ public sealed class CorrectionContractTests
             Directory.CreateDirectory(outside);
             string outsideFile = Path.Combine(outside, "Escaped.cs");
             await File.WriteAllTextAsync(outsideFile, "class Escaped { }\n");
-            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
+            using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
             {
                 await mklink.WaitForExitAsync();
                 await Assert.That(mklink.ExitCode).IsEqualTo(0);
