@@ -248,12 +248,23 @@ public class AutoformatContractTests
     }
     private static async Task<(int ExitCode, string Output)> RunAutoformatCliAsync(string root, string[] args)
     {
+        (int exitCode, string stdout, string stderr) = await RunAutoformatCliDetailedAsync(root, args);
+        return (exitCode, stdout + stderr);
+    }
+
+    /// <summary>
+    /// Runs the built Autoformat CLI with an explicit working directory, returning stdout and stderr separately so a failure contract can
+    /// assert each stream on its own. The parent test process working directory is never changed.
+    /// </summary>
+    internal static async Task<(int ExitCode, string Stdout, string Stderr)> RunAutoformatCliDetailedAsync(string workingDirectory, string[] args)
+    {
         string cli = Path.Combine(AppContext.BaseDirectory, "DotNetAiWorkbench.Autoformat.Cli.dll");
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = workingDirectory, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(cli);
         foreach (string argument in args) { start.ArgumentList.Add(argument); }
         using Process process = Process.Start(start)!;
         Task<string> stdout = process.StandardOutput.ReadToEndAsync(), stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(); await Task.WhenAll(stdout, stderr); return (process.ExitCode, stdout.Result + stderr.Result);
+        await process.WaitForExitAsync(); await Task.WhenAll(stdout, stderr);
+        return (process.ExitCode, stdout.Result, stderr.Result);
     }
 }

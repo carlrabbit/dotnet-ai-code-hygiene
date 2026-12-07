@@ -9,7 +9,7 @@ using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
 string toolVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 var metrics = new MetricsCommandOptions("dotnet-autoformat", toolVersion, BuildInformation.SourceRevision(Assembly.GetExecutingAssembly()), BuildInformation.DeploymentId(Assembly.GetExecutingAssembly()));
-var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes. C# sources are always handled; Biome-supported frontend and document sources (JS/TS, JSON, CSS/SCSS, HTML, Markdown, YAML) are handled only after `init --biome` and a project-local Biome 2.6.10 install.\n" + BuildInformation.HelpPointer);
+var root = new RootCommand("Independent .NET source formatting tool. format and normalize mutate selected files and require a clean Git checkpoint; use a disposable checkout to inspect proposed changes. C# sources are always handled; Biome-supported frontend and document sources (JS/TS, JSON, CSS/SCSS, HTML, Markdown, YAML) are handled only after `init --biome` and a project-local Biome 2.6.10 install. `.razor` components get structural layout through the consumer's installed .NET SDK Razor parser; `.cshtml` is not formatted, and a Razor file with a parser error is skipped.\n" + BuildInformation.HelpPointer);
 metrics.AddTo(root);
 var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
 var version = new Option<bool>("--version") { Description = "Show the Autoformat package version." };
@@ -19,7 +19,7 @@ root.Options.Add(buildInfo);
 var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
 foreach (string mode in new[] { "format", "normalize" })
 {
-    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting to C# sources and Biome formatting to Biome-supported sources (Biome only after init --biome).") : new Command("normalize", "Canonicalize C# source, then apply SDK whitespace and approved style fixes in one combined SDK pass, then the readability layout; Biome-supported sources (Biome only after init --biome) run after the C# phases under the fixed Biome policy.");
+    var command = mode == "format" ? new Command("format", "Apply SDK whitespace formatting to C# sources, the built-in Razor layout to .razor components (from the consumer root's SDK; no init needed), and Biome formatting to Biome-supported sources (Biome only after init --biome).") : new Command("normalize", "Canonicalize C# source, then apply SDK whitespace and approved style fixes in one combined SDK pass, then the readability layout; .razor components get the built-in Razor layout after the C# phases; Biome-supported sources (Biome only after init --biome) run last under the fixed Biome policy.");
     var noRestore = new Option<bool>("--no-restore") { Description = "Skip the SDK formatter's implicit dependency restore for C# phases only; Biome has no restore step." };
     command.Arguments.Add(paths);
     command.Options.Add(noRestore);

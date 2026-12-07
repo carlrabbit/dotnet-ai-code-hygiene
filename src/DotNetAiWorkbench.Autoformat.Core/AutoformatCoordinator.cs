@@ -1,3 +1,4 @@
+using DotNetAiWorkbench.Autoformat.Core.Razor;
 using DotNetAiWorkbench.ExecutionMetrics;
 
 namespace DotNetAiWorkbench.Autoformat.Core;
@@ -6,27 +7,29 @@ namespace DotNetAiWorkbench.Autoformat.Core;
 internal sealed record BiomeSeams(Func<string, BiomeTool> Resolve, Func<string, IReadOnlyList<string>, (int ExitCode, string Output)> Runner);
 
 /// <summary>
-/// One prepared run for the shared lifecycle. The C# and Biome work are prepared before any write; either may be absent. The C# work is
-/// present only when it has eligible sources, and the Biome work only when it has targets.
+/// One prepared run for the shared lifecycle. The C#, Razor and Biome work are prepared before any write; each may be absent. The Razor work
+/// is present whenever Razor candidates were prepared, so its skipped and context files stay guarded; its eligible sources decide the phase.
 /// </summary>
-internal sealed record PreparedRun(string Root, string Command, bool NoRestore, bool RequireCleanCheckpoint,
-    CSharpPipeline CSharp, CSharpPreparation? CSharpWork, BiomePreparation? BiomeWork, IReadOnlyList<string> Notices);
+internal sealed record PreparedRun(string Root, string Command, bool NoRestore, bool RequireCleanCheckpoint, CSharpPipeline CSharp, CSharpPreparation? CSharpWork,
+    BiomePreparation? BiomeWork, RazorPreparation? RazorWork, IReadOnlyList<string> Notices);
 
 /// <summary>
-/// The one Autoformat execution lifecycle. Standalone runs select C# and Biome work together and prepare both before any write; Hygiene's
-/// C#-only delegation (<see cref="RunCSharpForHygiene"/>) enters the same lifecycle with the C# pipeline alone and no clean checkpoint. The lifecycle owns the single snapshot, the single clean checkpoint,
-/// the restore guard, the boundary proofs after each language, the single finalize, the workload record and the executed phase list.
+/// The one Autoformat execution lifecycle. Standalone runs select C#, Razor and Biome work together and prepare all of it before any write;
+/// Hygiene's C#-only delegation (<see cref="RunCSharpForHygiene"/>) enters the same lifecycle with the C# pipeline alone and no clean checkpoint.
+/// The lifecycle owns the single snapshot ledger, the single clean checkpoint, the restore guard, the boundary proofs after each language, the
+/// single finalize, the workload record and the executed phase list. Phases run in the order C# → Razor → Biome.
 /// </summary>
 public static class AutoformatCoordinator
 {
     /// <summary>Runs one standalone format or normalize command against the repository root.</summary>
-    public static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope) => Run(root, command, paths, noRestore, scope, null, null);
+    public static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope) => Run(root, command, paths, noRestore, scope, null, null, null);
 
     /// <summary>Controlled seam: the Biome toolchain resolution and native runner are supplied by the caller. Production passes null.</summary>
-    internal static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, BiomeSeams? seams) => Run(root, command, paths, noRestore, scope, seams, null);
+    internal static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, BiomeSeams? seams) => Run(root, command, paths, noRestore, scope, seams, null, null);
 
-    /// <summary>Controlled seams for both languages. Production passes null for both.</summary>
-    internal static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, BiomeSeams? seams, CSharpSeams? csharpSeams)
+    /// <summary>Controlled seams for the languages. Production passes null for every seam.</summary>
+    internal static RewriteResult Run(string root, string command, string[] paths, bool noRestore, ExecutionScope scope, BiomeSeams? seams, CSharpSeams? csharpSeams,
+        RazorSeams? razorSeams = null)
     {
         ValidateCommand(command);
         using ExecutionScope span = scope.Child("rewrite." + command);
@@ -34,7 +37,8 @@ public static class AutoformatCoordinator
         try
         {
             using var session = new RepositorySession(root, span);
-            RewriteResult result = PrepareStandalone(root, command, paths, noRestore, session, span, seams, csharpSeams);
+            using var razor = new RazorHostProvider(root, span, razorSeams);
+            RewriteResult result = PrepareStandalone(root, command, paths, noRestore, session, span, seams, csharpSeams, razor);
             span.Finish(ExecutionOutcome.Complete);
             return result;
         }
@@ -47,8 +51,8 @@ public static class AutoformatCoordinator
 
     /// <summary>
     /// Hygiene's C# delegation: the same discovery, preparation and lifecycle with the C# pipeline alone, the normal SDK restore, and no
-    /// mandatory clean checkpoint, so a pre-existing dirty worktree is permitted. It never discovers, configures or runs Biome. The root is
-    /// resolved from the cwd with the standard repository search.
+    /// mandatory clean checkpoint, so a pre-existing dirty worktree is permitted. It never discovers, configures or runs Biome or Razor. The
+    /// root is resolved from the cwd with the standard repository search.
     /// </summary>
     public static RewriteResult RunCSharpForHygiene(string? cwd, string command, string[] paths, ExecutionScope scope) =>
         RunCSharp(RepositorySession.FindRoot(cwd), command, paths, noRestore: false, scope, requireCleanCheckpoint: false, csharpSeams: null);
@@ -74,7 +78,7 @@ public static class AutoformatCoordinator
                 if (prepared.Eligible.Length > 0) { work = prepared; }
             }
 
-            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, csharp, work, null, []));
+            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, csharp, work, null, null, []));
             span.Finish(ExecutionOutcome.Complete);
             return result;
         }
@@ -94,16 +98,19 @@ public static class AutoformatCoordinator
 
     /// <summary>
     /// Standalone classification and preparation. Explicit paths are classified first (C# sources and folders for the C# pipeline, supported
-    /// files and folders for Biome); the Biome adoption decision and every Biome preflight run before any C# project is evaluated.
+    /// files and folders for Biome, Razor files and folders for the Razor layout); Razor and Biome preflight run before any C# project is
+    /// evaluated, and nothing is written until every preparation has passed.
     /// </summary>
     private static RewriteResult PrepareStandalone(string root, string command, string[] paths, bool noRestore, RepositorySession session, ExecutionScope span,
-        BiomeSeams? seams, CSharpSeams? csharpSeams)
+        BiomeSeams? seams, CSharpSeams? csharpSeams, RazorHostProvider razor)
     {
         ExecutionPlan plan = ExecutionPlan.For(command);
         var notices = new List<string>();
         var csharpInputs = new List<string>();
         var biomeDirectories = new List<string>();
         var biomeFiles = new List<string>();
+        var razorDirectories = new List<string>();
+        var razorFiles = new List<string>();
         bool implicitRun = paths.Length == 0;
         foreach (string raw in paths)
         {
@@ -115,13 +122,15 @@ public static class AutoformatCoordinator
             string relative = NormalizeRelative(root, full);
             if (Directory.Exists(full))
             {
-                // A folder is a C# input (the session keeps only folders with C# sources) and a Biome scope (the tracked inventory decides).
+                // A folder is a C# input (the session keeps only folders with C# sources), a Biome scope and a Razor scope (the tracked inventory decides).
                 csharpInputs.Add(raw);
                 biomeDirectories.Add(relative);
+                razorDirectories.Add(relative);
             }
             else if (File.Exists(full))
             {
                 if (full.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) { csharpInputs.Add(raw); }
+                else if (RazorSelection.IsRazorPath(relative)) { razorFiles.Add(relative); }
                 else if (BiomePolicy.HasSupportedExtension(relative)) { biomeFiles.Add(relative); }
                 else { notices.Add($"Skipped unsupported explicit file: {relative}"); }
             }
@@ -129,6 +138,27 @@ public static class AutoformatCoordinator
             {
                 throw new ProductException($"Target does not exist: {raw}");
             }
+        }
+
+        // The tracked inventory is listed at most once per invocation, and only when a tracked language needs it.
+        IReadOnlyList<string>? tracked = null;
+        IReadOnlyList<string> Tracked()
+        {
+            if (tracked is null)
+            {
+                using ExecutionScope inventory = span.Child("trackedInventory");
+                tracked = TrackedFiles.Regular(inventory, root);
+                inventory.Finish(ExecutionOutcome.Complete);
+            }
+
+            return tracked;
+        }
+
+        RazorPreparation? razorWork = null;
+        if (implicitRun || razorDirectories.Count > 0 || razorFiles.Count > 0)
+        {
+            IReadOnlyList<RazorCandidate> candidates = RazorSelection.Select(Tracked(), implicitRun, razorDirectories, razorFiles, notices);
+            if (candidates.Count > 0) { razorWork = RazorWorkflow.Prepare(span, root, candidates, razor, notices); }
         }
 
         var csharp = new CSharpPipeline(root, csharpSeams);
@@ -140,23 +170,23 @@ public static class AutoformatCoordinator
         BiomePreparation? biome = null;
         if (implicitRun || biomeDirectories.Count > 0 || biomeFiles.Count > 0)
         {
-            biome = PrepareBiome(root, command, implicitRun, biomeDirectories, biomeFiles, notices, span, seams);
+            biome = PrepareBiome(root, command, implicitRun, biomeDirectories, biomeFiles, notices, span, seams, Tracked());
         }
 
         CSharpPreparation? csharpWork = null;
         if (csharpTargets.Length > 0)
         {
-            // Project evaluation happens only now, after the Biome adoption and preflight decisions have passed.
+            // Project evaluation happens only now, after the Razor and Biome decisions have passed.
             CSharpPreparation prepared = csharp.Prepare(span, session, plan, csharpTargets, csharpArguments, requireCleanCheckpoint: true, standalone: true);
             if (prepared.Eligible.Length > 0) { csharpWork = prepared; }
         }
 
-        if (csharpWork is null && biome is null && !implicitRun)
+        if (csharpWork is null && biome is null && razorWork?.Eligible.Count is not > 0 && !implicitRun)
         {
-            notices.Add("No eligible C# or Biome source in the selection.");
+            notices.Add("No eligible C#, Razor or Biome source in the selection.");
         }
 
-        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, csharp, csharpWork, biome, notices));
+        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, csharp, csharpWork, biome, razorWork, notices));
     }
 
     /// <summary>
@@ -164,12 +194,12 @@ public static class AutoformatCoordinator
     /// check, the repository-local toolchain and the preflight. Returns null when no Biome target remains.
     /// </summary>
     private static BiomePreparation? PrepareBiome(string root, string command, bool implicitRun, List<string> directories, List<string> files, List<string> notices,
-        ExecutionScope span, BiomeSeams? seams)
+        ExecutionScope span, BiomeSeams? seams, IReadOnlyList<string> tracked)
     {
         BiomeInventory inventory;
         using (ExecutionScope discovery = span.Child("biomeDiscovery"))
         {
-            inventory = BiomePipeline.Inventory(discovery, root);
+            inventory = BiomePipeline.Inventory(discovery, tracked);
             discovery.Finish(ExecutionOutcome.Complete);
         }
 
@@ -203,8 +233,9 @@ public static class AutoformatCoordinator
     }
 
     /// <summary>
-    /// The shared lifecycle. One snapshot, one checkpoint and one tracked baseline serve every language. The C# phases run first, then the
-    /// Biome phase; each language's boundary is proven before the next one starts, and a failure leaves edits inspectable without rollback.
+    /// The shared lifecycle. One snapshot ledger, one checkpoint and one tracked baseline serve every language. The C# phase runs first, then the
+    /// Razor layout, then Biome; each language's boundary is proven, and every guarded file is compared with its expected bytes, before the next
+    /// phase starts. A failure leaves edits inspectable without rollback.
     /// </summary>
     internal static RewriteResult RunPrepared(ExecutionScope span, PreparedRun run)
     {
@@ -212,35 +243,51 @@ public static class AutoformatCoordinator
         string root = run.Root;
         CSharpPreparation? cs = run.CSharpWork;
         BiomePreparation? bio = run.BiomeWork;
+        RazorPreparation? rz = run.RazorWork;
         string[] csharpAbsolute = cs?.Eligible ?? [];
         string[] csharpRelative = cs is null ? [] : csharpAbsolute.Select(cs.Session.Relative).ToArray();
+        string[] razorRelative = rz is null ? [] : rz.Eligible.Select(source => source.Relative).ToArray();
         string[] biomeRelative = bio is null ? [] : bio.Work.Targets.ToArray();
         // No eligible C# work means no C# phase and no C# rule claim, in every mode.
         IEnumerable<string> csharpRules = cs is not null ? plan.ReportedRuleIds : Array.Empty<string>();
         string[] selectedRules = csharpRules.Concat(bio?.Work.SelectedRules ?? []).ToArray();
         var notices = new List<string>(run.Notices);
 
-        span.AddCount("eligibleFiles", csharpRelative.Length);
-        int selectedCount = csharpRelative.Length + biomeRelative.Length;
+        // The invocation-level selected-file total is the union of eligible sources, each counted once.
+        string[] selectedPaths = csharpRelative.Concat(razorRelative).Concat(biomeRelative).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
+        int selectedCount = selectedPaths.Length;
+        span.AddCount("eligibleFiles", selectedCount);
         if (selectedCount == 0)
         {
-            // Zero targets: no checkpoint, no restore, no process, and no executed phase.
+            // Zero eligible sources: no checkpoint, no restore, no process, and no executed phase.
             return new RewriteResult(run.Command, 0, 0, 0, [], [], selectedRules, notices, []);
         }
 
-        // The invocation-level selected-file total is the union, added exactly once for the rewrite.
         span.AddWorkload("selectedFiles", selectedCount);
 
-        // Every source byte is read once before the checkpoint inspection and before any write.
-        var csharpBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        // Every guarded byte is read once, before the checkpoint inspection and before any write. Skipped and context files are guarded too.
+        var ledger = new SourceLedger(root);
         using (ExecutionScope snapshot = span.Child("sourceSnapshot"))
         {
-            foreach (string path in csharpAbsolute) { csharpBytes[path] = AutoformatGit.ReadSource(snapshot, path); }
+            if (cs is not null)
+            {
+                foreach (string path in csharpAbsolute) { ledger.Add(cs.Session.Relative(path), path, AutoformatGit.ReadSource(snapshot, path), SourceLedger.CSharpOwner); }
+            }
+
+            if (rz is not null)
+            {
+                foreach (RazorSource source in rz.Eligible) { ledger.Add(source.Relative, source.Full, source.Original, SourceLedger.RazorOwner); }
+                foreach (RazorGuarded guarded in rz.Guarded) { ledger.Add(guarded.Relative, guarded.Full, guarded.Bytes, owner: null); }
+            }
+
+            foreach (string relative in biomeRelative)
+            {
+                string full = FullBiomePath(root, relative);
+                ledger.Add(relative, full, AutoformatGit.ReadSource(snapshot, full), SourceLedger.BiomeOwner);
+            }
+
             snapshot.Finish(ExecutionOutcome.Complete);
         }
-
-        var biomeBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (string relative in biomeRelative) { biomeBytes[relative] = AutoformatGit.ReadSource(span, FullBiomePath(root, relative)); }
 
         string head, index;
         IReadOnlyDictionary<string, string> baseline;
@@ -260,53 +307,40 @@ public static class AutoformatCoordinator
             checkpoint.Finish(ExecutionOutcome.Complete);
         }
 
-        if (cs is not null)
+        // Pre-mutation boundary: the checkpoint identity and every guarded and owned byte are proven before the first restore or language phase.
+        // Each later phase is proven by the restore or boundary check that already precedes it, with no intervening work.
+        VerifyPreMutation(span, root, ledger, head, index);
+
+        if (cs is not null && !run.NoRestore && plan.RequiresEvaluatedProjects)
         {
-            // Restore touches only the prepared C# roots, before any language executes; it never runs for a Biome-only selection.
-            if (!run.NoRestore && plan.RequiresEvaluatedProjects)
-            {
-                run.CSharp.Restore(span, cs, run.NoRestore);
-                VerifyRestore(span, root, csharpAbsolute, csharpBytes, biomeRelative, biomeBytes, baseline, head, index);
-            }
+            // Restore touches only the prepared C# roots, before any language executes; it never runs for a Razor-only or Biome-only selection.
+            run.CSharp.Restore(span, cs, run.NoRestore);
+            VerifyRestore(span, root, ledger, baseline, head, index);
         }
 
+        var executed = new List<string>();
         if (cs is not null)
         {
-            run.CSharp.Execute(span, cs, csharpBytes, notices);
+            run.CSharp.Execute(span, cs, ledger.OriginalByFullPath(SourceLedger.CSharpOwner), notices);
             VerifyBoundary(span, root, ("C# formatting", "after the C# phases"), baseline, head, index, AllowedSet(csharpRelative));
+            ledger.CompleteOwner(span, "C# formatting", SourceLedger.CSharpOwner);
+            executed.AddRange(plan.PhaseNames);
         }
 
-        IReadOnlyDictionary<string, byte[]>? afterCsharp = null;
+        if (rz is not null && rz.Eligible.Count > 0)
+        {
+            RazorWorkflow.Execute(span, rz);
+            VerifyBoundary(span, root, ("Razor layout", "after the Razor layout phase"), baseline, head, index, AllowedSet(csharpRelative.Concat(razorRelative)));
+            ledger.CompleteOwner(span, "Razor layout", SourceLedger.RazorOwner);
+            executed.Add("razor-layout");
+        }
+
         if (bio is not null)
         {
-            if (cs is not null)
-            {
-                // Git-invisible writes (for example assume-unchanged paths) are not caught by the tracked boundary, so every pending Biome source is
-                // compared byte-for-byte with its snapshot before any native process runs.
-                VerifyPendingBiomeSources(span, root, biomeRelative, biomeBytes);
-
-                // The C# output is the Biome phase's input; it is captured here so a later Biome write to it is detected.
-                using ExecutionScope capture = span.Child("csharpOutputCapture");
-                afterCsharp = csharpAbsolute.ToDictionary(path => path, path => AutoformatGit.ReadSource(capture, path), StringComparer.OrdinalIgnoreCase);
-                capture.Finish(ExecutionOutcome.Complete);
-            }
-
-            BiomePipeline.Execute(span, root, bio, biomeBytes, notices);
-            VerifyBoundary(span, root, ("Biome", "after the Biome phase"), baseline, head, index, AllowedSet(csharpRelative.Concat(biomeRelative)));
-            if (afterCsharp is not null)
-            {
-                using ExecutionScope verify = span.Child("csharpOutputVerify");
-                foreach (string path in csharpAbsolute)
-                {
-                    if (!AutoformatGit.ReadSource(verify, path).AsSpan().SequenceEqual(afterCsharp[path]))
-                    {
-                        verify.Finish(ExecutionOutcome.Failed);
-                        throw new ProductException($"Biome changed the C# source '{Path.GetRelativePath(root, path).Replace('\\', '/')}' that C# formatting had already processed; formatting is incomplete and the worktree is left for inspection.");
-                    }
-                }
-
-                verify.Finish(ExecutionOutcome.Complete);
-            }
+            BiomePipeline.Execute(span, root, bio, ledger.OriginalByRelative(SourceLedger.BiomeOwner), notices);
+            VerifyBoundary(span, root, ("Biome", "after the Biome phase"), baseline, head, index, AllowedSet(csharpRelative.Concat(razorRelative).Concat(biomeRelative)));
+            ledger.CompleteOwner(span, "Biome", SourceLedger.BiomeOwner);
+            executed.Add(bio.Work.PhaseName);
         }
 
         using (ExecutionScope finish = span.Child("finalize"))
@@ -321,28 +355,44 @@ public static class AutoformatCoordinator
                 }
             }
 
-            string[] changed = csharpAbsolute.Where(path => !csharpBytes[path].AsSpan().SequenceEqual(AutoformatGit.ReadSource(finish, path)))
-                .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
-                .Concat(biomeRelative.Where(relative => !biomeBytes[relative].AsSpan().SequenceEqual(AutoformatGit.ReadSource(finish, FullBiomePath(root, relative)))))
-                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            // Every guarded and owned byte is compared once more: owners with their final bytes, read-only files with their original bytes.
+            ledger.VerifyBefore(finish, "Autoformat");
+            string[] changed = ledger.All.Where(entry => entry.Owner is not null && !entry.Original.AsSpan().SequenceEqual(entry.Expected))
+                .Select(entry => entry.Relative).Order(StringComparer.Ordinal).ToArray();
             finish.AddCount("changedFiles", changed.Length);
             finish.Finish(ExecutionOutcome.Complete);
             span.AddCount("changedFiles", changed.Length);
-
-            string[] selectedPaths = csharpRelative.Concat(biomeRelative).Order(StringComparer.Ordinal).ToArray();
-            var executed = new List<string>();
-            if (cs is not null) { executed.AddRange(plan.PhaseNames); }
-            if (bio is not null) { executed.Add(bio.Work.PhaseName); }
             return new RewriteResult(run.Command, selectedCount, changed.Length, Math.Max(0, selectedCount - changed.Length), selectedPaths, changed, selectedRules, notices, executed);
         }
     }
 
     /// <summary>
-    /// Restore proof: the checkpoint is unchanged, every selected source (C# and Biome) keeps its original bytes, and no tracked file outside
-    /// the pre-restore baseline changed. A failure stops before any language executes.
+    /// Pre-mutation proof: the checkpoint HEAD and index are unchanged since they were captured, and every guarded and owned byte holds its expected
+    /// value. A failure here is a preflight failure: no restore or formatting has begun, so no formatting was applied.
     /// </summary>
-    private static void VerifyRestore(ExecutionScope parent, string root, string[] csharpAbsolute, IReadOnlyDictionary<string, byte[]> csharpBytes,
-        string[] biomeRelative, IReadOnlyDictionary<string, byte[]> biomeBytes, IReadOnlyDictionary<string, string> baseline, string head, string index)
+    private static void VerifyPreMutation(ExecutionScope parent, string root, SourceLedger ledger, string head, string index)
+    {
+        using ExecutionScope verify = parent.Child("preMutationVerify");
+        if (head.Length > 0)
+        {
+            string currentHead = AutoformatGit.TryGit(verify, root, "rev-parse", "--verify", "HEAD").Trim();
+            string currentIndex = AutoformatGit.Git(verify, root, "diff", "--cached", "--binary");
+            if (currentHead != head || currentIndex != index)
+            {
+                verify.Finish(ExecutionOutcome.Failed);
+                throw new ProductException("Git HEAD or the index changed before formatting began; no formatting was applied. Inspect the worktree and rerun.");
+            }
+        }
+
+        ledger.VerifyBefore(verify, "Autoformat preflight");
+        verify.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// Restore proof: the checkpoint is unchanged, every guarded and owned source keeps its exact expected bytes, and no tracked file outside the
+    /// pre-restore baseline changed. A failure stops before any language executes.
+    /// </summary>
+    private static void VerifyRestore(ExecutionScope parent, string root, SourceLedger ledger, IReadOnlyDictionary<string, string> baseline, string head, string index)
     {
         using ExecutionScope verify = parent.Child("restoreVerify");
         if (head.Length > 0)
@@ -356,26 +406,8 @@ public static class AutoformatCoordinator
             }
         }
 
-        foreach (string path in csharpAbsolute)
-        {
-            if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(csharpBytes[path]))
-            {
-                verify.Finish(ExecutionOutcome.Failed);
-                throw new ProductException($"dotnet restore changed source file '{Path.GetRelativePath(root, path).Replace('\\', '/')}'; no formatting was applied and the worktree is left for inspection.");
-            }
-        }
-
-        foreach (string relative in biomeRelative)
-        {
-            if (!File.ReadAllBytes(FullBiomePath(root, relative)).AsSpan().SequenceEqual(biomeBytes[relative]))
-            {
-                verify.Finish(ExecutionOutcome.Failed);
-                throw new ProductException($"dotnet restore changed Biome source file '{relative}'; no formatting was applied and the worktree is left for inspection.");
-            }
-        }
-
+        ledger.VerifyBefore(verify, "dotnet restore");
         string[] unexpected = AutoformatGit.UnexpectedChanges(baseline, AutoformatGit.TrackedChangeFingerprints(verify, root, head.Length > 0), new HashSet<string>(StringComparer.Ordinal));
-        verify.AddCount("sourcesVerified", csharpAbsolute.Length + biomeRelative.Length);
         if (unexpected.Length > 0)
         {
             verify.Finish(ExecutionOutcome.Failed);
@@ -388,7 +420,7 @@ public static class AutoformatCoordinator
 
     /// <summary>
     /// The boundary proof after one language: the checkpoint is unchanged, and the tracked changes since the baseline are within that language's
-    /// selection (and, after Biome, the union). A failure leaves the worktree inspectable; subsequent languages do not run.
+    /// cumulative selection. A failure leaves the worktree inspectable; subsequent languages do not run.
     /// </summary>
     private static void VerifyBoundary(ExecutionScope parent, string root, (string Owner, string Label) label, IReadOnlyDictionary<string, string> baseline, string head, string index, IReadOnlySet<string> allowed)
     {
@@ -420,33 +452,6 @@ public static class AutoformatCoordinator
     /// tracked spelling that Git reports, and that is the same file.
     /// </summary>
     private static IReadOnlySet<string> AllowedSet(IEnumerable<string> relatives) => new HashSet<string>(relatives, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The pending-Biome proof after successful C# execution and before native execution: every selected Biome source still holds exactly its
-    /// snapshot bytes. A deleted or changed pending source fails here, with the worktree left inspectable and no native process started.
-    /// </summary>
-    private static void VerifyPendingBiomeSources(ExecutionScope parent, string root, string[] biomeRelative, IReadOnlyDictionary<string, byte[]> biomeBytes)
-    {
-        using ExecutionScope verify = parent.Child("pendingBiomeVerify");
-        foreach (string relative in biomeRelative)
-        {
-            string full = FullBiomePath(root, relative);
-            if (!File.Exists(full))
-            {
-                verify.Finish(ExecutionOutcome.Failed);
-                throw new ProductException($"C# formatting deleted pending Biome source file '{relative}'; formatting is incomplete, no Biome formatting was applied, and the worktree is left for inspection.");
-            }
-
-            if (!AutoformatGit.ReadSource(verify, full).AsSpan().SequenceEqual(biomeBytes[relative]))
-            {
-                verify.Finish(ExecutionOutcome.Failed);
-                throw new ProductException($"C# formatting changed pending Biome source file '{relative}'; formatting is incomplete, no Biome formatting was applied, and the worktree is left for inspection.");
-            }
-        }
-
-        verify.AddCount("sourcesVerified", biomeRelative.Length);
-        verify.Finish(ExecutionOutcome.Complete);
-    }
 
     private static void ValidateCommand(string command)
     {

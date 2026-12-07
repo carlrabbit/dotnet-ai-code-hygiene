@@ -309,7 +309,7 @@ public sealed class AutoformatLifecycleTests
             Directory.CreateDirectory(Path.Combine(outside, "linked"));
             File.WriteAllText(Path.Combine(outside, "linked", "x.ts"), original);
             Directory.Delete(Path.Combine(root, "web", "linked"), true);
-            Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", junction, Path.Combine(outside, "linked")]) { UseShellExecute = false })!.WaitForExit();
+            Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", junction, Path.Combine(outside, "linked")]) { WorkingDirectory = root, UseShellExecute = false })!.WaitForExit();
             if (!Directory.Exists(junction)) { Skip.Test("Windows did not create a junction for this run."); }
 
             var calls = new List<string[]>();

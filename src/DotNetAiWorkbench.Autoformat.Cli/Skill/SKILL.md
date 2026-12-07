@@ -1,15 +1,15 @@
 ---
 name: dotnet-autoformat
-description: Format C# source with the dotnet autoformat tool inside a Git repository. Use when asked to apply, initialize or check the workbench mechanical .NET formatting. Mutating runs rewrite files in place and require a clean Git checkpoint, so only run them on files the user asked you to format.
+description: Format C#, Razor and adopted Biome sources with the dotnet autoformat tool inside a Git repository. Use when asked to apply or initialize workbench mechanical formatting. Mutating runs rewrite files in place and require a clean Git checkpoint, so only run them on files the user asked you to format.
 ---
 
 # dotnet autoformat
 
-`dotnet autoformat` (tool package `DotNetAiWorkbench.Autoformat.Tool`) applies the workbench's fixed mechanical C# formatting to a Git repository: a managed `.editorconfig` policy, C# syntax and readability canonicalization, and one combined SDK pass (whitespace plus the approved style fixes) for normalize, or whitespace only for format. A repository can also opt in to a fixed Biome policy for JS/TS, JSON, CSS/SCSS, HTML, Markdown and YAML sources (see below). It is an independent mutator. It does not run semantic review and does not read Hygiene profiles, approvals or review state.
+`dotnet autoformat` (tool package `DotNetAiWorkbench.Autoformat.Tool`) applies the workbench's fixed mechanical C# formatting to a Git repository: a managed `.editorconfig` policy, C# syntax and readability canonicalization, and one combined SDK pass (whitespace plus the approved style fixes) for normalize, or whitespace only for format. Built-in Razor layout uses the consumer repository's selected installed SDK, with no separate adoption or C# project context solely for Razor. A repository can also opt in to a fixed Biome policy for JS/TS, JSON, CSS/SCSS, HTML, Markdown and YAML sources (see below). It is an independent mutator. It does not run semantic review and does not read Hygiene profiles, approvals or review state.
 
 Use `dotnet autoformat --build-info` to diagnose the executing workbench build. Ordinary work uses the installed default; no version selection is required. For setup or explicitly authorized workbench development, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup).
 
-Use it when the user asks you to format or normalize C# source, or to establish the formatting policy. Do not use it to review code quality or to inspect a diff; read the repository and its Git diff for that.
+Use it when the user asks you to format or normalize supported source files, or to establish the applicable formatting policy. Do not use it to review code quality or to inspect a diff; read the repository and its Git diff for that.
 
 ## Before you run it
 
@@ -23,15 +23,16 @@ Use it when the user asks you to format or normalize C# source, or to establish 
 - `dotnet autoformat init` establishes or validates the managed `.editorconfig` policy block. It does not normalize source.
 - `dotnet autoformat init --biome` opts the repository root in to the fixed Biome policy by creating only `biome.json`. It never merges, migrates or overwrites an existing configuration: a different `biome.json`, a `biome.jsonc`, or both is refused with reconciliation instructions and no changes.
 - Biome-supported sources need the exact project-local dependency: `bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10`. Autoformat never downloads or uses a PATH, shim or Bun-provided Biome.
-- Explicit paths are relative to the repository root, whatever the invocation directory. Mixed C#/Biome selections run C# first and Biome second in one checkpoint. Standalone folder discovery skips `node_modules`.
+- Explicit paths are relative to the repository root, whatever the invocation directory. Mixed selections run C# first, then Razor, then Biome, in one checkpoint. Standalone folder discovery skips `node_modules`.
+- `.razor` components are laid out structurally by the consumer's installed .NET SDK Razor parser (discovered only when a `.razor` source is selected). Attribute values, comments, `pre`, `textarea`, `script`, `style`, mixed text and explicit expressions in mixed content are protected. `.cshtml` is not formatted. A file with a parser error is skipped with its position. A valid `@preservewhitespace true` in a selected `.razor` source or an applicable `_Imports.razor` stops the run before any write; set it to `false` or remove it first.
 - `dotnet autoformat normalize [paths...]` canonicalizes C# syntax, applies SDK whitespace formatting together with the approved SDK style fixes in one combined SDK invocation, and then applies the readability layout. Running `dotnet autoformat [paths...]` with no subcommand does the same.
-- `dotnet autoformat format [paths...]` applies SDK whitespace formatting only.
-- Add `--no-restore` to skip the SDK formatter's implicit dependency restore, and `--output json` for a machine-readable report.
+- `dotnet autoformat format [paths...]` applies SDK whitespace formatting for eligible C#, the same Razor layout as normalize, and formatting-only for adopted Biome sources.
+- Add `--no-restore` to skip the explicit C# dependency restore (Razor and Biome need no restore), and `--output json` for a machine-readable report.
 - `dotnet autoformat skill show` writes this skill to stdout. `dotnet autoformat skill sync --target <skills-root>` installs it. Neither formats code.
 
-Paths are repository files or folders, and paths outside the repository are rejected. Explicit `.cs` files go to the C# pipeline. Explicit files with a Biome extension (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .json .jsonc .css .scss .html .md .yaml .yml`, case-insensitive) go to Biome only when the root is adopted. Any other explicit file is skipped with a notice. With no paths, every `.cs` file is selected and, in an adopted repository, every tracked Biome source is selected too; an unadopted repository skips its Biome candidates with a notice.
+Paths are repository files or folders, and paths outside the repository are rejected. Explicit `.cs` files go to the C# pipeline. Explicit `.razor` files go to the built-in Razor layout, which does not need `init --biome`. Explicit files with a Biome extension (`.ts .tsx .js .jsx .mjs .cjs .mts .cts .json .jsonc .css .scss .html .md .yaml .yml`, case-insensitive) go to Biome only when the root is adopted. Any other explicit file is skipped with a notice. With no paths, eligible C# files and tracked eligible `.razor` files (including `_Imports.razor`) are selected, as are tracked eligible Biome sources in an adopted repository; an unadopted repository skips its Biome candidates with a notice.
 
-`normalize` and the default mode need the managed policy when `.cs` sources are selected. If it is missing or has drifted, the command stops and reports it. Run `dotnet autoformat init` to establish the policy, then review the `.editorconfig` change before formatting source.
+C# work in `format`, `normalize` and the default mode needs the managed C# policy; Razor-only work does not. If it is missing or has drifted, the command stops and reports it. Run `dotnet autoformat init` to establish the policy, then review the `.editorconfig` change before formatting source.
 
 Biome requires an exact project-local install in the repository root: `bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10`. Autoformat runs only that repository-local native executable. It never installs or downloads Biome, never invokes Bun for formatting, never falls back to PATH, and stops before any change when the install is absent or mismatched. Commit the policy and the installed dependency state before a mutating run. Biome `format` applies formatting only. Biome `normalize` also applies the curated, fixed JS/TS rules (`biome.style.*`, `biome.complexity.useOptionalChain`, `biome.suspicious.noVar`) and import organization, including fixes that Biome classifies as unsafe. Those rewrites can change runtime or type behavior, so review them and fix any regression by hand. Use a native `biome-ignore` suppression for a local exception.
 

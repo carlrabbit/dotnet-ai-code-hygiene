@@ -2,7 +2,7 @@
 
 ## Status
 
-Planning context, not implementation authority.
+Historical and prospective planning context, not implementation authority. The workbench pivot below has been partially realized; see the 2026-12-07 note.
 
 This document preserves the current product thesis and the reasoning that should inform future milestone planning. Concrete behavior remains governed by milestones, specifications, architecture, and engineering authority.
 
@@ -164,3 +164,7 @@ A mature version should provide a compact set of high-value hygiene operations t
 - Which forms of deterministic remediation are sufficiently safe to belong in the CLI?
 - What evidence would justify moving model invocation or orchestration into the product boundary?
 - What evidence would justify cross-platform support or broader distribution?
+
+## 2026-12-07 — Reconciliation with delivered workbench
+
+The 2026-11-21 prospective pivot is no longer wholly prospective: main `461331de45b454dff2c0fd33fdd6ccb7234fd045` includes independent Autoformat, Hygiene and AgentTrace, with M0040 C# execution consolidation and M0042 Biome integration. [Multi-language research](MULTI-LANGUAGE-AUTOFORMAT.md) records the current Autoformat baseline and remaining Razor design questions. [AI Workbench Direction](AI-WORKBENCH-DIRECTION.md) retains the rationale for independently invocable tools, prospective workspace intelligence and review. For current safety/verification and internal-interface decisions follow [Project Guidance](../PROJECT-GUIDANCE.md) and the accepted milestone amendments, not the older generic statements about idempotence or always-safe equivalent rewrites. Razor foundation is a planning draft (M0044); M0043 / PR #72 is independent. No new index or Autoreview feature is inferred or authorized here.
