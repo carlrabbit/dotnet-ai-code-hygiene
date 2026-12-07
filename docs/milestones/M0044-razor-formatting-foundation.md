@@ -7,7 +7,7 @@
 
 ## Planning question
 
-What is the first coherent Razor Autoformat capability following M0042? Establish the parser/source-boundary approach, concrete opinionated layout policy, integration with the shared coordinator, and executable verification design. Scope (including whether any extraction belongs in this slice) remains to be determined with the owner. The mandatory long-term component separation direction is not an implemented capability.
+What is the first coherent Razor Autoformat capability following M0042? Establish the parser/source-boundary approach, concrete opinionated layout policy, integration with the shared coordinator, and executable verification design. Owner decision (2026-12-07): component extraction is excluded from M0044. Layout and source-boundary infrastructure are the foundation; the remaining layout portfolio, parser, selection and verification details are still open. The mandatory long-term component separation direction is not an implemented capability. A future Autoorganizer before Autoformat is a prospective home for structural transformations, not an accepted executable design or part of this milestone.
 
 Start with AGENTS.md, the pinned guide's planning entrypoint, project authority, and [multi-language research](../research/MULTI-LANGUAGE-AUTOFORMAT.md). Review actual source and representative fixtures. Research is planning knowledge, not execution authority.
 
