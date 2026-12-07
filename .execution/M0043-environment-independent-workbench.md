@@ -17,3 +17,14 @@
 | DOC-01 | Reconcile directly affected README, architecture, engineering, help, skills and provider planning extension with the new setup, migration and recording workflows. | done | README setup, development, conflict and hook sections, ENGINEERING, ARCHITECTURE, AgentTrace SKILL.md, and EXTENSION.md 0.3.0 updated; eng/validate-readme.ps1 passes. |
 
 Keep all IDs and meanings; mark done only for delivered outcomes. Reconcile all effective IDs with the milestone before COMPLETE. This is operational completeness, not a test/evidence matrix.
+
+
+## Amendments
+
+| Amendment | Change |
+|---|---|
+| A1 (2026-12-07) | Existing obligations retained. Reopen AC-02 (F01/F02), AC-03 (F04), AC-07 (F05) and DOC-01 (F03/F04); previous done entries/results are historical until the executor reconciles these corrections. AC-01, AC-04, AC-05, AC-06 remain unaffected. No new or superseded IDs. Reuse unchanged verification evidence; run focused A1 checks as defined in the milestone. |
+
+## A1 correction progress
+
+The executor updates the four affected status cells to reopened at entry, preserves prior results, and appends actual correction results before returning them to done. Prior aggregate invocation was not fully successful; record the exact Git diff check baseline/outcome and avoid claiming a fresh aggregate pass.
