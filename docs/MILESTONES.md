@@ -375,11 +375,11 @@ Primary milestone: `docs/milestones/M0047-validation-performance-assessment.md`.
 Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
 Research: `docs/research/M0047-validation-performance-assessment.md`.
 
-## M0049 — Native Biome selection and minimal Autoformat reporting
-**State:** READY — owner-requested simplification (2026-12-07)
+## M0049 — Project-owned native configuration and minimal Autoformat reporting
+**State:** READY — A1 includes C# and Hygiene configuration ownership (2026-12-07)
 **Mode:** AI-executed; ordinary independent PR review
 
-Delegate native selection and size handling to project configuration, retain authorized candidate scope and shared mutation protection, eliminate exact selection reporting and unused SDK reports. M0048 reserved for independent validation performance planning. No C# configuration redesign, consumer deployment or release.
+Delegate native Biome eligibility/size and SDK C# effective configuration to project-owned native settings; seed defaults only when absent. Remove C# mechanical conformity and Hygiene coupling, retain authorized scope, project context and custom transformations, simplify reporting. M0048 reserved for independent validation performance planning. No consumer deployment or release.
 
 Primary milestone: `docs/milestones/M0049-native-biome-selection.md`.
 Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
