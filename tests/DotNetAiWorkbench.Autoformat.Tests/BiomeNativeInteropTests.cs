@@ -142,6 +142,192 @@ public sealed class BiomeNativeInteropTests
         finally { DeleteTree(root); }
     }
 
+    /// <summary>The consumer exclusions of the M0046 field-test matrix (canonical positives followed by these negatives, in this order).</summary>
+    private static readonly string[] MatrixExclusions = ["!src/DotNet/**/wwwroot/js/**", "!!assets/generated", "!**/*.snapshot.json", "!docs/_generated"];
+
+    /// <summary>The field-test bundle size reported by the owner (3,354,926 bytes), reproduced exactly so the 1 MiB bound is genuinely exceeded.</summary>
+    private const int FieldBundleBytes = 3354926;
+
+    [Test]
+    public async Task NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            WriteExclusionMatrix(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render(MatrixExclusions));
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "matrix");
+            string head = Git(root, "rev-parse", "HEAD").Trim();
+            string[] excluded = ["src/DotNet/Library/wwwroot/js/dataflow-visualizer.js", "src/DotNet/Library/wwwroot/js/small-artifact.js",
+                "src/DotNet/wwwroot/js/zero-depth.js", "assets/generated/file.ts", "assets/generated/broken.ts", "root.snapshot.json",
+                "nested/a.snapshot.json", "docs/_generated/notes.md"];
+            Dictionary<string, byte[]> before = Bytes(root, excluded);
+
+            // Excluded-only selections: no native phase, no restore, no change, and the 3 MB excluded bundle is never preflighted.
+            RewriteResult bundleFolder = AutoformatCoordinator.Run(root, "format", ["src/DotNet/Library/wwwroot/js"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(bundleFolder.ExecutedPhases.Count).IsEqualTo(0);
+            RewriteResult artifactFile = AutoformatCoordinator.Run(root, "format", ["assets/generated/file.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(artifactFile.ExecutedPhases.Count).IsEqualTo(0);
+            await Assert.That(string.Join("|", artifactFile.Notices)).Contains("excluded by the project's Biome configuration");
+
+            // The implicit normalize selects exactly the eligible sources and runs one native check over them.
+            RewriteResult normalized = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            // The fixture's committed package.json is an ordinary supported .json source; biome.json is fixed-excluded.
+            string[] eligible = ["src/app.ts", "src/DotNet/Library/wwwroot/js-helper.ts", "src/wwwroot/js/outside.js", "assets/generated-other/file.ts",
+                "root.snapshot.json.keep.json", "docs/_generated2/notes.md", "package.json"];
+            await Assert.That(string.Join("|", normalized.SelectedPaths)).IsEqualTo(string.Join("|", eligible.Order(StringComparer.Ordinal)));
+            await Assert.That(string.Join("|", normalized.ExecutedPhases)).IsEqualTo("biome-check");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "app.ts"))).IsEqualTo("const a = 1;\n");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "assets", "generated-other", "file.ts"))).IsEqualTo("const a = 1;\n");
+            await Assert.That(normalized.ChangedPaths.Any(path => excluded.Contains(path))).IsFalse();
+            foreach (KeyValuePair<string, byte[]> entry in before)
+            {
+                await Assert.That(await File.ReadAllBytesAsync(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar)))).IsEquivalentTo(entry.Value);
+            }
+
+            await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task NativeOversizedEligibleSourceStillFailsWhileTheExcludedBundleIsNotPreflighted()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            WriteExclusionMatrix(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render(MatrixExclusions));
+            await File.WriteAllTextAsync(Path.Combine(root, "src", "huge.ts"), "let big = 1;\n" + new string(' ', (int)BiomePolicy.MaxSourceBytes + 1));
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "contrast");
+            ProductException? error = null;
+            try { AutoformatCoordinator.Run(root, "format", ["src"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
+            catch (ProductException observed) { error = observed; }
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("native 1048576-byte limit");
+            await Assert.That(error.Message).Contains("src/huge.ts");
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "app.ts"))).IsEqualTo("const   a=1\n");
+            await Assert.That(new FileInfo(Path.Combine(root, "src", "DotNet", "Library", "wwwroot", "js", "dataflow-visualizer.js")).Length).IsEqualTo((long)FieldBundleBytes);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task NativeProcessedSetAgreesWithTheExclusionMatcherForEverySupportedPatternShape()
+    {
+        string fixture = FixtureOrSkip();
+        string root = CloneFixture(fixture);
+        try
+        {
+            WriteParityMatrix(root);
+            string biome = Path.Combine(root, "node_modules", "@biomejs", "cli-win32-x64", "biome.exe");
+            // A1 (F04): four representative native comparisons, one per shape class: root/file wildcard, interior globstar over an ancestor,
+            // trailing globstar, and force-ignore (`!!`). The broader 26-pattern observation is historical; fast in-process coverage is in BiomeExclusionTests.
+            string[] patterns = ["*.ts", "a/**/b.ts", "ax.ts/**", "!assets/generated"];
+            var mismatches = new List<string>();
+            foreach (string pattern in patterns)
+            {
+                string spelling = pattern.StartsWith('!') ? "!!" + pattern[1..] : "!" + pattern;
+                await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render([spelling]));
+                HashSet<string> processed = NativeProcessed(biome, root);
+                BiomeExclusions exclusions = BiomeExclusions.Compile([spelling]);
+                foreach (string file in ParityFiles)
+                {
+                    bool nativeProcessed = processed.Contains(file);
+                    bool ours = !exclusions.IsExcluded(file);
+                    if (nativeProcessed != ours) { mismatches.Add($"{spelling} {file} native={nativeProcessed} matcher={ours}"); }
+                }
+            }
+
+            await Assert.That(string.Join("; ", mismatches)).IsEqualTo(string.Empty);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    private static readonly string[] ParityFiles =
+    [
+        "a.ts", "src/app.ts", "src/x/b.ts", "a/b.ts", "a/x/b.ts", "a/x/c.ts", ".hidden.ts", ".dot/x.ts", "x/x.ts", "deep/x.ts", "deep/y/z/x.ts",
+        "src/Up.ts", "ax.ts", "ay.ts", "ay/z.ts", "src/DotNet/wwwroot/js/x.js", "src/wwwroot/js/y.js", "src/DotNet/Library/wwwroot/js/d.js",
+        "src/DotNet/Library/wwwroot/js-helper.ts", "assets/generated/file.ts", "assets/generated-other/file.ts", "root.snapshot.json",
+        "nested/a.snapshot.json", "docs/_generated/notes.md", "docs/_generated2/notes.md", "ASSETS.ts",
+    ];
+
+    private static void WriteParityMatrix(string root)
+    {
+        foreach (string file in ParityFiles)
+        {
+            string full = Path.Combine(root, file.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, "const   a=1\n");
+        }
+    }
+
+    private static void WriteExclusionMatrix(string root)
+    {
+        void Write(string relative, string content)
+        {
+            string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content);
+        }
+
+        Write("src/app.ts", "const   a=1\n");
+        Write("src/DotNet/Library/wwwroot/js/dataflow-visualizer.js", new string(' ', FieldBundleBytes));
+        Write("src/DotNet/Library/wwwroot/js/small-artifact.js", "const   s=1\n");
+        Write("src/DotNet/wwwroot/js/zero-depth.js", "const   z=1\n");
+        Write("src/DotNet/Library/wwwroot/js-helper.ts", "const   a=1\n");
+        Write("src/wwwroot/js/outside.js", "const   a=1\n");
+        Write("assets/generated/file.ts", "const   a=1\n");
+        Write("assets/generated/broken.ts", "const = ;\n");
+        Write("assets/generated-other/file.ts", "const   a=1\n");
+        Write("root.snapshot.json", "{\"a\":   1}\n");
+        Write("root.snapshot.json.keep.json", "{\"a\":   1}\n");
+        Write("nested/a.snapshot.json", "{\"a\":   1}\n");
+        Write("docs/_generated/notes.md", "# generated   notes\n");
+        Write("docs/_generated2/notes.md", "# notes\n");
+    }
+
+    /// <summary>The processed file paths of one native verbose run over the repository (no write): the native enumeration is the oracle.</summary>
+    private static HashSet<string> NativeProcessed(string biome, string root)
+    {
+        var start = new ProcessStartInfo(biome) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("format");
+        start.ArgumentList.Add("--verbose");
+        start.ArgumentList.Add(".");
+        using Process process = Process.Start(start)!;
+        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        var processed = new HashSet<string>(StringComparer.Ordinal);
+        bool inList = false;
+        foreach (string raw in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = raw.TrimEnd();
+            if (line.Contains("Files processed:", StringComparison.Ordinal)) { inList = true; continue; }
+            if (!inList) { continue; }
+            if (line.Contains("VERBOSE", StringComparison.Ordinal) || line.Contains("Files fixed", StringComparison.Ordinal)) { break; }
+            string trimmed = line.TrimStart();
+            if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+            {
+                string path = trimmed[2..].Trim().Replace('\\', '/');
+                if (path.StartsWith("./", StringComparison.Ordinal)) { path = path[2..]; }
+                processed.Add(path);
+            }
+        }
+
+        return processed;
+    }
+
+    private static Dictionary<string, byte[]> Bytes(string root, IEnumerable<string> relatives)
+    {
+        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (string relative in relatives) { result[relative] = File.ReadAllBytes(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar))); }
+        return result;
+    }
+
     private static string FixtureOrSkip()
     {
         string? fixture = Environment.GetEnvironmentVariable(FixtureVariable);

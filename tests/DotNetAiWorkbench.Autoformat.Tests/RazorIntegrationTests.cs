@@ -107,13 +107,15 @@ public sealed class RazorIntegrationTests
     [Test]
     public async Task MixedSelectionRunsTheCSharpThenRazorThenBiomeOrderAndCountsEachSourceOnce()
     {
-        string root = Fixture(true, ("Widget.razor", RazorFormattingTests.OracleBBefore), ("web/app.ts", "let value = 1;\n"));
+        // M0046 A1 (F03): the committed root excludes gen/, and the explicit browser bundle in the requested scope is a consumer-excluded file.
+        string root = Fixture(true, ("biome.json", BiomePolicy.Render(["!gen"])), ("Widget.razor", RazorFormattingTests.OracleBBefore),
+            ("web/app.ts", "let value = 1;\n"), ("gen/bundle.js", "var bundle = 1;\n"));
         var phases = new List<string>();
         var calls = new List<string[]>();
         try
         {
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor", "web/app.ts"], noRestore: true,
+            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor", "web/app.ts", "gen/bundle.js"], noRestore: true,
                 invocation.Root, LifecycleTestSupport.Seams(LifecycleTestSupport.FakeNative(root, calls)), LifecycleTestSupport.RecordingSdk(phases));
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
             string sequence = string.Join("|", result.ExecutedPhases);
@@ -126,6 +128,11 @@ public sealed class RazorIntegrationTests
             await Assert.That(result.TargetCount).IsEqualTo(3);
             // One selectedFiles workload total for the eligible union of the three sources, never one per language.
             await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
+            // The excluded bundle is never a native argument, never changed, and is reported once as an exclusion notice.
+            await Assert.That(calls.SelectMany(call => call).Any(argument => argument.Contains("bundle", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(result.ChangedPaths.Contains("gen/bundle.js")).IsFalse();
+            await Assert.That(File.ReadAllText(Path.Combine(root, "gen", "bundle.js"))).IsEqualTo("var bundle = 1;\n");
+            await Assert.That(result.Notices.Count(notice => notice.Contains("excluded by the project's Biome configuration: gen/bundle.js", StringComparison.Ordinal))).IsEqualTo(1);
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }

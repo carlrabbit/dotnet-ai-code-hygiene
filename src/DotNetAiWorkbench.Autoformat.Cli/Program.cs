@@ -27,8 +27,8 @@ foreach (string mode in new[] { "format", "normalize" })
     command.SetAction(parse => metrics.Execute(parse, mode, RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => Render(mode, parse.GetValue(paths) ?? [], parse.GetValue(noRestore), parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
     root.Subcommands.Add(command);
 }
-var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy. With --biome, opt the repository root into the fixed Biome policy instead (creates only biome.json).");
-var biomeInit = new Option<bool>("--biome") { Description = "Opt in to the fixed Biome policy at the repository root (biome.json only); no .editorconfig, project evaluation or dependency install." };
+var init = new Command("init", "Establish or validate the fixed SDK mechanical formatting policy. With --biome, opt the repository root into the fixed Biome policy instead (writes only biome.json; preserves its root file exclusions).");
+var biomeInit = new Option<bool>("--biome") { Description = "Opt in to the fixed Biome policy at the repository root. Writes only biome.json: creates it, replaces Workbench-owned Biome settings while preserving the root files.includes exclusions. Biome 1.x configuration is refused: migrate it with Biome before adopting. No .editorconfig, project evaluation or dependency install." };
 init.Options.Add(output);
 init.Options.Add(biomeInit);
 init.SetAction(parse => metrics.Execute(parse, "init", RepositoryOrWorkingDirectory, NoFiles, invocation => Run(() => parse.GetValue(biomeInit) ? InitializeBiome(parse.GetValue(output) ?? "text", invocation.Root) : Initialize(parse.GetValue(output) ?? "text", invocation.Root)), Console.Error));
@@ -115,27 +115,37 @@ static int InitializeBiome(string output, ExecutionScope scope)
 {
     ValidateOutput(output);
     string repo = FindRoot();
-    bool created;
+    BiomePolicy.BiomeInitOutcome outcome;
     using (ExecutionScope policy = scope.Child("policy.biome", measureResources: false))
     {
-        created = BiomePolicy.Initialize(repo);
+        outcome = BiomePolicy.InitializeWithOutcome(repo);
         policy.Finish(ExecutionOutcome.Complete);
     }
 
-    string status = created ? "initialized" : "ready";
-    string[] changedPaths = created ? [BiomePolicy.ConfigFileName] : [];
+    string[] changedPaths = outcome.Changed ? [BiomePolicy.ConfigFileName] : [];
     if (output == "json")
     {
-        Console.WriteLine(JsonSerializer.Serialize(new { status, changedPaths }));
+        Console.WriteLine(JsonSerializer.Serialize(new { status = outcome.Status, changedPaths, preservedExclusions = outcome.PreservedExclusions }));
     }
     else
     {
-        Console.WriteLine(created
-            ? "Initialized the fixed Biome policy in biome.json. Install the exact dependency with: " + BiomePolicy.InstallInstruction
-            : "The root biome.json already matches the fixed Biome policy and is unchanged.");
+        Console.WriteLine(BiomeInitMessage(outcome));
     }
 
     return 0;
+}
+
+static string BiomeInitMessage(BiomePolicy.BiomeInitOutcome outcome)
+{
+    string exclusions = outcome.PreservedExclusions == 0
+        ? "no root file exclusions were present"
+        : $"{outcome.PreservedExclusions} root file exclusion(s) preserved";
+    return outcome.State switch
+    {
+        BiomePolicy.BiomeInitState.Created => "Initialized the fixed Biome policy in biome.json. Install the exact dependency with: " + BiomePolicy.InstallInstruction,
+        BiomePolicy.BiomeInitState.Repaired => $"Replaced the Workbench-owned Biome settings in biome.json with the fixed policy; {exclusions}. Install the exact dependency with: " + BiomePolicy.InstallInstruction,
+        _ => $"The root biome.json already matches the fixed Biome policy and is unchanged ({exclusions}).",
+    };
 }
 static void ValidateOutput(string output)
 {

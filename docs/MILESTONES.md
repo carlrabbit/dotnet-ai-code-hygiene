@@ -338,7 +338,7 @@ Primary milestone: `docs/milestones/M0043-environment-independent-workbench.md`.
 Planner-seeded ledger: `.execution/M0043-environment-independent-workbench.md`.
 
 ## M0044 — Razor formatting foundation
-**State:** COMPLETE — A6 modern Roslyn tokenizer correction verified on PR #73 (2026-12-07; full aggregate 216 total, 0 failed, 3 native Biome skips). Prior aggregate: 209 passed, 0 failed, 3 native Biome skips; not merged.
+**State:** COMPLETE — A6 modern Roslyn tokenizer correction verified on PR #73 (2026-12-07; full aggregate 216 total, 0 failed, 3 native Biome skips). Merged via PR #73 at ef2dadc; prior aggregate: 209 passed, 0 failed, 3 native Biome skips.
 **Mode:** AI-executed; ordinary independent PR review
 
 Built-in Razor layout with installed consumer-selected SDK parser, isolated Roslyn dependency graph, strict whitespace-optimization policy, malformed-source skips, protected text and layout-only embedded C#, shared C# → Razor → Biome coordinator. No extraction, organizer, redistribution or release. M0045 accepted investigation evidence; M0043 merged into the accepted baseline.
@@ -355,3 +355,12 @@ Probe the actual SDK-shipped Razor compiler in disposable scratch projects, comp
 Primary milestone: `docs/milestones/M0045-razor-parser-feasibility.md`.
 Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
 Research note (non-authoritative): `docs/research/M0045-razor-parser-feasibility.md`; reproducible probe: `docs/research/experiments/M0045/`.
+
+## M0046 — Biome project-owned file exclusions
+**State:** COMPLETE — A1 accepted by planner (PR #75; not merged). 16 focused passes in 58 s; pre-A1 aggregate 234/234 retained; lengthy validation and performance investigation follow M0046.
+**Mode:** AI-executed; ordinary independent PR review
+
+Preserve consumer-owned native Biome root exclusions during explicit adoption and use them before selection preflight, ownership and native batches. Keep canonical mechanical policy, native source processing, existing size bound and shared lifecycle. No separate ignore configuration, generated-file heuristic, legacy Biome migration, consumer integration or release qualification.
+
+Primary milestone: `docs/milestones/M0046-biome-project-exclusions.md`.
+Planner-seeded ledger: `.execution/M0046-biome-project-exclusions.md`.
