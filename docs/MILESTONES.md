@@ -327,3 +327,12 @@ Standalone Autoformat integrates project-local Biome for frontend/document langu
 
 Primary milestone: `docs/milestones/M0042-biome-integration.md`.
 Planner-seeded ledger: `.execution/M0042-biome-integration.md`.
+
+## M0045 — Razor parser feasibility experiment
+**State:** ready — bounded investigation; no production implementation
+**Mode:** AI-executed; ordinary independent PR review
+
+Probe the actual SDK-shipped Razor compiler in disposable scratch projects, component-mode parsing, full-fidelity traversal, independent source-boundary assertions and compatibility with the current Workbench Roslyn dependency graph. Retain reproducible evidence, including negative findings. M0044 remains a planning draft; no extraction, formatter implementation, production dependency change or release qualification. Independent branch from M0042 main; preserve M0043/M0044 index entries during planner reconciliation.
+
+Primary milestone: `docs/milestones/M0045-razor-parser-feasibility.md`.
+Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
