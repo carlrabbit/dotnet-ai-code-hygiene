@@ -1,7 +1,7 @@
 # Milestone — Biome project-owned file exclusions
 
 **ID:** M0046-biome-project-exclusions
-**State:** READY — owner-approved correction following the BlazorFlowGraph integrated field test
+**State:** COMPLETE — owner-approved correction following the BlazorFlowGraph integrated field test; implemented on PR #75, not merged (see the ledger for evidence and limitations)
 **Type:** correction / bounded feature refinement
 **Mode:** AI-executed; ordinary independent PR review
 **Planning baseline:** main `ef2dadcfaf01ef3d44342e68ff99cbc9e216a970` (M0044 merged); pinned Guide 1.2.0, base + cli-tool.

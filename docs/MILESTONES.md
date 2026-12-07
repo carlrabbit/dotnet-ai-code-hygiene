@@ -357,7 +357,7 @@ Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
 Research note (non-authoritative): `docs/research/M0045-razor-parser-feasibility.md`; reproducible probe: `docs/research/experiments/M0045/`.
 
 ## M0046 — Biome project-owned file exclusions
-**State:** READY — correction following BlazorFlowGraph integrated field test (2026-12-07)
+**State:** COMPLETE — implemented on PR #75 (not merged); validation recorded in `.execution/M0046-biome-project-exclusions.md`
 **Mode:** AI-executed; ordinary independent PR review
 
 Preserve consumer-owned native Biome root exclusions during explicit adoption and use them before selection preflight, ownership and native batches. Keep canonical mechanical policy, native source processing, existing size bound and shared lifecycle. No separate ignore configuration, generated-file heuristic, consumer migration or release qualification.
