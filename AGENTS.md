@@ -3,17 +3,16 @@
 ## Task routing
 
 - Planning, research curation, guide maintenance or migration, release preparation, and documentation synchronization start at `.guide/system/README.md` and load only the applicable prompt and guidance.
-- Ordinary implementation, resumed implementation and corrections first read [`docs/agentic/IMPLEMENTER.md`](docs/agentic/IMPLEMENTER.md) for role and collaboration context, then the ready milestone or task, ledger when present, referenced project authority and relevant source/tests. Do not require implementers to load the guide snapshot or planning-only metadata.
+- Ordinary implementation starts with the ready milestone or task, its planner-seeded `.execution/<milestone-id>.md` ledger when present, referenced project authority, and relevant source/tests. Do not require implementers to load the guide snapshot or planning-only metadata.
 
 ## Default implementation path
 
 For implementation work, read in this order:
 
-1. [`docs/agentic/IMPLEMENTER.md`](docs/agentic/IMPLEMENTER.md), including on resumed and correction sessions.
-2. The ready milestone or task that governs the work, including any accepted amendments.
-3. Its planning-seeded `.execution/<milestone-id>.md` ledger for operational progress and evidence.
-4. The operative authority documents referenced by that milestone.
-5. Relevant source and test files.
+1. The ready milestone or task that governs the work.
+2. Its planning-seeded `.execution/<milestone-id>.md` ledger for operational progress and evidence.
+3. The operative authority documents referenced by that milestone.
+4. Relevant source and test files.
 
 The milestone defines scope and acceptance; the ledger records execution and evidence. Repository-local authority is sufficient. Do not require an external guide repository or planning conversation to reconstruct the project contract.
 

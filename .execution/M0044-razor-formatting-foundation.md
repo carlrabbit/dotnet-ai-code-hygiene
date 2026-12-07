@@ -34,6 +34,10 @@
 
 Review of `4fcde102be9bcb9325d02df4889f22e715ba00a5`: prior BLOCKED report preserved above as executor history, not accepted as a genuine blocker. All seven original obligations remain in this milestone; no split or new IDs. AC-02/03/04/05 have partial code only (in progress); AC-01/06 and DOC-01 remain pending. A1 in the milestone specifies role/owner-mediated escalation, correction findings and focused validation. Resume from exact A1 handoff revision, reconcile statuses against delivered outcomes, continue independently. Report to project owner; no planner session lookup or messaging. The reported raw-string limitation is unverified and contradicted as a blanket claim by accepted M0045 F2 evidence. The reported DeleteTree failure is executor-reported, not independently established by planner. No completion or validation waiver.
 
-## A2 — Project-local role context (2026-12-07)
+## A2 — Project-local role context (historical, superseded)
 
-Owner approved the durable role document at `docs/agentic/IMPLEMENTER.md`, now routed by AGENTS.md for initial, resumed and correction sessions. Read it on entry. Continue from A2 with the entire M0044 and A1 technical corrections; owner-mediated escalation only. All seven existing obligation rows and statuses are unchanged. No new blocker, scope reduction or verification waiver.
+A2 established a project-wide role document at revision `5d6a8fc4707b2ba70d6e287f9bccbee9fbdc504a`; the placement requirement is superseded by A3. All seven obligations and A1 corrections remained effective.
+
+## A3 — Milestone-local role context (2026-12-07)
+
+Owner chose to embed role initialization in each milestone. Read the opening role section of M0044 and continue with the full contract and A1 corrections. A2's separate-document requirement is withdrawn. All seven obligation rows and statuses preserved; later implementation changes through `e442477aef4a5d124195decbce6e3f6b70608c37` are retained but not reviewed by this methodology amendment. Executor reconciles live progress. No new blocker, scope reduction or verification waiver.
