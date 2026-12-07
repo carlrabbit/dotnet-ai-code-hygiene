@@ -362,6 +362,14 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 - The authoritative `eng/*/validate.ps1` scripts are the evidence source; do not substitute raw `dotnet test` commands.
 - Performance measurements (`docs/research/M0037-execution-metrics-results.md`) are investigative and are not validation gates.
 
+## M0044 Razor layout foundation
+
+- The Razor pass consumes the consumer's installed SDK; the Workbench never ships Razor or Roslyn assemblies for formatting. Test and validation runs use the machine's real SDK through the authoritative scripts (`eng/autoformat/validate.ps1`).
+- Razor test classes: `RazorFormattingTests` (in-process real parser: the literal oracles A–D, the E contrasts, tag and directive layout, protected content, encodings, verifier rejections, host retry counts) and `RazorIntegrationTests` (real Git repositories through the coordinator: exact oracle bytes, discovery laziness, policy routing with unselected ancestors, owner-boundary faults).
+- The SDK parser reports a multi-line raw string literal inside a code block as unterminated under the adapter's tokenizer configuration (`UseRoslynTokenizer=false`). Those files are skipped by design. The single-line raw string accepted by M0045 F2 is preserved and tested.
+- Ownership faults name the owner-specific ledger wording where the ledger is reached first (restore, Razor layout); where the C# pipeline's own selected-set check fires first, the test asserts that check's wording because the rejection, not the message, is the protected behavior.
+- Cleanup transience: one full Autoformat aggregate reported an `IOException` from the shared `DeleteTree` helper in `CorrectionContractTests` (`ExplicitRelativeFileIsOwnedByItsNearestProjectRegardlessOfWorkingDirectory`, during cleanup after its assertions). The same test passed alone and the class passed in full on rerun. The helper is shared and unchanged.
+
 ## M0042 Opt-in Biome integration
 
 - Deterministic focused validation: `eng/autoformat/validate.ps1 -Class BiomeIntegrationTests` covers the canonical policy lifecycle (byte-stable init, structural adoption with array-order sensitivity, `biome.jsonc` and dual-root conflicts, nested-configuration rejection), the exact native layout and drift refusals (version boundary 2.6.10 and later, platform and manifest agreement, missing executable, unsupported platform), selection and exclusions with case-insensitive extensions, bounded deterministic batches, native success requiring exit zero plus the exact processed count, coordinator routing (unadopted skip notice, adopted implicit and format phases, explicit refusal before mutation, missing dependency with no fallback), unexpected-change and nonzero-exit failures through a controlled native runner. These tests are offline and never install a package.

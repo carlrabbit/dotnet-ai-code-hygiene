@@ -12,14 +12,14 @@ namespace DotNetAiWorkbench.Autoformat.Tests;
 /// </summary>
 public sealed class RazorFormattingTests
 {
-    private const string OracleABefore = "<div class=\"editor\"><Toolbar><SaveButton/><CancelButton /></Toolbar><DocumentEditor Document=\"document\" IsReadOnly=\"isReadOnly\" OnChanged=\"HandleChangeAsync\"/></div>\n";
-    private const string OracleAAfter = "<div class=\"editor\">\n    <Toolbar>\n        <SaveButton />\n        <CancelButton />\n    </Toolbar>\n    <DocumentEditor\n        Document=\"document\"\n        IsReadOnly=\"isReadOnly\"\n        OnChanged=\"HandleChangeAsync\" />\n</div>\n";
-    private const string OracleBBefore = "@using  System.Collections.Generic\n@typeparam TItem\n@if (CanDisplay<TItem>()&&showEditor){\n<DocumentEditor Item=\"item\" />\n}else{\n<span>Loading...</span>\n}\n";
-    private const string OracleBAfter = "@using System.Collections.Generic\n@typeparam TItem\n\n@if (CanDisplay<TItem>() && showEditor)\n{\n    <DocumentEditor Item=\"item\" />\n}\nelse\n{\n    <span>Loading...</span>\n}\n";
-    private const string OracleCBefore = "@code {\nprivate int Count;\nprivate void Increment(){var value=Count+1;Count=value;}\n}\n";
-    private const string OracleCAfter = "@code\n{\n    private int Count;\n    private void Increment()\n    {\n        var value = Count + 1;\n        Count = value;\n    }\n}\n";
-    private const string OracleDBefore = "<div><input /><Component></Component><First/><Second/></div>\n<p>Hello <strong  class=\"name\">@Name</strong>!  @@literal</p>\n<pre>first\n  second</pre>\n";
-    private const string OracleDAfter = "<div>\n    <input />\n    <Component></Component>\n    <First />\n    <Second />\n</div>\n<p>Hello <strong class=\"name\">@Name</strong>!  @@literal</p>\n<pre>first\n  second</pre>\n";
+    internal const string OracleABefore = "<div class=\"editor\"><Toolbar><SaveButton/><CancelButton /></Toolbar><DocumentEditor Document=\"document\" IsReadOnly=\"isReadOnly\" OnChanged=\"HandleChangeAsync\"/></div>\n";
+    internal const string OracleAAfter = "<div class=\"editor\">\n    <Toolbar>\n        <SaveButton />\n        <CancelButton />\n    </Toolbar>\n    <DocumentEditor\n        Document=\"document\"\n        IsReadOnly=\"isReadOnly\"\n        OnChanged=\"HandleChangeAsync\" />\n</div>\n";
+    internal const string OracleBBefore = "@using  System.Collections.Generic\n@typeparam TItem\n@if (CanDisplay<TItem>()&&showEditor){\n<DocumentEditor Item=\"item\" />\n}else{\n<span>Loading...</span>\n}\n";
+    internal const string OracleBAfter = "@using System.Collections.Generic\n@typeparam TItem\n\n@if (CanDisplay<TItem>() && showEditor)\n{\n    <DocumentEditor Item=\"item\" />\n}\nelse\n{\n    <span>Loading...</span>\n}\n";
+    internal const string OracleCBefore = "@code {\nprivate int Count;\nprivate void Increment(){var value=Count+1;Count=value;}\n}\n";
+    internal const string OracleCAfter = "@code\n{\n    private int Count;\n    private void Increment()\n    {\n        var value = Count + 1;\n        Count = value;\n    }\n}\n";
+    internal const string OracleDBefore = "<div><input /><Component></Component><First/><Second/></div>\n<p>Hello <strong  class=\"name\">@Name</strong>!  @@literal</p>\n<pre>first\n  second</pre>\n";
+    internal const string OracleDAfter = "<div>\n    <input />\n    <Component></Component>\n    <First />\n    <Second />\n</div>\n<p>Hello <strong class=\"name\">@Name</strong>!  @@literal</p>\n<pre>first\n  second</pre>\n";
 
     [Test]
     public async Task OracleAFormatsToTheLiteralExpectedStructure()
@@ -357,6 +357,57 @@ public sealed class RazorFormattingTests
         await Assert.That(error).IsNotNull();
         await Assert.That(error!.Message.Contains("First attempt: attempt 1 failed", StringComparison.Ordinal)).IsTrue();
         await Assert.That(error.Message.Contains("Second attempt: attempt 2 failed", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task ControlFlowAndNestedGenericExpressionsKeepTheirTokensLiteralsAndComments()
+    {
+        // Header and clause gaps are laid out; the generic expression, the string literal with doubled spaces and the trailing comment are preserved.
+        const string input = "@code {\n    private void Run(List<Dictionary<string, int>> items){try{Work<List<int>>(\"a  b\"); // keep\n}catch(Exception ex){Log(ex);}finally{Done();}foreach(var item in items){Use(item);}}\n}\n";
+        RazorLayoutPlan plan = RazorTestSupport.Plan(input);
+        await Assert.That(plan.Skip).IsNull();
+        string output = plan.Proposed;
+        await Assert.That(output.Contains("catch (Exception ex)", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(output.Contains("finally", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(output.Contains("foreach (var item in items)", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(output.Contains("Work<List<int>>(\"a  b\")", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(output.Contains("// keep", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(RazorTestSupport.Plan(output).Proposed).IsEqualTo(output);
+    }
+
+    [Test]
+    public async Task M0045F2RawStringFixtureParsesCleanlyAndKeepsItsLiteralBytesWithTheDirectiveRemoved()
+    {
+        // A2 item 6: the accepted M0045 F2 fixture, with the strict directive removed so the parser/layout check is not masked by policy.
+        string fixture = File.ReadAllText(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
+        string withoutDirective = fixture.Replace("@preservewhitespace true\n", string.Empty, StringComparison.Ordinal);
+        RazorLayoutPlan plan = RazorTestSupport.Plan(withoutDirective);
+        await Assert.That(plan.Skip).IsNull();
+        await Assert.That(plan.Proposed.Contains("private string Example = \"\"\"<FakeTag /> } \"\"\";", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(plan.Proposed.Contains("@* <NotMarkup /> *@", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(plan.Proposed.Contains("<!-- <AlsoNotMarkup /> -->", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(plan.Proposed.Contains("private string Other = \"<FakeAgain />\";", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task M0045F2RawStringFixtureWithTheDirectivePresentIsNotMisclassifiedByTheParser()
+    {
+        // The directive is a policy concern for the workflow; the parser must still accept the fixture, so the plan is not a parser skip.
+        string fixture = File.ReadAllText(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
+        RazorLayoutPlan plan = RazorTestSupport.Plan(fixture);
+        await Assert.That(plan.Skip).IsNull();
+    }
+
+    /// <summary>Finds a repository-relative file by walking up from the test assembly directory to the directory that holds the solution.</summary>
+    private static string RepositoryFile(string relative)
+    {
+        for (string? directory = AppContext.BaseDirectory; directory is not null; directory = Path.GetDirectoryName(directory))
+        {
+            string candidate = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(candidate)) { return candidate; }
+        }
+
+        throw new FileNotFoundException("Repository fixture not found: " + relative);
     }
 
     /// <summary>A directory with the four files the adapter requires, under a root of the given name (the leaf names the version).</summary>

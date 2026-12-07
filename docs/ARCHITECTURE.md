@@ -244,6 +244,16 @@ Execution metrics (`--metrics <path>`) are an opt-in local record over this flow
 
 No automatic commit, reset, clean, or rollback occurs. Recovery is explicit and agent-owned.
 
+## Razor layout architecture (M0044)
+
+Razor is a third language phase in the shared coordinator, not a parallel runner. `AutoformatCoordinator` prepares a `RazorPreparation` from the same tracked inventory and single snapshot ledger, and its `razor-layout` phase runs after the C# phases and before Biome, each with a boundary proof. Owner constants in `SourceLedger` attribute every pending and completed source to exactly one language, and `_Imports.razor` context files are tracked as non-owned entries.
+
+`RazorHostProvider` owns the invocation-local host. Discovery (`RazorSdkDiscovery`) reads `dotnet --info` in a child process with English output, requires exactly one runtime base path and version-consistent SDK files, and the compiler host (`RazorCompilerHost`) loads the SDK's Razor compiler and Roslyn in a dedicated `AssemblyLoadContext`. The host is created on first use and reused for every file; a failure is retried once and the second failure is a product error. The adapter reads diagnostics with their severity and validates token coverage with an advancing cursor.
+
+The layout planner (`RazorLayoutPlanner`) computes ordered, disjoint source-span edits only at parser-proven separator positions and records protected spans with start and end mapping. `RazorLayoutVerifier` rejects a plan whose output differs from the independent reparse of the input in protected content, structural signature (element, control, directive and opaque boundaries, tag kind and name, attribute names and values in order, owning parent and child relation), required tokens or error diagnostics. The C# fragments inside code blocks are formatted syntax-only by the Workbench's own Roslyn formatter under the fixed options and verified by token and trivia equality. Encodings are decoded strictly (UTF-8 with or without BOM, UTF-16 LE/BE with BOM) and proven to round-trip before any edit.
+
+Policy is a read-only preflight: a valid `@preservewhitespace true` in a selected source or an applicable `_Imports.razor` up to the Git root stops the run before any write. A dependent source whose import cannot be checked reliably is skipped, and an inaccessible or unparsable context file fails the preflight.
+
 ## Gate-local review boundary
 
 The 17 focused general semantic-review rules use deterministic, finite gate-local selection under one shared ceiling of ten distinct rule-subject obligations. Changed primary subjects rank first; at most two context-affected obligations may be admitted when a concrete related anchor changed. Deterministic rotating rule order prevents permanent first-rule priority. The nine modernization rules use a separate shared ceiling of five packages across all families, with individually judged occurrences inside each package. Bare full checks schedule no semantic work. Explicit paths authorize bounded manual inspection.
