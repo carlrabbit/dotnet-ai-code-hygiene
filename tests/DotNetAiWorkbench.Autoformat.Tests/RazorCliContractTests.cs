@@ -54,7 +54,7 @@ public sealed class RazorCliContractTests
                 await Assert.That(Canonical(normalizeReport.RootElement)).IsEqualTo(Canonical(formatReport.RootElement));
 
                 byte[][] normalized = Read(root, Selected);
-                for (int i = 0; i < Selected.Length; i++) { await Assert.That(normalized[i]).IsEquivalentTo(formatted[i]); }
+                for (int i = 0; i < Selected.Length; i++) { await Assert.That(normalized[i].AsSpan().SequenceEqual(formatted[i])).IsTrue(); }
 
                 using JsonDocument record = JsonDocument.Parse(await File.ReadAllTextAsync(metricsPath));
                 JsonElement workload = record.RootElement.GetProperty("workload").GetProperty("counters");
@@ -90,7 +90,7 @@ public sealed class RazorCliContractTests
             await Assert.That(result.Stderr).Contains("'@preservewhitespace true' in '_Imports.razor' at line 1, column 1");
             await Assert.That(result.Stderr).Contains("components/Local.razor");
             await Assert.That(result.Stderr).Contains("No changes were made.");
-            await Assert.That(File.ReadAllBytes(Path.Combine(root, "components", "Local.razor"))).IsEquivalentTo(before);
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "components", "Local.razor")).AsSpan().SequenceEqual(before)).IsTrue();
             await Assert.That(File.ReadAllText(Path.Combine(root, "_Imports.razor"))).IsEqualTo("@preservewhitespace true\n");
         }
         finally { LifecycleTestSupport.DeleteTree(root); }

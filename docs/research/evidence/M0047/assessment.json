@@ -1,0 +1,211 @@
+{
+  "schema": "m0047-assessment-v1",
+  "milestone": "M0047-validation-performance-assessment",
+  "baseline": {
+    "mainSha": "1dc21cf2b8fa2d9c0eb294d8ed8f658f5bc98d1e",
+    "planningSha": "d081bf938a945129a95301549284aa12f138aae8",
+    "measuredHeadScope": "planning branch d081bf9 plus test-only diff (3 byte-equality sites); no product or docs change"
+  },
+  "testOnlyDiff": {
+    "files": [
+      "tests/DotNetAiWorkbench.Autoformat.Tests/BiomeNativeInteropTests.cs",
+      "tests/DotNetAiWorkbench.Autoformat.Tests/RazorCliContractTests.cs"
+    ],
+    "sites": [
+      "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts: per-file IsEquivalentTo(byte[]) -> ReadAllBytesAsync + AsSpan().SequenceEqual(expected) IsTrue",
+      "RazorCliContractTests normalize-vs-format loop: IsEquivalentTo(byte[]) -> AsSpan().SequenceEqual IsTrue",
+      "RazorCliContractTests Local.razor unchanged check: IsEquivalentTo(byte[]) -> AsSpan().SequenceEqual IsTrue"
+    ],
+    "unchangedByDesign": "CorrectionContractTests line ~1224 IsEquivalentTo compares string arrays, not bytes; left as is"
+  },
+  "environment": {
+    "os": "Microsoft Windows 10.0.26300 (Windows 11 Pro)",
+    "logicalProcessors": 8,
+    "physicalMemoryGiB": 15.8,
+    "freeMemoryGiBAtStart": 6.5,
+    "dotnetSdkActive": "11.0.100",
+    "dotnetSdkAlsoInstalled": "11.0.100-rc.3.26522.148",
+    "runtime": ".NET 11.0.0",
+    "tunit": "1.72.16.0",
+    "bun": "1.4.5",
+    "biome": "2.6.10 (exact, via bun add --dev --exact --linker hoisted)",
+    "backgroundWorkloadObserved": "not recorded; no host-load sampling was performed"
+  },
+  "fixture": {
+    "kind": "disposable scratch committed Git repository, created for this run; not the externally provisioned fixture",
+    "location": "scratchpad/m0047-fixture (local, not committed)",
+    "commitSha": "27a69b852c9e58413c5619d44812fab5ce02c4eb",
+    "provisioning": "git init; package.json; bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10; cli autoformat init --biome; commit (.gitignore node_modules/)",
+    "note": "BiomeNativeInteropTests ran with AUTOFORMAT_BIOME_FIXTURE pointing at this scratch repo; the test cloned it into its own scratch directory"
+  },
+  "commandsAndResults": [
+    {
+      "id": "CLI-BUILD",
+      "command": "dotnet build src/DotNetAiWorkbench.Autoformat.Cli -c Release",
+      "wallSeconds": 10,
+      "result": "0 errors, 4 warnings"
+    },
+    {
+      "id": "ISOLATED-1",
+      "command": "eng/autoformat/validate.ps1 -Class BiomeNativeInteropTests -Method NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts",
+      "supervisorCapSeconds": 180,
+      "supervisorWallSeconds": 19.2,
+      "timedOut": false,
+      "runnerDurationSeconds": 5.588,
+      "testDurationSeconds": 5.037,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "note": "uninstrumented corrected test"
+    },
+    {
+      "id": "ISOLATED-2-INSTRUMENTED",
+      "command": "same command with temporary stopwatch probe (reverted before any commit)",
+      "supervisorCapSeconds": 180,
+      "supervisorWallSeconds": 14.5,
+      "timedOut": false,
+      "testDurationSeconds": 4.457,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "note": "second execution of the corrected dominant test; disclosed as a diagnostic run, not the single isolated run the contract specified"
+    },
+    {
+      "id": "AUTOFORMAT-AGGREGATE",
+      "command": "eng/autoformat/validate.ps1 (complete project, native fixture enabled)",
+      "supervisorCapSeconds": 420,
+      "supervisorWallSeconds": 173.0,
+      "timedOut": false,
+      "cliBuildAndTestBuildSecondsApprox": "remainder of supervisorWall after runner and CLI build; the script buffers build output, so not separately timed",
+      "runnerWallSeconds": 168.1,
+      "runnerTestDurationSeconds": 166.9,
+      "result": "passed 234/234, failed 0, skipped 0, timedOut 0, flaky 0",
+      "restoreLinesObserved": 9,
+      "msbuildServerFallbackLines": 2,
+      "junctionCreatedLines": 1
+    },
+    {
+      "id": "HYGIENE-UNIT",
+      "command": "eng/hygiene/validate.ps1 -Category Unit",
+      "supervisorCapSeconds": 240,
+      "supervisorWallSeconds": 92.2,
+      "timedOut": false,
+      "projects": [
+        { "project": "DotNetAiCodeHygiene.Core.Tests", "runnerFinishedSeconds": 64.0, "result": "passed 108/108, failed 0, skipped 0" },
+        { "project": "DotNetAiCodeHygiene.Cli.Tests", "runnerFinishedSeconds": 17.1, "result": "passed 44/44, failed 0, skipped 0" }
+      ],
+      "result": "152/152 passed, failed 0, skipped 0"
+    }
+  ],
+  "budget": {
+    "authorizedSeconds": 900,
+    "measuredApproxSeconds": 309,
+    "components": "CLI build 10 + isolated 19.2 + instrumented isolated 14.5 + aggregate 173.0 + Hygiene 92.2 (fixture provisioning and commit excluded, a few seconds)"
+  },
+  "isolatedStageTimingsMs": {
+    "scope": "single instrumented corrected test, in-method Stopwatch; from method start",
+    "cloneAndCopyFixture": 570.4,
+    "fixtureMatrixWriteGitCommitRevParse": 489.4,
+    "baselineByteReads": 6.6,
+    "excludedOnlyFolderCall": 164.2,
+    "excludedOnlyFileCall": 80.0,
+    "singleNormalizeCall": 2076.2,
+    "eligibleAssertionsAndReads": 12.8,
+    "byteComparisonLoop": 5.1,
+    "headAssertion": 39.3,
+    "cleanup": 86.3,
+    "methodTotal": 3530.7,
+    "processCounts": "not measured; the probe recorded durations only"
+  },
+  "perTestAutoformatAggregate": {
+    "source": "TestResults/DotNetAiWorkbench.Autoformat.Tests-windows-net11.0.tunit-report.json (local, not committed)",
+    "rawEntries": 234,
+    "uniqueIds": 234,
+    "sumOfTestDurationsSecondsOverlapping": 3895.9,
+    "top20": [
+      { "test": "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete", "ms": 124264.8 },
+      { "test": "AutoformatLifecycleTests.ExplicitFileThroughAJunctionIsRefusedAndAFolderCandidateThroughItIsExcludedWithANotice", "ms": 111539.2 },
+      { "test": "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass", "ms": 109100.5 },
+      { "test": "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable", "ms": 100760.4 },
+      { "test": "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint", "ms": 100076.2 },
+      { "test": "BiomeNativeInteropTests.NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions", "ms": 82509.5 },
+      { "test": "AutoformatLifecycleTests.NativeDiagnosticsSurfaceAsNoticesWhileACleanSummaryDoesNot", "ms": 79574.9 },
+      { "test": "AutoformatLifecycleTests.ImplicitMixedRunRecordsTheUnionTotalOnceAndOneInventoryWalk", "ms": 75151.1 },
+      { "test": "AutoformatLifecycleTests.MixedSelectionRunsCSharpFirstThenBiomeOnTheUnionInOneCheckpoint", "ms": 74761.0 },
+      { "test": "CorrectionContractTests.PreExistingAuthorizedEditIsNotTreatedAsARestoreChange", "ms": 67292.7 },
+      { "test": "CorrectionContractTests.ComputationFailureInCanonicalizationPublishesNoSourceForThatPhase", "ms": 61199.1 },
+      { "test": "AutoformatLifecycleTests.BiomeMutationOfAnAlreadyProcessedCSharpFileFailsAtTheBiomeBoundary", "ms": 60935.3 },
+      { "test": "CorrectionContractTests.ParallelFileProcessingPublishesNoticesInStablePathOrder", "ms": 59456.0 },
+      { "test": "CorrectionContractTests.SerialAndBoundedParallelProcessingProduceIdenticalOutputNoticesAndOrder", "ms": 58816.5 },
+      { "test": "CorrectionContractTests.RestoreChangingUnselectedTrackedSourceStopsBeforeAnyPhase", "ms": 58461.9 },
+      { "test": "AutoformatLifecycleTests.CSharpCandidateOutsideEveryProjectClaimsNoWorkWhenBiomeIsTheOnlyEligibleWork", "ms": 57859.5 },
+      { "test": "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts", "ms": 57727.4, "note": "corrected dominant test; 4.5 s isolated vs 57.7 s inside the parallel aggregate" },
+      { "test": "AutoformatLifecycleTests.ExplicitMixedCaseCSharpSelectionOfATrackedSourceIsNotAFalseUnexpectedChange", "ms": 56195.7 },
+      { "test": "AutoformatLifecycleTests.RestoreThatChangesASelectedBiomeFileIsRejectedBeforeAnyFormatter", "ms": 55489.6 },
+      { "test": "AutoformatLifecycleTests.CSharpSdkMutationOfAPendingBiomeSourceFailsAtTheCSharpBoundaryBeforeNative", "ms": 55307.6 }
+    ],
+    "perClassSumSecondsOverlapping": {
+      "CorrectionContractTests": 1114.0,
+      "AutoformatLifecycleTests": 942.8,
+      "RazorIntegrationTests": 567.1,
+      "AutoformatContractTests": 325.8,
+      "BiomeExclusionTests": 239.8,
+      "CanonicalizerTests": 211.9,
+      "BiomeNativeInteropTests": 185.4,
+      "BiomeIntegrationTests": 123.9,
+      "AutoformatPolicyTests": 97.9,
+      "RazorFormattingTests": 50.2,
+      "RazorCliContractTests": 37.1
+    }
+  },
+  "historicalComparison": {
+    "M0046PreA1Aggregate": "757 s wall, 234/234 (owner-supplied; different suite state, not reproduced)",
+    "M0046PreA1DominantTest": "approximately 710 s, pre-correction unordered IsEquivalentTo; not reproduced by design",
+    "M0047DominantTestIsolated": "about 4.5 to 5.0 s",
+    "M0047AggregateRunner": "168.1 s",
+    "caveat": "different code state, host load and warmth; not a controlled comparison"
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "item": "unordered byte-array IsEquivalentTo in the dominant native test and two Razor sites",
+      "status": "corrected",
+      "evidence": "source (pinned TUnit 1.72.16 checker) plus test-only change; the 710 s pre-correction duration was not reproduced",
+      "confidence": "source-only for the historical quadratic cost"
+    },
+    {
+      "id": "F2",
+      "item": "dominant native test after correction",
+      "observedSeconds": 4.5,
+      "stageAttribution": "measured: normalize 2.08 s (58%); fixture clone and copy 0.57 s; fixture generate and commit 0.49 s; excluded-only calls 0.24 s; cleanup 0.09 s; assertions and byte loop under 0.06 s",
+      "confidence": "measured (single instrumented run)"
+    },
+    {
+      "id": "F3",
+      "item": "same test inside the parallel aggregate",
+      "observedSeconds": 57.7,
+      "confidence": "measured; cause of the 13x difference not determined (candidate: parallel host contention, unmeasured)"
+    },
+    {
+      "id": "F4",
+      "item": "SDK-backed canonicalizer and correction tests",
+      "observedSeconds": "100 to 109 each within aggregate",
+      "confidence": "measured durations only; stage split not collected"
+    },
+    {
+      "id": "F5",
+      "item": "restore and MSBuild activity in aggregate",
+      "observed": "9 restore lines, 2 MSBuild server fallback lines, 1 junction line",
+      "confidence": "measured log counts; not attributed to specific tests"
+    }
+  ],
+  "unmeasured": [
+    "process counts and per-process durations for the aggregate",
+    "per-stage timings for CanonicalizerTests, CorrectionContractTests SDK fixture, AutoformatContractTests HeadOrIndex",
+    "CPU and host-load sampling during the aggregate",
+    "exact fixture from external provisioning (a disposable scratch fixture was used instead)",
+    "per-test durations for the Hygiene Unit selection (only per-project runner totals retained)"
+  ],
+  "limitations": [
+    "Only one aggregate and one Hygiene Unit run were executed, per the contract.",
+    "The isolated corrected test was executed twice (once uninstrumented, once with the temporary probe); both passed and both are disclosed.",
+    "Temporary timing probe was reverted before commit; the committed test diff is the three assertion changes only.",
+    "Raw logs and the TUnit JSON remain local and are not committed."
+  ]
+}
