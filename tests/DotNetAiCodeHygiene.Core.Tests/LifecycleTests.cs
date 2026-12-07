@@ -304,9 +304,10 @@ public sealed class LifecycleTests
                     DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EnsureInitialized(repo);
                 }
                 new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Update();
+                // M0049 A2: Autoformat owns only the absent-file seed; Hygiene never writes a managed editorconfig block.
                 string config = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
-                await Assert.That(config).Contains("# autoformat profile:begin");
-                await Assert.That(config).Contains("dotnet_diagnostic.IDE0011.severity = error");
+                await Assert.That(config).Contains("root = true");
+                await Assert.That(config).DoesNotContain("# autoformat profile:begin");
                 string directoryProps = await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"));
                 await Assert.That(directoryProps).Contains("hygiene profile import:begin");
                 string hygieneProps = await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "profile", "Hygiene.props"));
@@ -314,6 +315,24 @@ public sealed class LifecycleTests
             }
             finally { DeleteTree(repo); }
         }
+    }
+
+    [Test]
+    [Category("Unit")]
+    public async Task HygieneBootstrapPreservesAnExistingEditorConfigByteForByte()
+    {
+        // M0049 A2 positive contrast: an existing root .editorconfig is project-owned; Hygiene neither reads its conformity nor rewrites it.
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-editorconfig-owned-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(repo);
+        try
+        {
+            await ControlledInitExitCode(repo);
+            const string owned = "root = true\n\n[*.cs]\ncsharp_style_var_elsewhere = true:suggestion\n";
+            await File.WriteAllTextAsync(Path.Combine(repo, ".editorconfig"), owned);
+            new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"))).IsEqualTo(owned);
+        }
+        finally { DeleteTree(repo); }
     }
 
     [Test]

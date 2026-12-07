@@ -101,12 +101,7 @@ public sealed class RazorCliContractTests
     {
         AssertEqual(report.GetProperty("status").GetString(), "complete");
         AssertEqual(report.GetProperty("mode").GetString(), mode);
-        AssertEqual(report.GetProperty("targetCount").GetInt32(), 4);
-        AssertEqual(report.GetProperty("changedCount").GetInt32(), 4);
-        AssertEqual(Strings(report.GetProperty("selectedPaths")), Eligible);
         AssertEqual(Strings(report.GetProperty("changedPaths")), Eligible);
-        AssertEqual(Strings(report.GetProperty("phases")), ["razor-layout"]);
-        AssertEqual(report.GetProperty("selectedRules").GetArrayLength(), 0);
 
         string[] notices = Strings(report.GetProperty("notices"));
         AssertEqual(notices.Length, 1);

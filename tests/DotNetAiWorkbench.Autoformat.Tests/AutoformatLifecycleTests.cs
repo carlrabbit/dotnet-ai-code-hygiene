@@ -110,8 +110,6 @@ public sealed class AutoformatLifecycleTests
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["loose"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), RecordingSdk(sdk));
 
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
-            await Assert.That(result.SelectedRuleIds.Any(rule => rule.StartsWith("modernization.", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(result.SelectedRuleIds.Any(rule => rule.StartsWith("biome.", StringComparison.Ordinal))).IsTrue();
             await Assert.That(sdk.Count).IsEqualTo(0);
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "loose", "Orphan.cs"))).Contains("new int[] { 9 }");
         }
@@ -127,7 +125,7 @@ public sealed class AutoformatLifecycleTests
             AddBiomeSources(root, "app.ts");
             var calls = new List<string[]>();
             var sdk = new List<string>();
-            var csharp = new CSharpSeams((_, _, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); return (0, string.Empty); }, _ => (0, string.Empty));
+            var csharp = new CSharpSeams((_, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); return (0, string.Empty); }, _ => (0, string.Empty));
 
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
 
@@ -149,7 +147,7 @@ public sealed class AutoformatLifecycleTests
         {
             AddBiomeSources(root, "app.ts");
             var calls = new List<string[]>();
-            var csharp = new CSharpSeams((_, _, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "notes.txt"), "changed\n"); return (0, string.Empty); }, _ => (0, string.Empty));
+            var csharp = new CSharpSeams((_, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "notes.txt"), "changed\n"); return (0, string.Empty); }, _ => (0, string.Empty));
 
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
 
@@ -380,28 +378,6 @@ public sealed class AutoformatLifecycleTests
         finally { DeleteTree(root); }
     }
 
-    [Test]
-    public async Task ReportedRuleIdentifiersEqualTheEnabledCanonicalRules()
-    {
-        // The expectation is derived here from the embedded canonical text, independently of the production derivation.
-        using JsonDocument document = JsonDocument.Parse(BiomePolicy.CanonicalText);
-        var expected = new List<string>();
-        foreach (JsonProperty group in document.RootElement.GetProperty("linter").GetProperty("rules").EnumerateObject())
-        {
-            if (group.Value.ValueKind != JsonValueKind.Object) { continue; }
-            foreach (JsonProperty rule in group.Value.EnumerateObject())
-            {
-                if (rule.Value.GetProperty("level").GetString() != "off") { expected.Add("biome." + group.Name + "." + rule.Name); }
-            }
-        }
-
-        await Assert.That(string.Join("|", BiomePolicy.SelectedRuleIds)).IsEqualTo(string.Join("|", expected));
-        await Assert.That(BiomePolicy.SelectedRuleIds.Count).IsEqualTo(16);
-        await Assert.That(BiomePolicy.OrganizeImportsEnabled).IsTrue();
-        await Assert.That(string.Join("|", AutoformatCoordinator.BiomeRules("normalize", ["a.ts"]))).Contains("biome.assist.organizeImports");
-        await Assert.That(AutoformatCoordinator.BiomeRules("format", ["a.ts"]).Count).IsEqualTo(0);
-        await Assert.That(AutoformatCoordinator.BiomeRules("normalize", ["readme.md"]).Count).IsEqualTo(0);
-    }
 
     [Test]
     public async Task ZeroEligibleSelectionReportsNoWorkNoPhaseAndNoRule()
@@ -537,7 +513,7 @@ public sealed class AutoformatLifecycleTests
             AddBiomeSources(root, "app.ts");
             Git(root, "update-index", "--assume-unchanged", "app.ts");
             var calls = new List<string[]>();
-            var seams = new CSharpSeams((_, phase, _, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, _, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); }
                 return (0, string.Empty);

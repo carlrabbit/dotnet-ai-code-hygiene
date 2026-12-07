@@ -85,30 +85,6 @@ public sealed class M0005EvidenceTests
             && !path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         .Order(StringComparer.Ordinal).Select(path => Path.GetRelativePath(repo, path) + "\0" + File.ReadAllText(path) + "\0"));
 
-    [Test]
-    public async Task M0024TargetTypedPreferenceUsesEffectiveNestedEditorConfigValue()
-    {
-        string repo = await NewProfileRepo(withProject: true);
-        try
-        {
-            var manager = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo));
-            _ = manager.Bootstrap();
-            string nested = Path.Combine(repo, "src", ".editorconfig");
-            await File.WriteAllTextAsync(nested, "[*.cs]\ncsharp_style_implicit_object_creation_when_type_is_apparent = false\ncsharp_preferred_modifier_order = static,public,private,protected,internal\n");
-
-            ProfileFinding[] conflicts = manager.Analyze().Where(finding => finding.Path == "src/Api.cs"
-                && finding.Message.Contains("csharp_style_implicit_object_creation_when_type_is_apparent", StringComparison.Ordinal)).ToArray();
-
-            await Assert.That(conflicts.Length).IsEqualTo(1);
-            await Assert.That(conflicts[0].Message).Contains("must be true");
-            await Assert.That(manager.Analyze().Any(finding => finding.Path == "src/Api.cs"
-                && finding.Message.Contains("csharp_preferred_modifier_order", StringComparison.Ordinal))).IsTrue();
-            await File.WriteAllTextAsync(nested, "[*.cs]\ncsharp_style_implicit_object_creation_when_type_is_apparent = true\n");
-            await Assert.That(manager.Analyze().Any(finding => finding.Path == "src/Api.cs"
-                && finding.Message.Contains("csharp_style_implicit_object_creation_when_type_is_apparent", StringComparison.Ordinal))).IsFalse();
-        }
-        finally { DeleteTree(repo); }
-    }
 
     [Test]
     public async Task EC05CanonicalEffectiveProfilePassesAfterBootstrap()
@@ -122,93 +98,9 @@ public sealed class M0005EvidenceTests
         finally { DeleteTree(repo); }
     }
 
-    [Test]
-    public async Task EC07BootstrapPreservesPreexistingEditorConfigAndBuildProperties()
-    {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-m0005-preserve-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(repo);
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(repo, ".editorconfig"), "root = false\n[*.cs]\nindent_size = 2\n");
-            await File.WriteAllTextAsync(Path.Combine(repo, "Directory.Build.props"), "<Project><PropertyGroup><UserSetting>keep</UserSetting></PropertyGroup></Project>\n");
-            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
-            string editor = await File.ReadAllTextAsync(Path.Combine(repo, ".editorconfig"));
-            string props = await File.ReadAllTextAsync(Path.Combine(repo, "Directory.Build.props"));
-            await Assert.That(editor.Contains("indent_size = 2", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(editor.Contains("root = false", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(props.Contains("<UserSetting>keep</UserSetting>", StringComparison.Ordinal)).IsTrue();
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
-            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == ".editorconfig")).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
 
-    [Test]
-    public async Task EC05NestedEditorConfigOverridesAndRootCutoffsAreEffective()
-    {
-        string repo = await NewProfileRepo(withProject: true);
-        try
-        {
-            string nested = Path.Combine(repo, "src", "nested");
-            Directory.CreateDirectory(nested);
-            string source = Path.Combine(nested, "Api.cs");
-            await File.WriteAllTextAsync(source, "public class Api { }\n");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"nested/Api.cs\" /></ItemGroup></Project>");
-            string config = Path.Combine(nested, ".editorconfig");
-            await File.WriteAllTextAsync(config, "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-            IReadOnlyList<ProfileFinding> inherited = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
-            await Assert.That(inherited.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
-            await File.WriteAllTextAsync(config, "root = true\n[*.cs]\ndotnet_diagnostic.IDE0040.severity = none\n");
-            IReadOnlyList<ProfileFinding> cutoff = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
-            await Assert.That(cutoff.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0040", StringComparison.Ordinal))).IsTrue();
-            await Assert.That(cutoff.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
 
-    [Test]
-    public async Task EC05EffectiveEditorConfigAppliesOnlyToEvaluatedCompileSources()
-    {
-        string repo = await NewProfileRepo(withProject: true);
-        try
-        {
-            string nested = Path.Combine(repo, "src", "nested");
-            Directory.CreateDirectory(nested);
-            await File.WriteAllTextAsync(Path.Combine(nested, "Loose.cs"), "public class Loose { }\n");
-            await File.WriteAllTextAsync(Path.Combine(nested, "Projected.cs"), "public class Projected { }\n");
-            await File.WriteAllTextAsync(Path.Combine(nested, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"nested/Projected.cs\" /></ItemGroup></Project>");
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Analyze();
-            await Assert.That(findings.Any(f => f.Path == "src/nested/Loose.cs")).IsFalse();
-            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/nested/Projected.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
 
-    [Test]
-    public async Task EC05NestedEditorConfigConflictBlocksBootstrapWithoutMutation()
-    {
-        string container = Path.Combine(Path.GetTempPath(), "hygiene-m0005-nested-editorconfig-" + Guid.NewGuid().ToString("N"));
-        string repo = Path.Combine(container, "repo");
-        Directory.CreateDirectory(repo);
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(repo, ".git"));
-            Directory.CreateDirectory(Path.Combine(repo, "src"));
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Api.cs"), "public class Api { }\n");
-            // A nested configuration inside the repository is closer to the sources than the managed root block, so its override is the effective conflict.
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", ".editorconfig"), "root = false\n[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-            string before = Snapshot(repo);
-
-            string? message = null;
-            try { _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap(); } catch (ProductException e) { message = e.Message; }
-
-            await Assert.That(message).Contains("IDE0011");
-            await Assert.That(Snapshot(repo)).IsEqualTo(before);
-        }
-        finally { DeleteTree(container); }
-    }
 
     [Test]
     public async Task EC09ResolvedNugetAssetsAndPathBasedAnalyzerInputsAreRecognized()
@@ -504,29 +396,6 @@ public sealed class M0005EvidenceTests
         }
     }
 
-    [Test]
-    public async Task EC05TopLevelSdkElementProjectParticipatesInProfileAnalysis()
-    {
-        string repo = await NewProfileRepo();
-        try
-        {
-            string source = Path.Combine(repo, "src");
-            Directory.CreateDirectory(source);
-            await File.WriteAllTextAsync(Path.Combine(source, "App.csproj"), "<Project><Sdk Name=\"Microsoft.NET.Sdk\" /><PropertyGroup><TargetFramework>net11.0</TargetFramework><AnalysisLevel>10</AnalysisLevel><EnableNETAnalyzers>false</EnableNETAnalyzers><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"Api.cs\" /><PackageReference Include=\"StyleCop.Analyzers\" /></ItemGroup></Project>");
-            await File.WriteAllTextAsync(Path.Combine(source, "Api.cs"), "public class Api { }\n");
-            await File.WriteAllTextAsync(Path.Combine(source, ".editorconfig"), "[*.cs]\ndotnet_diagnostic.IDE0011.severity = none\n");
-
-            IReadOnlyList<ProfileFinding> findings = new ProfileManager(repo, null, SuppliedFacts(repo, new Dictionary<string, string>(), [Path.Combine(repo, "src", "Api.cs")])).Analyze();
-
-            foreach (string setting in new[] { "AnalysisLevel", "EnableNETAnalyzers", "EnforceCodeStyleInBuild" })
-            {
-                await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/App.csproj" && f.Message.Contains(setting, StringComparison.Ordinal))).IsTrue();
-            }
-            await Assert.That(findings.Any(f => f.RuleId == "profile.dotnet.analysis.required" && f.Path == "src/Api.cs" && f.Message.Contains("IDE0011", StringComparison.Ordinal))).IsTrue();
-            await Assert.That(findings.Any(f => f.RuleId == "profile.stylecop.prohibited" && f.Path == "src/App.csproj")).IsTrue();
-        }
-        finally { DeleteTree(repo); }
-    }
 
     [Test]
     public async Task EC05EffectiveImportedMsbuildPropertiesAndWarningPromotionAreReported()

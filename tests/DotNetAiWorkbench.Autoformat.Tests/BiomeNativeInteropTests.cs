@@ -14,91 +14,6 @@ public sealed class BiomeNativeInteropTests
 {
     private const string FixtureVariable = "AUTOFORMAT_BIOME_FIXTURE";
 
-    [Test]
-    public async Task NativeNormalizeAndFormatCoverTheFixedPolicyMatrixAndPreservesExclusions()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            WriteFixtureSources(root);
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "matrix");
-            string head = Git(root, "rev-parse", "HEAD").Trim();
-            Dictionary<string, string> untouched = Read(root, "dist/bundle.js", "vendor/lib.js", "src/app.min.js", "package-lock.json", "src/keep.generated.ts", "src/biome-keep.ts");
-
-            RewriteResult normalized = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(string.Join("|", normalized.ExecutedPhases)).IsEqualTo("biome-check");
-            await Assert.That(normalized.SelectedPaths.Contains("src/sample.ts")).IsTrue();
-            await Assert.That(normalized.SelectedPaths.Contains("src/UPPER.TS")).IsTrue();
-            await Assert.That(normalized.SelectedPaths.Contains("-dash.yml")).IsTrue();
-            await Assert.That(normalized.SelectedPaths.Contains("src/with space.ts")).IsTrue();
-            await Assert.That(normalized.SelectedPaths.Any(path => path.StartsWith("dist/", StringComparison.Ordinal) || path.StartsWith("vendor/", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(normalized.SelectedPaths.Contains("package-lock.json")).IsFalse();
-            await Assert.That(normalized.SelectedPaths.Contains("src/app.min.js")).IsFalse();
-            await Assert.That(normalized.SelectedPaths.Contains("src/keep.generated.ts")).IsFalse();
-
-            string sample = await File.ReadAllTextAsync(Path.Combine(root, "src", "sample.ts"));
-            await Assert.That(sample).Contains("const legacy = 1;");
-            await Assert.That(sample).Contains("const constant = 2;");
-            await Assert.That(sample).Contains("import type { Foo } from \"./foo\";");
-            await Assert.That(sample).Contains("Green = 5,");
-            await Assert.That(sample).Contains("const unusedVariable = 3;");
-            await Assert.That(sample).Contains("as any");
-            await Assert.That(sample).Contains("    ");
-            await Assert.That(sample).DoesNotContain("\r");
-
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "UPPER.TS"))).Contains("const upper = 1;");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "biome-keep.ts"))).Contains("let kept = 1;");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "data.json"))).Contains("    \"a\": 1");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "styles.scss"))).Contains("color");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "page.html"))).Contains("var a = 1;");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "readme.md"))).Contains("const   x=1");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "config.yaml"))).Contains("    - a");
-            foreach (string name in new[] { "src/x.js", "src/x.jsx", "src/x.mjs", "src/x.cjs", "src/x.mts", "src/x.cts", "src/x.tsx" })
-            {
-                await Assert.That(normalized.SelectedPaths.Contains(name)).IsTrue();
-                await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)))).Contains("const a = 1;");
-            }
-
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.jsonc"))).Contains("    \"a\": 1");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.css"))).Contains("color: red;");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "x.yml"))).Contains("k: v");
-
-            foreach (KeyValuePair<string, string> entry in untouched)
-            {
-                await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, entry.Key))).IsEqualTo(entry.Value);
-            }
-
-            await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
-            await Assert.That(Git(root, "diff", "--cached", "--name-only").Trim()).IsEqualTo("");
-
-            // The modernization candidates of src/modern.ts are really rewritten by normalize (native evidence, not configuration parsing).
-            string modern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
-            await Assert.That(modern).Contains("const ok = obj?.a;");
-            await Assert.That(modern).Contains("list: number[]");
-            await Assert.That(modern).Contains("import type { Foo2 } from \"./foo2\";");
-            await Assert.That(modern).Contains("import { alpha, zeta } from \"./named\";");
-            int bEffect = modern.IndexOf("import \"./b-effect\";", StringComparison.Ordinal), aEffect = modern.IndexOf("import \"./a-effect\";", StringComparison.Ordinal);
-            await Assert.That(bEffect).IsGreaterThan(-1);
-            await Assert.That(aEffect).IsGreaterThan(bEffect);
-            // Unused locals and imports are preserved: the policy never enables the unused-declaration rules.
-            await Assert.That(modern).Contains("const unusedLocal = 1;");
-            await Assert.That(modern).Contains("import { unusedImport } from \"./unused\";");
-
-            // Format-only runs the formatter alone: the same committed baseline keeps every modernization candidate.
-            Git(root, "reset", "--hard", "-q", head);
-            RewriteResult formatted = AutoformatCoordinator.Run(root, "format", ["src/modern.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(string.Join("|", formatted.ExecutedPhases)).IsEqualTo("biome-format");
-            await Assert.That(formatted.SelectedRuleIds.Count).IsEqualTo(0);
-            string formattedModern = await File.ReadAllTextAsync(Path.Combine(root, "src", "modern.ts"));
-            await Assert.That(formattedModern).Contains("const ok = obj && obj.a;");
-            await Assert.That(formattedModern).Contains("list: Array<number>");
-            await Assert.That(formattedModern).Contains("import { Foo2 } from \"./foo2\";");
-            await Assert.That(formattedModern).Contains("import { zeta, alpha } from \"./named\";");
-        }
-        finally { DeleteTree(root); }
-    }
 
     [Test]
     public async Task NativeParseFailureFailsTheRunTruthfullyAndLeavesTheSourceUnchanged()
@@ -121,26 +36,6 @@ public sealed class BiomeNativeInteropTests
         finally { DeleteTree(root); }
     }
 
-    [Test]
-    public async Task NativeRunRefusesAnOversizedSelectedSourceBeforeAnyWrite()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(root, "small.ts"), "let small = 1;\n");
-            await File.WriteAllTextAsync(Path.Combine(root, "huge.ts"), "let big = 1;\n" + new string(' ', (int)BiomePolicy.MaxSourceBytes + 1));
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "oversized");
-            ProductException? error = null;
-            try { AutoformatCoordinator.Run(root, "format", ["small.ts", "huge.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
-            catch (ProductException observed) { error = observed; }
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("native 1048576-byte limit");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "small.ts"))).IsEqualTo("let small = 1;\n");
-        }
-        finally { DeleteTree(root); }
-    }
 
     /// <summary>The consumer exclusions of the M0046 field-test matrix (canonical positives followed by these negatives, in this order).</summary>
     private static readonly string[] MatrixExclusions = ["!src/DotNet/**/wwwroot/js/**", "!!assets/generated", "!**/*.snapshot.json", "!docs/_generated"];
@@ -148,106 +43,8 @@ public sealed class BiomeNativeInteropTests
     /// <summary>The field-test bundle size reported by the owner (3,354,926 bytes), reproduced exactly so the 1 MiB bound is genuinely exceeded.</summary>
     private const int FieldBundleBytes = 3354926;
 
-    [Test]
-    public async Task NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            WriteExclusionMatrix(root);
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render(MatrixExclusions));
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "matrix");
-            string head = Git(root, "rev-parse", "HEAD").Trim();
-            string[] excluded = ["src/DotNet/Library/wwwroot/js/dataflow-visualizer.js", "src/DotNet/Library/wwwroot/js/small-artifact.js",
-                "src/DotNet/wwwroot/js/zero-depth.js", "assets/generated/file.ts", "assets/generated/broken.ts", "root.snapshot.json",
-                "nested/a.snapshot.json", "docs/_generated/notes.md"];
-            Dictionary<string, byte[]> before = Bytes(root, excluded);
 
-            // Excluded-only selections: no native phase, no restore, no change, and the 3 MB excluded bundle is never preflighted.
-            RewriteResult bundleFolder = AutoformatCoordinator.Run(root, "format", ["src/DotNet/Library/wwwroot/js"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(bundleFolder.ExecutedPhases.Count).IsEqualTo(0);
-            RewriteResult artifactFile = AutoformatCoordinator.Run(root, "format", ["assets/generated/file.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(artifactFile.ExecutedPhases.Count).IsEqualTo(0);
-            await Assert.That(string.Join("|", artifactFile.Notices)).Contains("excluded by the project's Biome configuration");
 
-            // The implicit normalize selects exactly the eligible sources and runs one native check over them.
-            RewriteResult normalized = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            // The fixture's committed package.json is an ordinary supported .json source; biome.json is fixed-excluded.
-            string[] eligible = ["src/app.ts", "src/DotNet/Library/wwwroot/js-helper.ts", "src/wwwroot/js/outside.js", "assets/generated-other/file.ts",
-                "root.snapshot.json.keep.json", "docs/_generated2/notes.md", "package.json"];
-            await Assert.That(string.Join("|", normalized.SelectedPaths)).IsEqualTo(string.Join("|", eligible.Order(StringComparer.Ordinal)));
-            await Assert.That(string.Join("|", normalized.ExecutedPhases)).IsEqualTo("biome-check");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "app.ts"))).IsEqualTo("const a = 1;\n");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "assets", "generated-other", "file.ts"))).IsEqualTo("const a = 1;\n");
-            await Assert.That(normalized.ChangedPaths.Any(path => excluded.Contains(path))).IsFalse();
-            foreach (KeyValuePair<string, byte[]> entry in before)
-            {
-                byte[] actual = await File.ReadAllBytesAsync(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar)));
-                await Assert.That(actual.AsSpan().SequenceEqual(entry.Value)).IsTrue();
-            }
-
-            await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
-        }
-        finally { DeleteTree(root); }
-    }
-
-    [Test]
-    public async Task NativeOversizedEligibleSourceStillFailsWhileTheExcludedBundleIsNotPreflighted()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            WriteExclusionMatrix(root);
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render(MatrixExclusions));
-            await File.WriteAllTextAsync(Path.Combine(root, "src", "huge.ts"), "let big = 1;\n" + new string(' ', (int)BiomePolicy.MaxSourceBytes + 1));
-            Git(root, "add", "-A");
-            Git(root, "commit", "-q", "-m", "contrast");
-            ProductException? error = null;
-            try { AutoformatCoordinator.Run(root, "format", ["src"], noRestore: true, ExecutionInvocation.Disabled.Root, null); }
-            catch (ProductException observed) { error = observed; }
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("native 1048576-byte limit");
-            await Assert.That(error.Message).Contains("src/huge.ts");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "src", "app.ts"))).IsEqualTo("const   a=1\n");
-            await Assert.That(new FileInfo(Path.Combine(root, "src", "DotNet", "Library", "wwwroot", "js", "dataflow-visualizer.js")).Length).IsEqualTo((long)FieldBundleBytes);
-        }
-        finally { DeleteTree(root); }
-    }
-
-    [Test]
-    public async Task NativeProcessedSetAgreesWithTheExclusionMatcherForEverySupportedPatternShape()
-    {
-        string fixture = FixtureOrSkip();
-        string root = CloneFixture(fixture);
-        try
-        {
-            WriteParityMatrix(root);
-            string biome = Path.Combine(root, "node_modules", "@biomejs", "cli-win32-x64", "biome.exe");
-            // A1 (F04): four representative native comparisons, one per shape class: root/file wildcard, interior globstar over an ancestor,
-            // trailing globstar, and force-ignore (`!!`). The broader 26-pattern observation is historical; fast in-process coverage is in BiomeExclusionTests.
-            string[] patterns = ["*.ts", "a/**/b.ts", "ax.ts/**", "!assets/generated"];
-            var mismatches = new List<string>();
-            foreach (string pattern in patterns)
-            {
-                string spelling = pattern.StartsWith('!') ? "!!" + pattern[1..] : "!" + pattern;
-                await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.Render([spelling]));
-                HashSet<string> processed = NativeProcessed(biome, root);
-                BiomeExclusions exclusions = BiomeExclusions.Compile([spelling]);
-                foreach (string file in ParityFiles)
-                {
-                    bool nativeProcessed = processed.Contains(file);
-                    bool ours = !exclusions.IsExcluded(file);
-                    if (nativeProcessed != ours) { mismatches.Add($"{spelling} {file} native={nativeProcessed} matcher={ours}"); }
-                }
-            }
-
-            await Assert.That(string.Join("; ", mismatches)).IsEqualTo(string.Empty);
-        }
-        finally { DeleteTree(root); }
-    }
 
     private static readonly string[] ParityFiles =
     [

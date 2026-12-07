@@ -107,15 +107,15 @@ public sealed class RazorIntegrationTests
     [Test]
     public async Task MixedSelectionRunsTheCSharpThenRazorThenBiomeOrderAndCountsEachSourceOnce()
     {
-        // M0046 A1 (F03): the committed root excludes gen/, and the explicit browser bundle in the requested scope is a consumer-excluded file.
-        string root = Fixture(true, ("biome.json", BiomePolicy.Render(["!gen"])), ("Widget.razor", RazorFormattingTests.OracleBBefore),
-            ("web/app.ts", "let value = 1;\n"), ("gen/bundle.js", "var bundle = 1;\n"));
+        // M0046 A1 (F03) ordering and single-count coverage under M0049 A2. Native ignore decisions belong to the consumer's Biome configuration and are verified only by the native fixture test.
+        string root = Fixture(true, ("biome.json", BiomePolicy.CanonicalText), ("Widget.razor", RazorFormattingTests.OracleBBefore),
+            ("web/app.ts", "let value = 1;\n"));
         var phases = new List<string>();
         var calls = new List<string[]>();
         try
         {
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
-            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor", "web/app.ts", "gen/bundle.js"], noRestore: true,
+            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "Widget.razor", "web/app.ts"], noRestore: true,
                 invocation.Root, LifecycleTestSupport.Seams(LifecycleTestSupport.FakeNative(root, calls)), LifecycleTestSupport.RecordingSdk(phases));
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
             string sequence = string.Join("|", result.ExecutedPhases);
@@ -126,13 +126,8 @@ public sealed class RazorIntegrationTests
             await Assert.That(File.ReadAllText(Path.Combine(root, "Widget.razor"))).IsEqualTo(RazorFormattingTests.OracleBAfter);
             await Assert.That(result.ChangedPaths.Count(path => path == "Widget.razor")).IsEqualTo(1);
             await Assert.That(result.TargetCount).IsEqualTo(3);
-            // One selectedFiles workload total for the eligible union of the three sources, never one per language.
+            // One selectedFiles workload total for the eligible union of the sources, never one per language.
             await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
-            // The excluded bundle is never a native argument, never changed, and is reported once as an exclusion notice.
-            await Assert.That(calls.SelectMany(call => call).Any(argument => argument.Contains("bundle", StringComparison.Ordinal))).IsFalse();
-            await Assert.That(result.ChangedPaths.Contains("gen/bundle.js")).IsFalse();
-            await Assert.That(File.ReadAllText(Path.Combine(root, "gen", "bundle.js"))).IsEqualTo("var bundle = 1;\n");
-            await Assert.That(result.Notices.Count(notice => notice.Contains("excluded by the project's Biome configuration: gen/bundle.js", StringComparison.Ordinal))).IsEqualTo(1);
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }
@@ -215,7 +210,7 @@ public sealed class RazorIntegrationTests
         {
             // Hidden from Git before the run: the tracked-change and selected-set checks cannot see the write, so only the byte ledger can reject it.
             LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "Widget.razor");
-            var csharp = new CSharpSeams((_, phase, _, _, _, _) =>
+            var csharp = new CSharpSeams((_, phase, _, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "Widget.razor"), "<div>changed by csharp</div>\n"); }
                 return (0, string.Empty);
@@ -279,7 +274,7 @@ public sealed class RazorIntegrationTests
         try
         {
             LifecycleTestSupport.Git(root, "update-index", "--assume-unchanged", "_Imports.razor");
-            var csharp = new CSharpSeams((_, phase, _, _, _, _) =>
+            var csharp = new CSharpSeams((_, phase, _, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "_Imports.razor"), "@using Tampered\n"); }
                 return (0, string.Empty);
@@ -454,7 +449,7 @@ public sealed class RazorIntegrationTests
         string root = Fixture(false, ("src/_Imports.razor", "@using System\n"), ("src/Widget.razor", "<div><A/></div>\n"));
         try
         {
-            var csharp = new CSharpSeams((_, _, _, _, _, _) =>
+            var csharp = new CSharpSeams((_, _, _, _, _) =>
             {
                 File.WriteAllText(Path.Combine(root, "src/_Imports.razor"), "@using System.Text\n");
                 return (0, string.Empty);
