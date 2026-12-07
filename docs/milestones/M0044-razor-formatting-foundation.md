@@ -19,4 +19,8 @@ The linked multi-language research has been reconciled with merged M0040/M0042 a
 
 ## M0045 investigation accepted (2026-12-07)
 
-Read [M0045 findings](../research/M0045-razor-parser-feasibility.md) and retained probe. The owner accepted and closed M0045 (PR #74). Parser feasibility is established on the tested SDK; dependency isolation, compact projection and installed-SDK resolution are proposed production direction, pending detailed planning. No further parser feasibility milestone is needed. Discuss render-visible whitespace, structural layout rules, SDK resolution and selection/integration before readiness. No extraction. No implementation authorized.
+Read [M0045 findings](../research/M0045-razor-parser-feasibility.md) and retained probe. The owner accepted and closed M0045 (PR #74). Parser feasibility is established on the tested SDK; dependency isolation, compact projection and installed-SDK resolution are proposed production direction, pending detailed planning. No further parser feasibility milestone is needed. Render-visible whitespace direction has been settled below; specify concrete structural layout rules, SDK resolution and selection/integration before readiness. No extraction. No implementation authorized.
+
+## Owner decision: structural whitespace (2026-12-07)
+
+Variant B accepted: normalize ordinary markup structural whitespace even if inter-element whitespace changes rendering; preserve mixed text content, whitespace-sensitive elements and explicit preserve-whitespace regions. This is a bounded permitted consequence, not blanket permission for semantic changes. The concrete protection boundaries and edit eligibility, layout portfolio, parser architecture, integration and validation remain in planning. No implementation authorized.
