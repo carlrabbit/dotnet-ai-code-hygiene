@@ -32,3 +32,7 @@ Apply layout only to safely isolated embedded C# regions with Roslyn where appro
 ## Owner decision: SDK selection and recovery (2026-12-07)
 
 Use the SDK selected by the consumer repository's dotnet CLI context (same root as current C# SDK processes), with no separate Razor pin or project loading for discovery. Favor simple discovery or caching, with one rediscovery on failure and explicit failure thereafter. Planner proposes lazy invocation-local cache, no persistent settings or host paths, and resolving/validating adapter compatibility during preflight before any source writes; use a fresh candidate after failure. The detailed SDK resolver and parser lifecycle are still to be specified. No implementation authorized.
+
+## Owner agreement: coordinator integration (2026-12-07)
+
+C# → Razor → Biome, shared existing lifecycle and identical Razor layout in format/normalize. Lazy invocation-local SDK discovery/host, one rediscovery on failure, before source mutation; no persistent settings initially. No new orchestration layer. Preserve existing standalone C#/Biome and Hygiene C#-only contracts. Exact selection/adoption, source eligibility, shared byte guard design and validation remain to be specified. No implementation authorized.
