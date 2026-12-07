@@ -202,6 +202,7 @@
     "exact fixture from external provisioning (a disposable scratch fixture was used instead)",
     "per-test durations for the Hygiene Unit selection (only per-project runner totals retained)"
   ],
+  "addendumFile": "docs/research/evidence/M0047/diagnostic-run-2.json",
   "limitations": [
     "Only one aggregate and one Hygiene Unit run were executed, per the contract.",
     "The isolated corrected test was executed twice (once uninstrumented, once with the temporary probe); both passed and both are disclosed.",

@@ -1,0 +1,137 @@
+{
+  "schema": "m0047-diagnostic-run-2-v1",
+  "purpose": "Extra diagnostic run requested after the first assessment: SDK-backed stage facts, build and discovery separation, process counts, and Hygiene Unit per-test durations.",
+  "headScope": "planning branch with the three byte-assertion corrections; the temporary canonicalizer probe was reverted before commit and was never committed",
+  "budget": {
+    "authorizedSeconds": 900,
+    "measuredCommandSeconds": "about 41 s of build and test execution in this run (test build 4.5, TargetPath 0.5, canonicalizer probe 31.1, plus helper commands); well within the budget",
+    "note": "The sandbox clock was not usable as a budget clock, so the figure is the sum of measured command times."
+  },
+  "buildAndDiscovery": {
+    "testProjectBuildWallSeconds": 4.5,
+    "testProjectBuildKind": "incremental, after the probe edit; the CLI was not rebuilt here",
+    "cliBuildWallSecondsFromFirstAssessment": 10,
+    "msbuildTargetPathEvaluationSeconds": 0.478,
+    "msbuildTargetPathValue": "tests/DotNetAiWorkbench.Autoformat.Tests/bin/Release/net11.0/DotNetAiWorkbench.Autoformat.Tests.dll",
+    "classOrMethodDiscoveryTimedHere": false,
+    "note": "The validation script's class-level discovery (--list-tests) was not timed; the aggregate runs without discovery."
+  },
+  "canonicalizerProbe": {
+    "test": "CanonicalizerTests.EngineCanonicalizesCompactFlowBoundariesInOnePass",
+    "command": "eng/autoformat/validate.ps1 -Class CanonicalizerTests -Method EngineCanonicalizesCompactFlowBoundariesInOnePass (temporary probe; reverted)",
+    "supervisorCapSeconds": 240,
+    "supervisorWallSeconds": 31.1,
+    "timedOut": false,
+    "runnerDurationSeconds": 24.486,
+    "result": "passed 1/1, failed 0, skipped 0",
+    "stageMsFromMethodStart": {
+      "policyInitializeAutoformatPolicy": 2357.9,
+      "explicitTestRestoreDotnetProcess": 542.3,
+      "normalizeFirstCoordinatorRun": 7673.1,
+      "normalizeSecondCoordinatorRun": 6982.0,
+      "formatCoordinatorRun": 5634.0,
+      "recordWriteAndComplete": 92.2,
+      "methodTotal": 23281.4
+    },
+    "coordinatorInvocationRecord": {
+      "elapsedMs": 23199.4,
+      "spanCount": 76,
+      "outcome": "complete",
+      "exitCode": 0,
+      "workloadCounters": { "selectedFiles": 3, "processStartAttempts": 18, "processStarts": 18, "processCompletions": 18 },
+      "maxConcurrentChildLaunches": 1,
+      "processLaunchesBySpan": {
+        "dotnet.restore": { "count": 3, "sumElapsedMs": 1581.7 },
+        "dotnet.format.sdk_combined": { "count": 2, "sumElapsedMs": 9745.8 },
+        "dotnet.format.sdk_whitespace": { "count": 1, "sumElapsedMs": 3465.3 },
+        "git.ls_files": { "count": 9, "sumElapsedMs": 499.1 },
+        "git.rev_parse": { "count": 3, "sumElapsedMs": 168.1 }
+      },
+      "spanSumsMs": {
+        "rewrite.normalize (2 invocations)": 14646.1,
+        "rewrite.format (1 invocation)": 5633.5,
+        "assignment (3 invocations, nested, not decomposed)": 4453.2,
+        "restore (3 invocations)": 1583.0,
+        "checkpoint (3)": 332.8,
+        "modernize (2)": 247.0,
+        "restoreVerify (3)": 179.7,
+        "phaseBoundary (3)": 162.7,
+        "finalPass (3)": 68.7
+      },
+      "resourceObservations": "per-child cpuMs measured for direct children (restore about 470 to 530 ms each; dotnet format about 400 to 500 ms each for the sdk spans); peak working set unavailable (counterUnavailable); host-level and process-tree counters unavailable"
+    },
+    "findingsMeasured": [
+      "The coordinator repeats the project restore inside each of its three invocations (three dotnet.restore spans) in addition to the explicit test restore: four restore processes in this test.",
+      "Process launches are 18 in total; restore, dotnet format, and git account for all of them.",
+      "Wall time in the isolated run (24.5 s) is about 4.5 times shorter than the same test's 109.1 s inside the Autoformat aggregate."
+    ],
+    "unmeasured": [
+      "Within-invocation split of the assignment span (4.45 s) between project acquisition and restore",
+      "The policy-initialize cost (2.36 s) is not in the invocation record, so it is not decomposed",
+      "Whether the aggregate contention is parallelism, host load, or warmth (hypothesis only)",
+      "The other three SDK-backed tests were not probed",
+      "Process-tree CPU and host load were unavailable in the instrumentation"
+    ],
+    "temporaryProbeDisposition": "reverted; CanonicalizerTests.cs restored to the committed content; not committed"
+  },
+  "hygieneUnit": {
+    "source": "TestResults/*.tunit-report.json written by eng/hygiene/validate.ps1 -Category Unit (local, not committed)",
+    "core": {
+      "project": "DotNetAiCodeHygiene.Core.Tests",
+      "uniqueTests": 108,
+      "rawEntries": 108,
+      "summary": "passed 108, failed 0, skipped 0",
+      "tunitTotalDurationSeconds": 61.082,
+      "runnerFinishedSecondsFromFirstRun": 64.0,
+      "top5Seconds": [ 54.754, 50.100, 48.314, 48.014, 47.703 ],
+      "top5Tests": [
+        "M0005EvidenceTests.M0024TargetTypedPreferenceUsesEffectiveNestedEditorConfigValue",
+        "M0005EvidenceTests.EC04UpdateRepairsProfileOwnedDriftWithoutOverwritingUserContent",
+        "LifecycleTests.DurableReviewHandoffEmbedsOnlyCurrentRelevantSourcesAndIsAtomic",
+        "M0005EvidenceTests.EC05NestedEditorConfigOverridesAndRootCutoffsAreEffective",
+        "M0005EvidenceTests.CurrentProfileRejectsRetiredRuleToggleWithoutMutationAndPreservesSemanticToggles"
+      ],
+      "classSumsSecondsOverlapping": {
+        "M0005EvidenceTests": 724.1,
+        "LifecycleTests": 345.7,
+        "GateScriptedTests": 152.5,
+        "RoslynModernizationAnalyzerTests": 115.3,
+        "M0025TestDocumentationRuleTests": 21.9
+      }
+    },
+    "cli": {
+      "project": "DotNetAiCodeHygiene.Cli.Tests",
+      "uniqueTests": 44,
+      "rawEntries": 44,
+      "summary": "passed 44, failed 0, skipped 0",
+      "tunitTotalDurationSeconds": 14.840,
+      "runnerFinishedSecondsFromFirstRun": 17.1,
+      "top5Seconds": [ 13.116, 12.649, 12.438, 12.018, 11.970 ],
+      "classSumsSecondsOverlapping": {
+        "CliWorkflowUnitTests": 99.4,
+        "CliCommandUnitTests": 10.4,
+        "CliFormatterRootUnitTests": 10.6
+      }
+    },
+    "advisoryTargetComparison": {
+      "source": "docs/milestones/M0036-hygiene-test-architecture.md advisory targets; objectives, not gates",
+      "unitTargetSeconds": 30,
+      "observation": "Core Unit project runner 61.1 s exceeds the advisory 30 s Unit target; CLI Unit project 14.8 s is under it. The category as a whole ran in about 76 s of runner time (92.2 s wall including builds). Interop, Gate, and routine targets were not measured here.",
+      "focusedTargetSeconds": 5,
+      "focusedObservation": "the corrected dominant native test ran 4.5 to 5.0 s isolated, at or just above the advisory 5 s focused target"
+    }
+  },
+  "aggregateWindow": {
+    "source": "per-test start and end times saved from the first aggregate extraction",
+    "firstStart": "20:02:55",
+    "lastEnd": "20:05:40",
+    "windowSeconds": 165,
+    "runnerSeconds": 168.1,
+    "note": "The raw aggregate TUnit JSON was overwritten by the canonicalizer probe run; the per-test extraction remains local"
+  },
+  "caveats": [
+    "This diagnostic ran one test, not the other three SDK-backed tests named in the contract.",
+    "Stage and process facts are from a single run on a warm machine; the aggregate contention remains a hypothesis.",
+    "The temporary probe was disposed of before commit; the committed code does not contain it."
+  ]
+}
