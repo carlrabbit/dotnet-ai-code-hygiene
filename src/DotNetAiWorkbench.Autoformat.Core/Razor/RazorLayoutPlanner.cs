@@ -710,7 +710,13 @@ internal sealed class RazorLayoutPlanner
         Protect(cursor, end);
     }
 
-    private IReadOnlyList<RazorEdit> Ordered()
+    private IReadOnlyList<RazorEdit> Ordered() => OrderEdits(edits, protectedSpans);
+
+    /// <summary>
+    /// Orders the planned edits and refuses any plan whose edits overlap each other or cross a protected span. Exposed for the layout tests,
+    /// which inject illegal plans; the planner itself always passes its own edits through this check.
+    /// </summary>
+    internal static IReadOnlyList<RazorEdit> OrderEdits(IReadOnlyList<RazorEdit> edits, IReadOnlyList<(int Start, int End)> protectedSpans)
     {
         List<RazorEdit> ordered = edits.OrderBy(edit => edit.Start).ThenBy(edit => edit.End).ToList();
         for (int i = 0; i + 1 < ordered.Count; i++)

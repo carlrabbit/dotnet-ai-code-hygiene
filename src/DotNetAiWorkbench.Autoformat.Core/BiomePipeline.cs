@@ -36,17 +36,11 @@ internal static class BiomePipeline
     /// Tracked regular entries only, from one `git ls-files -s -z` inventory: symbolic links, submodule gitlinks and other modes are never
     /// selected. Eligible candidates are sorted ordinally; case-colliding names that cannot be distinct Windows files are reported.
     /// </summary>
-    internal static BiomeInventory Inventory(ExecutionScope scope, string root)
+    internal static BiomeInventory Inventory(ExecutionScope scope, IReadOnlyList<string> tracked)
     {
-        string listing = AutoformatGit.Git(scope, root, "ls-files", "-s", "-z");
         var candidates = new List<string>();
-        foreach (string record in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (string relative in tracked)
         {
-            int tab = record.IndexOf('\t');
-            if (tab < 0) { continue; }
-            string mode = record[..record.IndexOf(' ')];
-            string relative = record[(tab + 1)..];
-            if (mode is not ("100644" or "100755")) { continue; }
             if (!BiomePolicy.HasSupportedExtension(relative) || BiomePolicy.IsExcluded(relative)) { continue; }
             candidates.Add(relative);
         }
