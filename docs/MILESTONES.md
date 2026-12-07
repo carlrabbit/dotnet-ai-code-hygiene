@@ -328,6 +328,15 @@ Standalone Autoformat integrates project-local Biome for frontend/document langu
 Primary milestone: `docs/milestones/M0042-biome-integration.md`.
 Planner-seeded ledger: `.execution/M0042-biome-integration.md`.
 
+## M0043 — Environment-independent Workbench setup and native trace attribution
+**State:** COMPLETE — accepted under owner-approved A1 (2026-12-07); PR #72 documentation closure
+**Mode:** AI-executed; ordinary independent PR review
+
+Eliminate recurring Workbench/AgentTrace environment setup, persist operator-local installation and command-capture settings, explicitly upgrade existing protocol-2 launchers in place, use native hook identities to distinguish concurrent sessions/actors in one sink, and expose focused/combined reports. Preserve history, hook registration, manual tracing and ordinary tool contracts; no project-management semantics, real operator migration or release qualification.
+
+Primary milestone: `docs/milestones/M0043-environment-independent-workbench.md`.
+Planner-seeded ledger: `.execution/M0043-environment-independent-workbench.md`.
+
 ## M0044 — Razor formatting foundation
 **State:** READY — owner decisions resolved; implementation pending on PR #73 (2026-12-07)
 **Mode:** AI-executed; ordinary independent PR review

@@ -4,12 +4,12 @@ using System.Text.RegularExpressions;
 namespace DotNetAiWorkbench.Launcher;
 
 /// <summary>
-/// Installation resolution for one launch (M0039). The installation root is the parent of the launcher's <c>bin</c> directory
-/// and must carry the protocol-2 ownership marker. <c>WORKBENCH_DEV</c> selects exactly one fixed channel pointer: unset, empty
-/// or <c>0</c> selects <c>active.json</c> (default); exactly <c>1</c> selects <c>dev.json</c> (development); any other value is
-/// an error. The selected deployment's manifest must name this product's apphost, which must exist inside that deployment
-/// without reparse redirection. There is no revision override and no fallback between channels. Nothing searches PATH, the
-/// repository or the source tree.
+/// Installation resolution for one launch (M0043). The installation root is the parent of the launcher's <c>bin</c> directory
+/// and must carry the protocol-3 ownership marker. Ordinary invocations select the default channel pointer <c>active.json</c>.
+/// A leading <c>--workbench-dev</c> argument (handled by <see cref="Program"/>) selects <c>dev.json</c> for that invocation only.
+/// No Workbench or AgentTrace environment variable is read, so stale inherited values cannot redirect a launch. The selected
+/// deployment's manifest must name this product's apphost, which must exist inside that deployment without reparse redirection.
+/// There is no revision override and no fallback between channels. Nothing searches PATH, the repository or the source tree.
 /// </summary>
 internal static partial class Installation
 {
@@ -20,8 +20,14 @@ internal static partial class Installation
     internal const string DeploymentsDirectoryName = "deployments";
     internal const string OwnerName = "DotNetAiWorkbench";
 
-    /// <summary>Installation protocol carried by the ownership marker. It is the launcher compatibility contract, not a manifest schema.</summary>
-    internal const int ProtocolVersion = 2;
+    /// <summary>
+    /// Installation protocol carried by the ownership marker. It is the launcher compatibility contract, not a manifest schema.
+    /// Protocol 3 launchers resolve the installation from their own location and read no Workbench environment variables.
+    /// </summary>
+    internal const int ProtocolVersion = 3;
+
+    /// <summary>The previous launcher protocol, which read WORKBENCH_HOME and WORKBENCH_DEV. It is refused here and upgraded only by the explicit deploy upgrade.</summary>
+    internal const int PreviousProtocolVersion = 2;
 
     /// <summary>Manifest and channel pointer schema.</summary>
     internal const int SchemaVersion = 1;
@@ -40,7 +46,8 @@ internal static partial class Installation
     [GeneratedRegex("^[0-9a-f]{40}-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$", RegexOptions.CultureInvariant)]
     internal static partial Regex DeploymentIdPattern();
 
-    internal static ProductLaunch Resolve(string? processPath, string? workbenchHome, string? workbenchDev)
+    /// <summary>Resolves the product apphost for one launch. <paramref name="development"/> is true only for an explicit <c>--workbench-dev</c> invocation.</summary>
+    internal static ProductLaunch Resolve(string? processPath, bool development)
     {
         string entryName = processPath is null ? "" : Path.GetFileNameWithoutExtension(processPath);
         if (processPath is null || !ProductKeys.TryGetValue(entryName, out string? product))
@@ -51,7 +58,7 @@ internal static partial class Installation
         string bin = Path.GetDirectoryName(processPath)!;
         if (!string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase))
         {
-            throw new LauncherException("the launcher is not in an installation bin directory; use the configured WORKBENCH_HOME\\bin launcher.");
+            throw new LauncherException("the launcher is not in an installation bin directory; start the installed launcher from the configured bin directory on PATH.");
         }
 
         string root = Path.GetDirectoryName(bin)!;
@@ -59,12 +66,7 @@ internal static partial class Installation
         RejectReparse(bin);
         RequireProtocol(Path.Combine(root, MarkerFileName));
 
-        if (!string.IsNullOrEmpty(workbenchHome) && !SameDirectory(workbenchHome, root))
-        {
-            throw new LauncherException("WORKBENCH_HOME does not name the installation that contains this launcher. Set it to the configured root or start the matching launcher; no fallback is used.");
-        }
-
-        (string channel, string pointerFileName) = SelectChannel(workbenchDev);
+        (string channel, string pointerFileName) = SelectChannel(development);
         string deploymentId = ReadPointer(root, pointerFileName, channel);
         string deploymentDirectory = Path.Combine(root, DeploymentsDirectoryName, deploymentId);
         string manifestPath = Path.Combine(deploymentDirectory, ManifestFileName);
@@ -78,33 +80,21 @@ internal static partial class Installation
         return new ProductLaunch(product!, deploymentId, channel, executable);
     }
 
-    /// <summary>The selector rule shared with the PowerShell module: unset, empty or 0 selects default; 1 selects development.</summary>
-    internal static (string Channel, string PointerFileName) SelectChannel(string? workbenchDev)
-    {
-        if (string.IsNullOrEmpty(workbenchDev) || workbenchDev == "0")
-        {
-            return ("default", DefaultPointerFileName);
-        }
+    /// <summary>Ordinary invocations select the default channel; only the explicit development selector selects the development channel.</summary>
+    internal static (string Channel, string PointerFileName) SelectChannel(bool development)
+        => development ? ("development", DevelopmentPointerFileName) : ("default", DefaultPointerFileName);
 
-        if (workbenchDev == "1")
-        {
-            return ("development", DevelopmentPointerFileName);
-        }
-
-        throw new LauncherException("WORKBENCH_DEV must be unset, empty or 0 for the default channel, or 1 for the development channel. No channel was selected; correct the value.");
-    }
-
-    private static string DeployHint(string channel) => channel == "development" ? " with eng/deploy.ps1 -Dev, or unset WORKBENCH_DEV to use the default" : " with eng/deploy.ps1";
+    private static string DeployHint(string channel) => channel == "development" ? " with eng/deploy.ps1 -Dev" : " with eng/deploy.ps1";
 
     /// <summary>
-    /// Protocol 2 is required. A protocol-1 installation is refused with a fresh-root migration instruction; nothing here or in
-    /// deployment modifies it.
+    /// Protocol 3 is required. Protocol 2 is refused with the explicit in-place upgrade instruction; protocol 1 and foreign or
+    /// malformed markers are refused with their own instructions. Nothing here modifies the installation.
     /// </summary>
     private static void RequireProtocol(string marker)
     {
         if (!File.Exists(marker))
         {
-            throw new LauncherException("the installation has no workbench ownership marker. Run eng/deploy.ps1 with WORKBENCH_HOME set to a fresh or configured root.");
+            throw new LauncherException("the installation has no workbench ownership marker. Run eng/deploy.ps1 with an installation root set by eng/setup.ps1 to a fresh or configured root.");
         }
 
         string? owner = null;
@@ -129,17 +119,22 @@ internal static partial class Installation
 
         if (owner != OwnerName)
         {
-            throw new LauncherException("the installation ownership marker is malformed or belongs to another tool. Correct WORKBENCH_HOME or use a fresh root.");
+            throw new LauncherException("the installation ownership marker is malformed or belongs to another tool. Correct the configured installation root or use a fresh root.");
+        }
+
+        if (protocol == PreviousProtocolVersion)
+        {
+            throw new LauncherException("this installation uses protocol 2 launchers, which read WORKBENCH_HOME and WORKBENCH_DEV. Run eng/deploy.ps1 -UpgradeLauncher from the clean committed checkout while no Workbench tool is running, then retry. Nothing was changed.");
         }
 
         if (protocol == 1)
         {
-            throw new LauncherException("this installation uses protocol 1 (revision-pinning launchers) and is not upgraded in place. Deploy from a clean committed checkout to a new absent or empty WORKBENCH_HOME, replace the bin directory in your user PATH and clear WORKBENCH_REVISION. Nothing was changed.");
+            throw new LauncherException("this installation uses protocol 1 (revision-pinning launchers) and is not upgraded in place. Deploy from a clean committed checkout to a new absent or empty installation root. Nothing was changed.");
         }
 
         if (protocol != ProtocolVersion)
         {
-            throw new LauncherException("the installation uses an unsupported protocol. Use a new absent or empty WORKBENCH_HOME; nothing was changed.");
+            throw new LauncherException("the installation uses an unsupported protocol. Use a new absent or empty installation root; nothing was changed.");
         }
     }
 
@@ -150,7 +145,7 @@ internal static partial class Installation
         if (!File.Exists(pointer))
         {
             throw new LauncherException(channel == "development"
-                ? "WORKBENCH_DEV=1 selects the development channel, but no development deployment exists. Run eng/deploy.ps1 -Dev from a clean committed workbench checkout, or unset WORKBENCH_DEV to use the default."
+                ? "--workbench-dev selects the development channel, but no development deployment exists. Run eng/deploy.ps1 -Dev from a clean committed workbench checkout, or run the command without --workbench-dev to use the default."
                 : "no default deployment is selected. Run eng/deploy.ps1 from a clean committed workbench checkout.");
         }
 
@@ -232,18 +227,6 @@ internal static partial class Installation
         return full;
     }
 
-    private static bool SameDirectory(string configured, string root)
-    {
-        if (!Path.IsPathFullyQualified(configured))
-        {
-            throw new LauncherException("WORKBENCH_HOME must be an absolute local path.");
-        }
-
-        string left = Path.GetFullPath(configured).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        string right = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-    }
-
     /// <summary>Rejects junctions, symbolic links and other reparse redirections in a managed installation path.</summary>
     private static void RejectReparse(string path)
     {
@@ -251,7 +234,7 @@ internal static partial class Installation
         FileAttributes attributes = File.GetAttributes(path);
         if ((attributes & FileAttributes.ReparsePoint) != 0)
         {
-            throw new LauncherException("an installation path is a junction or symbolic link. Use a plain local directory for WORKBENCH_HOME.");
+            throw new LauncherException("an installation path is a junction or symbolic link. Use a plain local directory for the installation root.");
         }
     }
 }
