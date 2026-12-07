@@ -36,3 +36,7 @@ Use the SDK selected by the consumer repository's dotnet CLI context (same root 
 ## Owner agreement: coordinator integration (2026-12-07)
 
 C# → Razor → Biome, shared existing lifecycle and identical Razor layout in format/normalize. Lazy invocation-local SDK discovery/host, one rediscovery on failure, before source mutation; no persistent settings initially. No new orchestration layer. Preserve existing standalone C#/Biome and Hygiene C#-only contracts. Exact selection/adoption, source eligibility, shared byte guard design and validation remain to be specified. No implementation authorized.
+
+## Owner decision: malformed Razor source (2026-12-07)
+
+Skip malformed Razor files unchanged with explicit file-specific notices; continue processing other eligible sources. Do not repair syntax or retry SDK discovery for input errors. Absence of parser diagnostics alone does not establish structural validity. Parser incompatibility or internal formatter failure is not malformed source. Selection/adoption details and exact eligibility/protection/reporting contracts remain to be finalized; no implementation authorized.
