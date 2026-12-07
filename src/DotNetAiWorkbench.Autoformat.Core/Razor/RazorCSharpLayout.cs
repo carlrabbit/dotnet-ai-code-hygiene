@@ -74,6 +74,28 @@ internal static class RazorCSharpLayout
         return result;
     }
 
+    /// <summary>
+    /// The formatted content of one explicit expression (the text between `@(` and `)`), or null when it cannot be formatted without changing
+    /// its tokens, its comments, or its structure. The expression is the initializer of a synthetic declaration; the wrapper never reaches the
+    /// source.
+    /// </summary>
+    internal static string? FormatExpression(string inner)
+    {
+        if (inner.Contains('\n') || inner.Contains('\r')) { return null; }
+        string wrapped = "class __RazorExpression { object __RazorValue = (" + inner + "); }";
+        (SyntaxNode? formatted, SyntaxTree? original) = FormatWrapped(wrapped);
+        if (formatted is null || original is null) { return null; }
+        if (!SameTokens(original.GetRoot(), formatted)) { return null; }
+        // The declaration's initializer must be the parenthesis of this wrapper itself, so a fragment such as `a) + (b` is never accepted.
+        if (formatted.DescendantNodes().OfType<EqualsValueClauseSyntax>().FirstOrDefault()?.Value is not ParenthesizedExpressionSyntax parenthesized) { return null; }
+        string full = formatted.ToFullString();
+        int start = parenthesized.OpenParenToken.Span.End;
+        int end = parenthesized.CloseParenToken.SpanStart;
+        string result = full[start..end].Trim();
+        if (result.Contains('\n') || result.Contains('\r')) { return null; }
+        return result;
+    }
+
     private static (SyntaxNode? Formatted, SyntaxTree? Original) FormatWrapped(string wrapped)
     {
         SyntaxTree original = CSharpSyntaxTree.ParseText(wrapped, new CSharpParseOptions(LanguageVersion.Latest));
@@ -120,7 +142,28 @@ internal static class RazorCSharpLayout
     {
         var before = original.DescendantTokens().Select(token => (token.Kind(), token.Text)).ToArray();
         var after = formatted.DescendantTokens().Select(token => (token.Kind(), token.Text)).ToArray();
-        return before.AsSpan().SequenceEqual(after.AsSpan());
+        if (!before.AsSpan().SequenceEqual(after.AsSpan())) { return false; }
+        // Comment trivia carries content that is not a token: its exact text, in order, must also be unchanged.
+        return Comments(original).SequenceEqual(Comments(formatted), StringComparer.Ordinal);
+    }
+
+    /// <summary>The text of every comment trivia in order (single-line, multi-line and documentation comments).</summary>
+    private static List<string> Comments(SyntaxNode root)
+    {
+        var comments = new List<string>();
+        foreach (SyntaxToken token in root.DescendantTokens(descendIntoTrivia: true))
+        {
+            foreach (SyntaxTrivia trivia in token.LeadingTrivia.Concat(token.TrailingTrivia))
+            {
+                if (trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) || trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+                    || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia))
+                {
+                    comments.Add(trivia.ToString());
+                }
+            }
+        }
+
+        return comments;
     }
 
     /// <summary>The lines of a formatted body between its braces, de-indented by the wrapper depth. Blank first and last fragment lines are dropped.</summary>

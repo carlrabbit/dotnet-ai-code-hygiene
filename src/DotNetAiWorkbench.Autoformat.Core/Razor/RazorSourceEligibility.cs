@@ -15,15 +15,19 @@ internal static class RazorSourceEligibility
     /// <summary>Null when the source is eligible for layout; otherwise the deterministic reason and position of the first problem.</summary>
     internal static RazorSkip? Classify(RazorDocument document)
     {
-        if (document.HasDiagnostics)
+        // Only error diagnostics make a source malformed; warnings are reported by the compiler but do not disqualify a safe file.
+        foreach (RazorDiagnostic diagnostic in document.Diagnostics)
         {
-            RazorDiagnostic first = document.Diagnostics[0];
-            return Locate(document, first.Start, $"malformed Razor source: {first.Message}");
+            if (diagnostic.IsError) { return Locate(document, diagnostic.Start, $"malformed Razor source: {diagnostic.Message}"); }
         }
 
+        // Only a missing required syntax token is malformed; harmless missing markers (empty literals, implicit terminators) are not.
         foreach (RazorNode node in document.Nodes)
         {
-            if (node.IsMissing) { return Locate(document, node.Start, $"malformed Razor source: missing {node.Kind} token"); }
+            if (node.IsMissing && RazorCompilerHost.RequiredTokenKinds.Contains(node.Kind))
+            {
+                return Locate(document, node.Start, $"malformed Razor source: missing {node.Kind} token");
+            }
         }
 
         foreach (RazorNode node in document.Nodes)

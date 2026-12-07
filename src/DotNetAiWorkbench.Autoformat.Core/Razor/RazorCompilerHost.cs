@@ -49,8 +49,12 @@ internal sealed class RazorNode(int index, string kind, int start, int width, bo
     public int End => Start + Width;
 }
 
-/// <summary>A source-level parser diagnostic: a span in the original text and the compiler's message.</summary>
-internal sealed record RazorDiagnostic(int Start, int Length, string Message);
+/// <summary>A source-level parser diagnostic: a span in the original text, the compiler's severity name and message.</summary>
+internal sealed record RazorDiagnostic(int Start, int Length, string Severity, string Message)
+{
+    /// <summary>True for an error diagnostic: the only diagnostic class that makes a source ineligible.</summary>
+    public bool IsError => Severity == "Error";
+}
 
 /// <summary>
 /// The immutable projection of one parsed component: the original text, the flat node list in source order (index 0 is the root), and
@@ -145,6 +149,12 @@ internal sealed class RazorCompilerHost : IDisposable
         return document;
     }
 
+    /// <summary>The kinds of a missing token that make the source ineligible (a required syntax token). Other missing markers are harmless.</summary>
+    internal static readonly HashSet<string> RequiredTokenKinds = new(StringComparer.Ordinal)
+    {
+        "LeftBrace", "RightBrace", "LeftParenthesis", "RightParenthesis", "OpenAngle", "CloseAngle", "Text", "DoubleQuote", "Equals", "Keyword", "Identifier",
+    };
+
     /// <summary>
     /// The independent contract of the adapter: root coverage, ordered and contained children, token spans whose text equals the original
     /// slice, and a concatenation of all positive-width tokens equal to the input. A violation is an adapter failure, not an ineligibility.
@@ -158,7 +168,7 @@ internal sealed class RazorCompilerHost : IDisposable
             throw new RazorAdapterException($"The root span [{root.Start},{root.End}) does not cover the {text.Length}-unit input.");
         }
 
-        var covered = new System.Text.StringBuilder(text.Length);
+        int cursor = 0;
         foreach (RazorNode node in document.Nodes)
         {
             if (node.Start < 0 || node.Width < 0 || node.End > text.Length)
@@ -179,13 +189,19 @@ internal sealed class RazorCompilerHost : IDisposable
             }
 
             if (!node.IsToken || node.IsMissing || node.Width == 0) { continue; }
-            // A positive-width token contributes exactly its source slice; the compiler's token text is compared to that slice on projection.
-            covered.Append(text, node.Start, node.Width);
+            // Positive-width tokens advance one contiguous cursor: each begins exactly where the previous one ended, so the coverage is proven
+            // by position rather than by comparing a concatenation that could repeat identical text.
+            if (node.Start != cursor)
+            {
+                throw new RazorAdapterException($"Token {node.Kind} begins at {node.Start} where {cursor} was expected; the token coverage is not contiguous.");
+            }
+
+            cursor = node.End;
         }
 
-        if (!covered.ToString().Equals(text, StringComparison.Ordinal))
+        if (cursor != text.Length)
         {
-            throw new RazorAdapterException("The non-missing token text does not concatenate to the original input.");
+            throw new RazorAdapterException($"The positive-width tokens cover [0,{cursor}) of the {text.Length}-unit input.");
         }
     }
 
@@ -243,9 +259,11 @@ internal sealed class RazorCompilerHost : IDisposable
             object span = Need(Read(diagnostic, "Span"), "Span");
             int start = (int)Need(Read(span, "AbsoluteIndex"), "AbsoluteIndex");
             int length = (int)Need(Read(span, "Length"), "Length");
+            // The severity is the compiler's own enumeration; an unreadable severity is an adapter failure, never a guessed classification.
+            string severity = Read(diagnostic, "Severity")?.ToString() ?? throw new RazorAdapterException("A parser diagnostic has no readable severity.");
             MethodInfo? getMessage = diagnostic.GetType().GetMethod("GetMessage", Type.EmptyTypes);
             string message = getMessage?.Invoke(diagnostic, null)?.ToString() ?? diagnostic.ToString() ?? string.Empty;
-            list.Add(new RazorDiagnostic(start, length, message));
+            list.Add(new RazorDiagnostic(start, length, severity, message));
         }
 
         return list;

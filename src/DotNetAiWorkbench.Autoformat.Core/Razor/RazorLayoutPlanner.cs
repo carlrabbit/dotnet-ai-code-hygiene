@@ -79,6 +79,14 @@ internal sealed class RazorLayoutPlanner
         List<RazorNode> core = items.Where(node => CoreWidth(node) > 0).OrderBy(CoreStart).ToList();
         if (core.Count == 0) { return; }
 
+        // A body whose only content is explicit expressions (no literal text, no other markup) takes internal expression layout only: the
+        // @( ) delimiters, the element adjacency and every text byte are unchanged.
+        if (!mixed && core.All(node => ExplicitOf(node) is not null))
+        {
+            foreach (RazorNode node in core) { ExplicitLayout(ExplicitOf(node)!); }
+            return;
+        }
+
         if (mixed || core.Any(node => Classify(node) == ItemKind.Inline))
         {
             var exceptions = new List<(int Start, int End)>();
@@ -118,13 +126,48 @@ internal sealed class RazorLayoutPlanner
         }
     }
 
-    /// <summary>Canonical whitespace between two structural siblings: a line break, a blank line around a directive group boundary, or a blank line that already existed.</summary>
-    private static string SiblingGap(string original, ItemKind previous, ItemKind next, string indent)
+    /// <summary>
+    /// Canonical whitespace between two structural siblings: a line break in the file's newline sequence, a blank line around a directive group
+    /// boundary, or a blank line that already existed.
+    /// </summary>
+    private string SiblingGap(string original, ItemKind previous, ItemKind next, string indent)
     {
         int breaks = original.Count(ch => ch == '\n');
         bool directiveBoundary = (previous == ItemKind.Directive) != (next == ItemKind.Directive);
         bool blank = directiveBoundary || breaks >= 2;
-        return (blank ? "\n\n" : "\n") + indent;
+        return (blank ? newline + newline : newline) + indent;
+    }
+
+    /// <summary>The explicit expression of an item (`@( ... )`), or null when the item is anything else.</summary>
+    private RazorNode? ExplicitOf(RazorNode node)
+    {
+        if (node.Kind == "CSharpExplicitExpression") { return node; }
+        if (node.Kind != "CSharpCodeBlock" || node.Children.Count != 1) { return null; }
+        RazorNode child = document.Nodes[node.Children[0]];
+        return child.Kind == "CSharpExplicitExpression" ? child : null;
+    }
+
+    /// <summary>
+    /// Internal layout of one explicit expression: the expression between its parentheses is formatted by Roslyn when that is proven
+    /// token-preserving; the delimiters and all surrounding bytes stay unchanged. An unsafe expression is left unchanged with a notice.
+    /// </summary>
+    private void ExplicitLayout(RazorNode explicitNode)
+    {
+        List<RazorNode> leaves = Leaves(explicitNode);
+        RazorNode? open = leaves.FirstOrDefault(token => token.Kind == "LeftParenthesis");
+        RazorNode? close = leaves.LastOrDefault(token => token.Kind == "RightParenthesis");
+        if (open is null || close is null || close.Start <= open.End) { return; }
+        string inner = text[open.End..close.Start];
+        if (inner.All(IsWhitespace)) { return; }
+        string? formatted = RazorCSharpLayout.FormatExpression(inner);
+        if (formatted is null)
+        {
+            Protect(open.Start, close.End);
+            Notice(open.Start, "explicit expression kept unchanged: it contains a multi-line literal or comment, or it cannot be formatted without changing its tokens");
+            return;
+        }
+
+        Replace(open.End, close.Start, formatted, "csharp");
     }
 
     private void Element(RazorNode element, int depth)
@@ -185,20 +228,26 @@ internal sealed class RazorLayoutPlanner
         RazorNode? nameToken = ChildOfKind(startTag, "Text");
         if (nameToken is null) { return; }
         bool selfClosing = ChildOfKind(startTag, "ForwardSlash") is not null;
-        var attributes = new List<string>();
+        RazorNode? closingToken = ChildOfKind(startTag, selfClosing ? "ForwardSlash" : "CloseAngle");
+        if (closingToken is null) { return; }
+
+        var attributes = new List<(int Start, int End)>();
         foreach (RazorNode child in ChildNodes(startTag))
         {
             switch (child.Kind)
             {
                 case "OpenAngle":
                 case "Text":
-                case "MarkupMiscAttributeContent":
                 case "ForwardSlash":
                 case "CloseAngle":
                     break;
+                case "MarkupMiscAttributeContent":
+                    // Miscellaneous tag content is layout only when it is whitespace; any other bytes make the whole tag opaque.
+                    if (!text[child.Start..child.End].All(IsWhitespace)) { Protect(startTag.Start, startTag.End); return; }
+                    break;
                 case "MarkupAttributeBlock":
                 case "MarkupMinimizedAttributeBlock":
-                    attributes.Add(AttributeText(child));
+                    attributes.Add(AttributeCore(child));
                     break;
                 default:
                     // An unknown tag construct (a tag helper or an unexpected token) is opaque: the whole tag stays unchanged.
@@ -207,30 +256,88 @@ internal sealed class RazorLayoutPlanner
             }
         }
 
-        if (attributes.Any(attribute => attribute.Contains('\n') || attribute.Contains('\r')))
+        if (attributes.Any(attribute => text[attribute.Start..attribute.End].Contains('\n') || text[attribute.Start..attribute.End].Contains('\r')))
         {
             // A multi-line attribute value is opaque: its bytes and the separators around it stay unchanged.
             Protect(nameToken.End, startTag.End);
             return;
         }
 
-        string closing = selfClosing ? " />" : ">";
-        string single = string.Concat(attributes.Select(attribute => " " + attribute)) + closing;
-        int tagColumn = mixed ? ColumnOf(startTag.Start) : depth * IndentWidth;
-        int nameLength = nameToken.End - nameToken.Start;
-        int width = tagColumn + 1 + nameLength + single.Length;
-        string replacement;
-        if (attributes.Count == 0 || (attributes.Count <= 2 && width <= MaxColumns))
+        // The separators are the gaps between the name, the attributes and the closing delimiter. Each gap must be pure whitespace; any other
+        // bytes in a gap make the tag opaque rather than guessed.
+        var gaps = new List<(int Start, int End)>();
+        int previous = nameToken.End;
+        foreach ((int start, int end) in attributes)
         {
-            replacement = single;
-        }
-        else
-        {
-            string attributeIndent = new(' ', mixed ? tagColumn + IndentWidth : (depth + 1) * IndentWidth);
-            replacement = string.Concat(attributes.Select(attribute => newline + attributeIndent + attribute)) + closing;
+            gaps.Add((previous, start));
+            previous = end;
         }
 
-        Replace(nameToken.End, startTag.End, replacement, "tag");
+        gaps.Add((previous, closingToken.Start));
+        if (gaps.Any(gap => !text[gap.Start..gap.End].All(IsWhitespace)))
+        {
+            Protect(nameToken.End, startTag.End);
+            return;
+        }
+
+        int tagColumn = mixed ? ColumnOf(startTag.Start) : depth * IndentWidth;
+        int nameLength = nameToken.End - nameToken.Start;
+        int singleWidth = tagColumn + 1 + nameLength + attributes.Sum(attribute => 1 + (attribute.End - attribute.Start)) + (selfClosing ? 3 : 1);
+        bool singleLine = attributes.Count == 0 || (attributes.Count <= 2 && singleWidth <= MaxColumns);
+        string attributeIndent = new(' ', mixed ? tagColumn + IndentWidth : (depth + 1) * IndentWidth);
+        string closingGap = selfClosing ? " " : string.Empty;
+        for (int i = 0; i < gaps.Count; i++)
+        {
+            bool last = i == gaps.Count - 1;
+            string replacement = last ? closingGap : singleLine ? " " : newline + attributeIndent;
+            Replace(gaps[i].Start, gaps[i].End, replacement, "tag");
+        }
+
+        // Whitespace on either side of an attribute's equals sign is tag syntax, proven by its syntax-only ancestry; value bytes are never touched.
+        RazorNode[] leaves = Leaves(startTag).ToArray();
+        for (int i = 0; i < leaves.Length; i++)
+        {
+            if (leaves[i].Kind != "Whitespace" || leaves[i].Width == 0 || !IsSyntaxLeaf(leaves[i], startTag)) { continue; }
+            RazorNode? before = PreviousNonWhitespace(leaves, i);
+            RazorNode? after = NextNonWhitespace(leaves, i);
+            if (before?.Kind == "Equals" || after?.Kind == "Equals") { Replace(leaves[i].Start, leaves[i].End, string.Empty, "tag"); }
+        }
+    }
+
+    /// <summary>The core extent of an attribute: from its first to its last non-whitespace leaf (the separator before it is a gap).</summary>
+    private (int Start, int End) AttributeCore(RazorNode attribute)
+    {
+        RazorNode[] leaves = Leaves(attribute).Where(token => token.Width > 0 && token.Kind is not ("Whitespace" or "NewLine")).ToArray();
+        if (leaves.Length == 0) { return (attribute.Start, attribute.End); }
+        return (leaves[0].Start, leaves[^1].End);
+    }
+
+    /// <summary>A leaf is tag syntax when no ancestor below its tag is a value, an expression or another Razor construct.</summary>
+    private bool IsSyntaxLeaf(RazorNode leaf, RazorNode startTag)
+    {
+        for (int parent = leaf.Parent; parent >= 0 && parent != startTag.Index; parent = document.Nodes[parent].Parent)
+        {
+            string kind = document.Nodes[parent].Kind;
+            if (kind is "GenericBlock" || kind.StartsWith("MarkupLiteralAttributeValue", StringComparison.Ordinal) || kind.StartsWith("MarkupDynamicAttributeValue", StringComparison.Ordinal)
+                || kind.StartsWith("CSharp", StringComparison.Ordinal) || kind.StartsWith("Razor", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static RazorNode? PreviousNonWhitespace(RazorNode[] leaves, int index)
+    {
+        for (int i = index - 1; i >= 0; i--) { if (leaves[i].Kind is not ("Whitespace" or "NewLine") && leaves[i].Width > 0) { return leaves[i]; } }
+        return null;
+    }
+
+    private static RazorNode? NextNonWhitespace(RazorNode[] leaves, int index)
+    {
+        for (int i = index + 1; i < leaves.Length; i++) { if (leaves[i].Kind is not ("Whitespace" or "NewLine") && leaves[i].Width > 0) { return leaves[i]; } }
+        return null;
     }
 
     /// <summary>An end tag has no internal whitespace before its closing angle; that separator is removed.</summary>
@@ -248,18 +355,15 @@ internal sealed class RazorLayoutPlanner
     /// <summary>Directive separator canonicalization: a single space between a directive name and its argument, where both are tokens of the directive.</summary>
     private void Directive(RazorNode directive)
     {
+        // Only the separator immediately after the directive name is canonicalized; spacing inside the directive body is never rewritten.
         List<RazorNode> leaves = Leaves(directive);
-        RazorNode? previous = null;
-        for (int i = 0; i < leaves.Count; i++)
+        int name = leaves.FindIndex(token => token.Kind is "Keyword" or "Identifier");
+        if (name < 0 || name + 2 >= leaves.Count) { return; }
+        RazorNode separator = leaves[name + 1];
+        RazorNode argument = leaves[name + 2];
+        if (separator.Kind == "Whitespace" && separator.Width > 0 && IsSpacesOnly(separator) && argument.Kind is not ("Whitespace" or "NewLine"))
         {
-            RazorNode token = leaves[i];
-            if (token.Kind == "Whitespace" && previous is not null && previous.Kind is "Keyword" or "Identifier" && token.Width > 0 && IsSpacesOnly(token)
-                && i + 1 < leaves.Count && leaves[i + 1].Kind is not ("Whitespace" or "NewLine"))
-            {
-                Replace(token.Start, token.End, " ", "directive");
-            }
-
-            if (token.Kind is not ("Whitespace" or "NewLine")) { previous = token; }
+            Replace(separator.Start, separator.End, " ", "directive");
         }
     }
 
@@ -521,13 +625,6 @@ internal sealed class RazorLayoutPlanner
     {
         RazorNode? name = Leaves(directive).FirstOrDefault(token => token.Kind is "Identifier" or "Keyword");
         return name is null ? string.Empty : TokenText(name);
-    }
-
-    private string AttributeText(RazorNode attribute)
-    {
-        int start = attribute.Start;
-        while (start < attribute.End && IsWhitespace(text[start])) { start++; }
-        return text[start..attribute.End];
     }
 
     private string ElementName(RazorNode startTag)
