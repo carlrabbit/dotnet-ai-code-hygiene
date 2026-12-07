@@ -177,12 +177,39 @@ public sealed class RazorFormattingTests
     }
 
     [Test]
-    public async Task MultiLineRawStringInsideCodeIsAParserErrorAndTheFileIsSkipped()
+    public async Task ModernRoslynTokenizerIsEffectiveOnTheRealSdkHost()
     {
-        // The documented limitation: the SDK parser (UseRoslynTokenizer=false) reports a multi-line raw string in a code block as unterminated.
-        RazorLayoutPlan plan = RazorTestSupport.Plan("@code {\n    private string A = \"\"\"\n<FakeTag /> \n\"\"\";\n}\n<div><span>x</span></div>\n");
+        await Assert.That(RazorTestSupport.Host.EffectiveRoslynTokenizer).IsTrue();
+    }
+
+    [Test]
+    public async Task MultiLineRawStringInsideCodeIsEligibleWithItsLiteralKeptAndTheSiblingFormatted()
+    {
+        // A6: the same input that the former tokenizer-false configuration reported as unterminated now parses with no diagnostics.
+        const string input = "@code {\n    private string A = \"\"\"\n<FakeTag /> \n\"\"\";\n}\n<div><span>x</span></div>\n";
+        await Assert.That(RazorTestSupport.Host.Parse(input, "Probe.razor").HasDiagnostics).IsFalse();
+        RazorLayoutPlan plan = RazorTestSupport.Plan(input);
+        await Assert.That(plan.Skip).IsNull();
+        await Assert.That(plan.Proposed.Contains("\"\"\"\n<FakeTag /> \n\"\"\";", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(plan.Proposed.Contains("<div>\n    <span>x</span>\n</div>\n", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task InactiveConditionalBranchWithFakeMarkupIsProtectedAndTheSectionFormats()
+    {
+        const string conditional = "#if false\n    <FakeTag  X=\"a  b\"/>\n#else\n    private int Count;\n#endif";
+        RazorLayoutPlan plan = RazorTestSupport.Plan("@code {\n" + conditional + "\n}\n<section><A/><B/></section>\n");
+        await Assert.That(plan.Skip).IsNull();
+        await Assert.That(plan.Proposed.Contains(conditional, StringComparison.Ordinal)).IsTrue();
+        await Assert.That(plan.Proposed.Contains("<section>\n    <A />\n    <B />\n</section>\n", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task MisplacedPreprocessorDirectiveAwayFromLineStartIsSkippedWithItsPosition()
+    {
+        // A non-leading #if is a real parser error on the modern host: the file is skipped, not repaired.
+        RazorLayoutPlan plan = RazorTestSupport.Plan("@code {\n    private int A; #if DEBUG\n    private int B;\n#endif\n}\n<div><span>x</span></div>\n");
         await Assert.That(plan.Skip).IsNotNull();
-        await Assert.That(plan.Skip!.Reason.Contains("Unterminated string literal", StringComparison.Ordinal)).IsTrue();
     }
 
     [Test]

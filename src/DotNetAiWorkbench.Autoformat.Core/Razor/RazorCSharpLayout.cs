@@ -103,6 +103,9 @@ internal static class RazorCSharpLayout
         if (original.GetDiagnostics().Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)) { return (null, null); }
         // A multi-line literal or block comment has content whose continuation lines must not be re-indented: the fragment stays unchanged.
         if (HasMultiLineLiteralOrComment(original.GetRoot())) { return (null, null); }
+        // A preprocessor directive (#if, #else, #endif and the rest) makes the layout depend on symbols and on branch text that may be inactive.
+        // Parser-owned directive trivia is detected here, so no raw-text search is involved; the region stays byte-for-byte unchanged (A6).
+        if (original.GetRoot().DescendantTrivia(descendIntoTrivia: true).Any(trivia => trivia.IsDirective)) { return (null, null); }
         using var workspace = new AdhocWorkspace();
         // Allman placement for every brace context, so Roslyn's whitespace layout matches the Razor contract.
         OptionSet options = workspace.Options

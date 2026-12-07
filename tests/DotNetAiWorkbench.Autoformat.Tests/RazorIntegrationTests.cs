@@ -152,6 +152,22 @@ public sealed class RazorIntegrationTests
     }
 
     [Test]
+    public async Task DirectiveTextInsideACommentOrCSharpStringNeverBlocksTheRun()
+    {
+        // A6: the policy reads parser-owned directive nodes only; directive text inside a Razor comment or a C# string is not a directive.
+        const string source = "@* @preservewhitespace true *@\n@code {\n    private string S = \"@preservewhitespace true\";\n}\n<div><A/></div>\n";
+        string root = Fixture(false, ("src/Widget.razor", source));
+        try
+        {
+            RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["src/Widget.razor"], noRestore: true, ExecutionInvocation.Disabled.Root,
+                null, LifecycleTestSupport.RecordingSdk([]));
+            await Assert.That(result.ExecutedPhases.Contains("razor-layout")).IsTrue();
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src/Widget.razor"))).Contains("<div>\n    <A />\n</div>\n");
+        }
+        finally { LifecycleTestSupport.DeleteTree(root); }
+    }
+
+    [Test]
     public async Task OverriddenFalseDirectiveInAnUnselectedAncestorDoesNotBlock()
     {
         string root = Fixture(false, ("src/_Imports.razor", "@preservewhitespace false\n"), ("src/Widget.razor", "<div><A/></div>\n"));

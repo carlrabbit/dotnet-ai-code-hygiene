@@ -108,6 +108,9 @@ internal sealed class RazorCompilerHost : IDisposable
     /// <summary>The Roslyn compiler identity that the SDK's compiler loaded in this context (for example 5.12.0.0), set by the sentinel.</summary>
     public string? RoslynIdentity { get; private set; }
 
+    /// <summary>The effective UseRoslynTokenizer value of the host's component parser options (test assertion fact, read-only).</summary>
+    internal bool EffectiveRoslynTokenizer => Read(parserOptions, "UseRoslynTokenizer") is true;
+
     /// <summary>Creates one isolated host for a selected SDK and runs the initialization sentinel; a failure disposes the candidate.</summary>
     public static RazorCompilerHost Create(RazorSdkIdentity identity, string root)
     {
@@ -211,7 +214,18 @@ internal sealed class RazorCompilerHost : IDisposable
     /// </summary>
     private void Initialize()
     {
-        const string sentinel = "@using System.Collections.Generic\n<div class=\"a\"><Child Value=\"x\" /></div>\n@if (Ready) {\n    <span>@Name</span>\n}\n";
+        // The multi-line raw literal inside @code is the modern-tokenizer probe: it must parse with no diagnostics under the effective options.
+        const string sentinel = "@using System.Collections.Generic\n@code {\n    private string Raw = \"\"\"\n<Fake />\n\"\"\";\n}\n<div class=\"a\"><Child Value=\"x\" /></div>\n@if (Ready) {\n    <span>@Name</span>\n}\n";
+        if (Read(parserOptions, "UseRoslynTokenizer") is not true)
+        {
+            throw new RazorAdapterException("The component parser options do not have the modern Roslyn tokenizer effective.");
+        }
+
+        if (Read(parserOptions, "ParseLeadingDirectives") is not false)
+        {
+            throw new RazorAdapterException("The component parser options must not parse leading directives.");
+        }
+
         RazorDocument document = Parse(sentinel, "Sentinel.razor");
         if (document.HasDiagnostics) { throw new RazorAdapterException("The sentinel component produced parser diagnostics."); }
         var kinds = new HashSet<string>(document.Nodes.Select(node => node.Kind), StringComparer.Ordinal);
@@ -248,7 +262,59 @@ internal sealed class RazorCompilerHost : IDisposable
         MethodInfo compute = engineType.GetMethod("ComputeParserOptions", AnyInstanceOrStatic)
             ?? throw new RazorAdapterException("RazorProjectEngine.ComputeParserOptions is not available.");
         object component = Enum.Parse(fileKindType, "Component");
-        return compute.Invoke(engine, [component, null])!;
+        return WithModernTokenizer(compute.Invoke(engine, [component, null])!);
+    }
+
+    /// <summary>
+    /// Enables the modern Roslyn C# tokenizer through the selected SDK's immutable WithFlags API. Only useRoslynTokenizer is supplied: every
+    /// other optional flag stays empty, so the engine's directives, file kind, existing flags and C# parse options are preserved. Bound once per
+    /// host by reflection on the SDK's own signature; the effective value is verified before the host is used.
+    /// </summary>
+    private static object WithModernTokenizer(object options)
+    {
+        MethodInfo withFlags = options.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .SingleOrDefault(method => method.Name == "WithFlags")
+            ?? throw new RazorAdapterException("RazorParserOptions.WithFlags is not available in the selected SDK.");
+        ParameterInfo[] parameters = withFlags.GetParameters();
+        var arguments = new object?[parameters.Length];
+        bool requested = false;
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            Type type = parameters[i].ParameterType;
+            if (!type.IsGenericType || type.GetGenericTypeDefinition().Name != "Optional`1")
+            {
+                throw new RazorAdapterException($"RazorParserOptions.WithFlags parameter '{parameters[i].Name}' is not an optional flag in the selected SDK.");
+            }
+
+            if (parameters[i].Name == "useRoslynTokenizer")
+            {
+                arguments[i] = OptionalBool(type, true);
+                requested = true;
+            }
+            else
+            {
+                arguments[i] = Activator.CreateInstance(type);
+            }
+        }
+
+        if (!requested) { throw new RazorAdapterException("The selected SDK's WithFlags has no useRoslynTokenizer parameter."); }
+        object result = withFlags.Invoke(options, arguments) ?? throw new RazorAdapterException("WithFlags returned no options.");
+        if (result.GetType().GetProperty("UseRoslynTokenizer", BindingFlags.Public | BindingFlags.Instance)?.GetValue(result) is not true)
+        {
+            throw new RazorAdapterException("The selected SDK did not enable the modern Roslyn tokenizer on the component parser options.");
+        }
+
+        return result;
+    }
+
+    /// <summary>Creates the SDK's Optional&lt;bool&gt; holding the value, through its constructor or its implicit conversion.</summary>
+    private static object OptionalBool(Type optionalType, bool value)
+    {
+        ConstructorInfo? constructor = optionalType.GetConstructor([typeof(bool)]);
+        if (constructor is not null) { return constructor.Invoke([value]); }
+        MethodInfo? conversion = optionalType.GetMethod("op_Implicit", BindingFlags.Public | BindingFlags.Static, [typeof(bool)]);
+        return conversion?.Invoke(null, [value])
+            ?? throw new RazorAdapterException($"The selected SDK's {optionalType.Name} cannot hold a boolean value.");
     }
 
     private IReadOnlyList<RazorDiagnostic> ReadDiagnostics(object tree)

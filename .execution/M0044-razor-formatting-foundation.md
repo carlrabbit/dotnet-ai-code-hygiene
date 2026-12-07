@@ -3,7 +3,7 @@
 **Milestone:** docs/milestones/M0044-razor-formatting-foundation.md
 **Updated:** 2026-12-07 (A6 planner amendment; executor to reconcile actual statuses)
 
-**Current status: A6 tokenizer correction pending.** A5 accepted; owner approved modern tokenizer before merge. Prior evidence is historical and does not establish modern-tokenizer correctness.
+**Current status: A6 complete.** The modern Roslyn tokenizer is enabled and verified on the real SDK host; all seven obligation IDs are done. Earlier evidence is historical; the A6 section records the current results.
 
 **Owner decision (A6):** explicitly enable Roslyn tokenizer, preserve project-free parser architecture and regressions; no legacy fallback. Planner reconciles documentation.
 
@@ -114,3 +114,28 @@ No product code changed in A5, so the prior A4 full aggregate (209 passed, 3 nat
 ## A6 — Owner-approved modern tokenizer correction (2026-12-07)
 
 A5 accepted at `2fd084d3869cf7f5c8684a2279518ea8781ab447`. Microsoft SDK targets for net10/net11 default Roslyn tokenizer on; direct component parser options do not reproduce the MSBuild feature. Earlier executor probe e2d0569c8286ad5452073b196caf93f54ecc86e0 established zero parser diagnostics on the failing sample when enabled, not formatter correctness. A6 explicitly supersedes earlier legacy-configuration restriction; no fallback, project evaluation or new feature family. AC-02/03/04/05/DOC-01 reopened; AC-01/06 retain accepted design and evidence, regression verification required per A6. All seven IDs unchanged. Planner-reconciled product docs state target pending runtime verification. Run actual focused Razor/CLI tests and one Autoformat aggregate; confirm actual flag/SDK/identities and source preservation. No runtime execution by planner. Role remains milestone-local.
+
+## A6 — Executor completion (2026-12-07)
+
+**Implementation:** `RazorCompilerHost.WithModernTokenizer` binds the SDK's immutable `RazorParserOptions.WithFlags` by reflection on the selected SDK's signature (eleven `Optional<bool>` parameters). Only `useRoslynTokenizer` is set to true; every other optional flag is the empty value, so directives, file kind, existing flags and C# parse options are preserved. The effective value is verified in the initialization sentinel, together with `ParseLeadingDirectives` = false. The sentinel now includes a multi-line raw literal inside `@code` and must parse with no diagnostics. A narrow read-only fact `RazorCompilerHost.EffectiveRoslynTokenizer` is exposed for tests. No legacy fallback, project loading or TFM inspection was added.
+
+**Preprocessor protection:** the first run of the inactive-branch fixture showed a real defect. The C# layout re-indented `#if`/`#else`/`#endif` lines inside a member block. `RazorCSharpLayout.FormatWrapped` now treats parser-owned directive trivia (detected from Roslyn trivia, not a raw text search) as unsafe, so the region stays byte-for-byte unchanged with the existing notice. The section sibling still formats.
+
+**Tests and results (final code):**
+- `RazorFormattingTests`: 50 passed, 0 failed. Includes the effective-tokenizer assertion, the positive multi-line raw-string test on the same input as the former limitation test, the inactive-conditional protection fixture, and the misplaced non-leading `#if` skip.
+- `RazorIntegrationTests`: 22 passed, 0 failed. Adds a test that directive text inside a Razor comment or C# string does not block the run.
+- `RazorCliContractTests`: 2 passed, 0 failed, with the A5 JSON and metrics assertions unchanged.
+- Full `eng/autoformat/validate.ps1` aggregate, one run after the adapter change: 216 total, 213 passed, 0 failed, 3 skipped (native Biome fixture absent).
+- `eng/validate-readme.ps1`: run for the planner-reconciled documentation (see below).
+- Hygiene Unit not rerun: the change is confined to the Razor adapter and layout (`RazorCompilerHost`, `RazorCSharpLayout`), with no shared coordinator or C# delegation change.
+
+**Identities observed:** SDK 11.0.100; SDK Razor compiler `Microsoft.CodeAnalysis.Razor.Compiler` 11.1.0.0; Roslyn `Microsoft.CodeAnalysis.CSharp` 5.12.0.0 loaded from the selected SDK in the isolated context; effective `UseRoslynTokenizer` = true; `ParseLeadingDirectives` = false.
+
+**Documentation accuracy:** the planner's design statements match the delivered behaviour. Three corrections were made: the "A6 runtime verification is pending" qualifiers are removed now that the aggregate passed (README, ARCHITECTURE, PROJECT-GUIDANCE), and the unverified claim that the flag matches the "modern .NET 10/11 target defaults" is removed from README and PROJECT-GUIDANCE, because this pass did not verify SDK target defaults.
+
+**Deviations and limitations:**
+- The directive guard is a conservative behaviour change: a C# member or statement block containing a preprocessor directive is now left unchanged with a notice, where previously its directive lines could be re-indented. This is the protection A6 requires.
+- Whether the modern tokenizer changes other parse results for inputs outside these fixtures is not established beyond the existing oracles and the aggregate.
+- Native Biome interop remains skipped without `AUTOFORMAT_BIOME_FIXTURE`.
+
+No merge. No release authorization.
