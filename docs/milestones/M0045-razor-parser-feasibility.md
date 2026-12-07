@@ -1,7 +1,7 @@
 # Milestone — Razor parser feasibility experiment
 
 **ID:** M0045-razor-parser-feasibility
-**State:** complete — investigation executed on PR #74; positive component-mode and fidelity evidence, coexistence only through an isolated load context, distribution and licensing open. No production implementation.
+**State:** complete — investigation executed on PR #74; positive component-mode and fidelity evidence, coexistence demonstrated through an isolated load context, distribution and licensing open. No production implementation.
 **Type:** investigation
 **Baseline:** main `461331de45b454dff2c0fd33fdd6ccb7234fd045` (M0042 merged), Guide 1.2.0. M0043 / PR #72 and M0044 / PR #73 are independent branches; do not merge, implement or modify either. The owner excluded extraction from M0044 and requested this experiment. M0044's parser choice remains planning-owned.
 
@@ -102,7 +102,9 @@ Executed on `planning/M0045-razor-parser-feasibility` from accepted planning rev
 
 - **AC-01 — met.** The SDK-shipped compiler is `Microsoft.CodeAnalysis.Razor.Compiler` 11.1.0.0 under `Sdks\Microsoft.NET.Sdk.Razor\source-generators` of SDK 11.0.100, with exact hashes and a dependency closure recorded. Acquisition route: the installed SDK. Details: [research note](../research/M0045-razor-parser-feasibility.md).
 - **AC-02 — met on the fixtures.** Component-mode parsing runs through the compiler's configured engine (public `RazorProjectEngine.Create` plus private `ComputeParserOptions`). Full-fidelity traversal gives exact UTF-16 coverage, hierarchy, comment and code boundaries, the surrogate pair, and LF/CRLF round-trip. Malformed-input and determinism checks pass. Retained probe: 42 of 42 assertions passed. Reflection over internal and private members is required.
-- **AC-03 — met with a constraint.** The Workbench's `Microsoft.CodeAnalysis*` 5.0.0 graph coexists with the SDK compiler's Roslyn 5.12.0.0 only through an isolated `AssemblyLoadContext`. Loading the compiler into the default context fails reproducibly with `FileNotFoundException` for `Microsoft.CodeAnalysis` 5.12.0.0. Workbench coexistence run: 45 of 45. Packaging and redistribution licensing remain open; no production dependency was changed.
+- **AC-03 — met with a constraint.** The Workbench's `Microsoft.CodeAnalysis*` 5.0.0 graph coexisted with the SDK compiler's Roslyn 5.12.0.0 in the tested isolated `AssemblyLoadContext`. Loading the compiler into the default context fails reproducibly with `FileNotFoundException` for `Microsoft.CodeAnalysis` 5.12.0.0. Workbench coexistence run: 45 of 45. Packaging and redistribution licensing remain open; no production dependency was changed.
 - **DOC-01 — met.** Probe source, project, fixtures and a redacted reproduction runner are in `docs/research/experiments/M0045/`; findings and an M0044 recommendation are in `docs/research/M0045-razor-parser-feasibility.md`; the ledger and milestone index are updated.
 
 Limitations and open items are listed in the research note: one SDK version on Windows, reflection against non-public members, `UseRoslynTokenizer` disabled, no MSBuild workspace exercised, and no license basis for redistributing the compiler or Roslyn 5.12 assets. The planner should reconcile the M0043/M0044 index entries on integration, as the milestone states.
+
+Planner review and owner acceptance (2026-12-07): accepted all four obligations; normalized ledger statuses and clarified the limits of the isolation finding. No independent execution by planner, no production implementation, no release qualification. No further experiment required for this investigation. M0044 selects the production architecture.
