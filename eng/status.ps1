@@ -7,7 +7,9 @@ Read-only report of the local workbench installation: root, protocol, both chann
 Reports the installation root and where it came from, the ownership protocol, the default and development deployments, the
 entrypoints that PATH would resolve, and any obsolete Workbench environment variables that are set (they are never read). It
 changes nothing and removes nothing. It exits nonzero when the root is unconfigured, a present channel is invalid, an entrypoint
-is missing or shadowed, the installation needs the protocol-2 upgrade, or an obsolete variable is set.
+is missing or shadowed, the installation needs the protocol-2 upgrade, or the ownership marker or a channel is invalid. Obsolete
+Workbench environment variables that remain set are reported as informational only: protocol 3 ignores them, so they never change
+the exit code, and their values are never printed.
 #>
 [CmdletBinding()]
 param(
@@ -19,7 +21,7 @@ $ErrorActionPreference = 'Stop'
 
 if ($Help) {
     Write-Output 'Usage: .\eng\status.ps1 [-InstallationRoot <path>] [-SettingsPath <path>]'
-    Write-Output 'Read-only: shows the installation root, both channels, PATH resolution and obsolete environment variables.'
+    Write-Output 'Read-only: shows the installation root, both channels and PATH resolution. Obsolete Workbench variables are listed by name as informational only.'
     return
 }
 
@@ -63,11 +65,9 @@ foreach ($channel in 'default', 'development') {
 Write-Output 'Launch channel: ordinary commands use the default channel; a leading --workbench-dev selects the development channel per invocation.'
 if (-not $selectedIds.ContainsKey('default')) { Write-Output 'Default channel: no valid deployment; ordinary commands cannot run until .\eng\deploy.ps1 succeeds.'; $problems.Add('default-missing') }
 
+# Informational only: protocol 3 never reads these names, so their presence is not a health problem and needs no cleanup.
 $obsolete = @(Get-WorkbenchObsoleteVariables | Where-Object { $null -ne [Environment]::GetEnvironmentVariable($_) })
-if ($obsolete.Count -gt 0) {
-    Write-Output "Obsolete environment variables set (ignored by protocol 3; remove them): $($obsolete -join ', ')"
-    $problems.Add('obsolete-environment')
-}
+if ($obsolete.Count -gt 0) { Write-Output "Obsolete environment variable names set (ignored by protocol 3; no action required): $($obsolete -join ', ')" }
 else { Write-Output 'Obsolete environment variables: none set.' }
 
 $bin = Join-Path $root 'bin'

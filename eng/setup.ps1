@@ -37,7 +37,9 @@ if ([string]::IsNullOrEmpty($InstallationRoot)) {
 
 $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $root = Get-WorkbenchValidatedRoot -Path $InstallationRoot
-$classification = Assert-WorkbenchRootEligible -Root $root -SourceRoot $sourceRoot
+# Setup only records configuration. An existing protocol-2 root is accepted here (it is the migration starting point), while
+# deploy still refuses it until the explicit -UpgradeLauncher. Setup never creates, repairs or modifies installation files.
+$classification = Assert-WorkbenchRootEligible -Root $root -SourceRoot $sourceRoot -AllowProtocol2
 if ($classification -eq 'absent') { New-Item -ItemType Directory -Path $root | Out-Null }
 Save-WorkbenchSetup -SettingsPath $settings -Root $root
 Write-Output "Installation root saved: $root ($classification)"

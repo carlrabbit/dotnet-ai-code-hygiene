@@ -14,7 +14,7 @@ Use `agenttrace --build-info` to diagnose the executing workbench build. Ordinar
 ## Recording mode
 
 - **Hook-first (preferred when available).** When the assignment uses hook-first mode in an adopted repository and the operator has installed and trusted the hooks for your runtime, shell commands and tool operations are recorded automatically at the documented native hook boundaries. Do not repeat `command start`, `command end`, or `operation` calls for those actions; that would duplicate them. Runtime lifecycle events are automatic; do not manually duplicate them with `start` or `stop`. Use optional marks for milestone outcomes and explicit annotations only for genuinely unobserved activity. Do not switch to per-command manual recording just because a gap is suspected; report the gap.
-- **Manual (fallback).** For an unsupported or unconfigured runtime, record every command yourself as described below. Hook status (`agenttrace hooks status claude` or `agenttrace hooks status codex`) reports registration only; it does not prove runtime trust or live hook execution. Do not install or change runtime hooks or launch environment as part of ordinary work. For operator setup see [Hook-first recording](https://github.com/carlrabbit/dotnet-ai-code-hygiene#hook-first-recording).
+- **Manual (fallback).** For an unsupported or unconfigured runtime, record every command yourself as described below. Hook status (`agenttrace hooks status claude` or `agenttrace hooks status codex`) reports registration only; it does not prove runtime trust or live hook execution. Do not install or change runtime hooks or their configuration as part of ordinary work. For operator setup see [Hook-first recording](https://github.com/carlrabbit/dotnet-ai-code-hygiene#hook-first-recording).
 
 ## Keys
 
@@ -46,7 +46,7 @@ Hook recording is fingerprint-only with the sensitivity flag by default. It stor
 
 ## Reading a trace
 
-Before final reporting, inspect the available report for the actual session in either mode. If no launch key was supplied, discover the native fallback key with `agenttrace sessions` in the adopted repository; do not assume the milestone ID is the recorded session. Disclose meaningful gaps; do not reconstruct missing events or manufacture a runtime stop. Continue authorized work if tracing fails.
+Before final reporting, inspect the available report for the actual session in either mode. In hook-first mode no session key was supplied: find the recorded native session with `agenttrace sessions` in the adopted repository and use it only if you can identify it as your own from the recorded activity. If concurrent sessions make your own session uncertain, use `agenttrace report --all` and disclose the uncertainty rather than choosing an arbitrary session. Do not assume the milestone ID is the recorded session. Disclose meaningful gaps; do not reconstruct missing events or manufacture a runtime stop. Continue authorized work if tracing fails.
 
 - `agenttrace sessions [--format text|json]` lists the session keys in the store.
 - `agenttrace report --session <key> [--format text|markdown] [--out <file>]` renders a chronological report. For traces containing hook events, it states how many events are hook-observed and how many are manual, and which activity is agent-reported.
