@@ -1,7 +1,7 @@
 # Milestone — Environment-independent Workbench setup and native trace attribution
 
 **ID:** M0043-environment-independent-workbench
-**State:** ready
+**State:** COMPLETE — A1 corrections verified and closed (2026-12-07); PR #72
 **Type:** feature / engineering migration
 **Mode:** AI-executed; ordinary independent PR review, no formal human gate.
 **Planning base:** main at `461331de45b454dff2c0fd33fdd6ccb7234fd045`; Agentic Project Guides 1.2.0, base + cli-tool.
@@ -113,3 +113,17 @@ Use focused disposable checks above plus `./eng/validate-readme.ps1` and the exi
 The executor reopens AC-02, AC-03, AC-07 and DOC-01 in the existing ledger, preserves the earlier results, and records the actual A1 outcomes before closing them. AC-01, AC-04, AC-05, AC-06 remain unaffected. All eight effective IDs must be done for COMPLETE. Append a separate A1 completion note with actual commands, results, remaining limitations and final implementation SHA; preserve the original completion note.
 
 ### A1 completion note (implementation)
+
+Correction commit: `7b5d6b5c9bf71322171830b2e2c9877815d2fa2e` on `planning/M0043-environment-independent-workbench` (PR #72), on top of accepted correction revision `9d310ff3f1f37f30670449c79a474c6161b28251`. Original implementation baseline `f4a9f2754aa0ae47da5a652b64805355eb7398db`. The original completion note above is preserved as historical evidence. Documentation closure commit: see the PR head after this note is pushed.
+
+Outcome by correction (ledger AC-02, AC-03, AC-07, DOC-01):
+
+- **F01 (AC-02, high).** `eng/setup.ps1` passes `-AllowProtocol2`, so an existing owned protocol-2 root can be saved as the operator root; deploy still refuses it until `-UpgradeLauncher`. Focused disposable check: setup saved the root, installation file hashes were identical before and after, ordinary deploy exited 1 with the upgrade instruction and left hashes unchanged, and foreign and protocol-1 roots were refused with saved settings unchanged.
+- **F02 (AC-02, medium).** `eng/status.ps1` reports obsolete variable names as informational only. Controlled run on a healthy disposable protocol-3 root: clean baseline exit 0; with contradictory stale `WORKBENCH_*` and `AGENTTRACE_*` values exit 0, `Status: healthy.`, names listed, no values printed, and the rest of the output identical to the baseline. A PATH shadow and an invalid pointer still exit 1.
+- **F03 (DOC-01, high).** The provider extension (`docs/planning-extension/EXTENSION.md`, 0.3.0), `SKILL.md` and the README field-testing text assign session and actor keys only in manual mode. Hook mode uses native identities; the agent identifies its session with `agenttrace sessions` when identifiable, otherwise uses `agenttrace report --all` and discloses uncertainty. `eng/validate-readme.ps1` passed (`README lifecycle, channel and planning-extension policy passed.`, exit 0).
+- **F04 (AC-03 and DOC-01, medium).** README and `docs/ENGINEERING.md` document abrupt-interruption recovery: identify the backup of the interrupted attempt by its UTC start stamp, never an older complete backup; distinguish interruption before the old bin moved from after; restore the bin, marker and default pointer; leave `dev.json` and `deployments\` untouched; verify the old launcher with `WORKBENCH_HOME` and `WORKBENCH_DEV=0` in one process; stop and report when state cannot be established. Setup is documented as the only persistent root write, and an existing owned protocol-2 root is accepted by setup. No abrupt-interruption test was run.
+- **F05 (AC-07, low).** The local `origin/main` ref was stale at `e31430d`. After `git fetch origin main` it is `461331d`, the actual merge-base of HEAD. `git diff --check 461331d --` exited 0. The M0042 trailing-whitespace lines are inside that base and were not edited. No fresh aggregate pass is claimed.
+
+Verification: focused disposable setup, deploy-refusal and status checks as above; `eng/validate-readme.ps1` passed; `git diff --check 461331d --` exited 0 on the final working tree. Earlier aggregate stages (AgentTrace 37/37, deployment smoke 12/12, 380/380 aggregate test-group results, self-host behavior) remain historical evidence for unchanged code; the earlier aggregate's whitespace gate failed on the stale base and is superseded by the F05 result above.
+
+Remaining limitations: the abrupt-interruption procedure is documented but untested by design; the M0042 history whitespace is accepted as inherited and unedited; no full `eng/validate.ps1` or deployment smoke was rerun. No workstation migration, persistent environment change, hook registration, YADG change, release or merge was performed.
