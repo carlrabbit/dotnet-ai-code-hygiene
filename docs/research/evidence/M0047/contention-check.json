@@ -1,0 +1,51 @@
+{
+  "schema": "m0047-contention-check-v1",
+  "question": "How much of the isolated-versus-aggregate slowdown of the corrected native test is explained by CPU contention?",
+  "evidence": [
+    {
+      "id": "C1-no-run",
+      "source": "per-test start and end times saved from the first aggregate extraction (no new run)",
+      "aggregateWindowSeconds": 164.9,
+      "summedTestSeconds": 3895.9,
+      "meanConcurrentTests": 24.6,
+      "maxConcurrentTests": 57,
+      "logicalProcessors": 8,
+      "dominantNativeTestOverlap": { "mean": 34.0, "max": 57 },
+      "observation": "About 25 tests run at once on 8 logical processors. Tests mostly wait on child processes, so this is an oversubscription indicator, not CPU proof."
+    },
+    {
+      "id": "C2-isolated-baseline",
+      "test": "BiomeNativeInteropTests.NativeConsumerExclusionsSelectOnlyEligibleSourcesAndNeverTouchTheExcludedArtifacts",
+      "runs": [ { "testSeconds": 5.037 }, { "testSeconds": 4.457 } ]
+    },
+    {
+      "id": "C3-under-cpu-burners",
+      "test": "same test, same command (validate.ps1 -Class/-Method)",
+      "load": "8 owned pwsh processes running a busy loop, started for this run only and stopped in a finally block",
+      "supervisorWallSeconds": 174.4,
+      "timedOut": false,
+      "runnerTestSummarySeconds": 14.08,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "note": "supervisor wall is dominated by the project build under load; only the test duration is compared"
+    },
+    {
+      "id": "C4-aggregate",
+      "test": "same test inside the Autoformat aggregate",
+      "testSeconds": 57.727
+    }
+  ],
+  "derived": {
+    "isolatedToLoadedFactor": "about 2.8 (14.1 / 5.0)",
+    "isolatedToAggregateFactor": "about 13 (57.7 / 4.5)",
+    "interpretation": "CPU contention from eight busy processes explains roughly a 2.8x slowdown. The aggregate's 13x is larger, so process-level and scheduling load from the other tests (git, dotnet format, restore, and other test processes) plausibly account for the rest. This is not decomposed."
+  },
+  "confidence": {
+    "measured": [ "isolated baseline", "under CPU burners", "aggregate duration", "aggregate concurrency from saved timings" ],
+    "hypothesis": [ "the split between CPU load and process-level contention in the aggregate" ]
+  },
+  "limitations": [
+    "One loaded run; not repeated.",
+    "The burner load is synthetic CPU work and does not reproduce the aggregate's process mix.",
+    "The burner processes were stopped by the script's finally block; one remaining pwsh process is the shell, not a burner."
+  ]
+}
