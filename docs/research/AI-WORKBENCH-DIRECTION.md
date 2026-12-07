@@ -1,13 +1,13 @@
 # Research — .NET AI Workbench Direction
 
-Status: current (planning intent; not implementation authority)
+Status: historical direction and remaining planning intent (not implementation authority)
 
-Last verified: 2026-11-21 (repository baseline and external SQLite documentation)
+Last verified: 2026-11-21 (repository baseline and external SQLite documentation). Repository-status reconciliation 2026-12-07; see current-state note below. SQLite findings were not revalidated.
 
 Related authority:
 
 - [Project Guidance](../PROJECT-GUIDANCE.md) — current pre-1.0 planning and semantic-rule evaluation policy.
-- [Architecture](../ARCHITECTURE.md) — current implemented hygiene architecture; **not yet a workbench architecture**.
+- [Architecture](../ARCHITECTURE.md) — current implemented workbench architecture; the original hygiene-only snapshot described here is historical.
 - [Product Direction](PRODUCT-DIRECTION.md) and [Human Consumability](HUMAN-CONSUMABILITY.md) — earlier motivations and design pressures.
 - [Verifiable Review Work](VERIFIABLE-REVIEW-WORK.md) — deterministic review-work versus external semantic judgment.
 
@@ -323,3 +323,7 @@ local database is preferred over a mandatory host, and why no plugin platform
 is planned. Preserve it until the architecture and migration decisions are
 promoted and this reasoning becomes cheap to reconstruct from authority and
 Git history.
+
+## 2026-12-07 — Current repository status (reconciled)
+
+Main `461331de45b454dff2c0fd33fdd6ccb7234fd045` now contains three independent executables (Autoformat, Hygiene and AgentTrace). Shared local installation/default-dev dispatch and hook-first recording are implemented; independent M0043 / PR #72 proposes further setup and attribution changes, not merged behavior. Autoformat has the shared C# and project-local Biome lifecycle; Razor is the next Autoformat planning slice, M0044 / PR #73. See [multi-language research](MULTI-LANGUAGE-AUTOFORMAT.md) for accepted direction, measured limitations and open questions, and current [Project Guidance](../PROJECT-GUIDANCE.md)/[Architecture](../ARCHITECTURE.md) for promoted contracts. The historical statements here that require idempotence, strict blanket compilability/equivalence or preservation of older interfaces do not supersede the later owner decisions in M0040 A1 and M0042 A3: deterministic mechanical normalization, explicit permitted fallout, source safety and no required historical compatibility facade. There is no approved general-purpose workspace index, standalone Autoreview or resident service implementation yet; the SQLite/index and contextual-review proposals remain research. No new roadmap commitments implied.

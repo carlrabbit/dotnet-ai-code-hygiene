@@ -12,3 +12,7 @@ What is the first coherent Razor Autoformat capability following M0042? Establis
 Start with AGENTS.md, the pinned guide's planning entrypoint, project authority, and [multi-language research](../research/MULTI-LANGUAGE-AUTOFORMAT.md). Review actual source and representative fixtures. Research is planning knowledge, not execution authority.
 
 No ready contract, ledger or implementation prompt exists yet. Complete the guide's planning and readiness review before marking ready; do not implement from this draft.
+
+## Research handoff (2026-12-07)
+
+The linked multi-language research has been reconciled with merged M0040/M0042 and the owner discussions. Read its accepted direction, preliminary Razor rule portfolio, historical source investigations and new current-state/open-question sections in full. Read the updated workbench/product-direction notes for context. Start the new planning conversation with a recap of settled versus open decisions, then discuss the material choices with the owner. Review the actual current coordinator and Razor/parser candidates rather than reconstructing the previous C# engine. Keep this milestone draft until the guide's executor-oriented design and verification readiness assessment succeeds; no ready acceptance obligations seeded prematurely.
