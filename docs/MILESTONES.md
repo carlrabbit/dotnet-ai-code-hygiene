@@ -336,3 +336,13 @@ Eliminate recurring Workbench/AgentTrace environment setup, persist operator-loc
 
 Primary milestone: `docs/milestones/M0043-environment-independent-workbench.md`.
 Planner-seeded ledger: `.execution/M0043-environment-independent-workbench.md`.
+
+## M0045 — Razor parser feasibility experiment
+**State:** COMPLETE — planner reviewed and owner accepted (2026-12-07; PR #74); production architecture remains M0044 planning-owned.
+**Mode:** AI-executed; ordinary independent PR review
+
+Probe the actual SDK-shipped Razor compiler in disposable scratch projects, component-mode parsing, full-fidelity traversal, independent source-boundary assertions and compatibility with the current Workbench Roslyn dependency graph. Retain reproducible evidence, including negative findings. M0044 remains a planning draft; no extraction, formatter implementation, production dependency change or release qualification. Independent branch from M0042 main; preserve M0043/M0044 index entries during planner reconciliation.
+
+Primary milestone: `docs/milestones/M0045-razor-parser-feasibility.md`.
+Planner-seeded ledger: `.execution/M0045-razor-parser-feasibility.md`.
+Research note (non-authoritative): `docs/research/M0045-razor-parser-feasibility.md`; reproducible probe: `docs/research/experiments/M0045/`.

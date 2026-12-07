@@ -1,0 +1,9 @@
+[env] cwd=<SCRATCH> exit=0 :: dotnet --info
+[env] cwd=<SCRATCH> exit=0 :: dotnet --version
+[env] cwd=<SCRATCH> exit=0 :: dotnet --list-sdks
+[env] cwd=<SCRATCH>/probe exit=0 :: dotnet msbuild M0045.Probe.csproj -getProperty:MSBuildSDKsPath -getProperty:NETCoreSdkVersion
+[build-sdk-only] cwd=<SCRATCH>/probe exit=0 :: dotnet build -c Release -o out-sdk
+[build-workbench-graph] cwd=<SCRATCH>/probe exit=0 :: dotnet build -c Release -p:WorkbenchGraph=true -o out-wb
+[run-sdk-only] cwd=<SCRATCH>/probe exit=0 :: dotnet out-sdk\M0045.Probe.dll --sdk-root <SDK_ROOT> --inputs <SCRATCH>\probe\inputs --out <REPO>\docs\research\experiments\M0045\results\sdk --mode sdk
+[run-workbench-coexistence] cwd=<SCRATCH>/probe exit=0 :: dotnet out-wb\M0045.Probe.dll --sdk-root <SDK_ROOT> --inputs <SCRATCH>\probe\inputs --out <REPO>\docs\research\experiments\M0045\results\workbench --mode workbench
+[run-naive-same-context] cwd=<SCRATCH>/probe exit=0 :: dotnet out-wb\M0045.Probe.dll --sdk-root <SDK_ROOT> --inputs <SCRATCH>\probe\inputs --out <REPO>\docs\research\experiments\M0045\results\naive --mode naive

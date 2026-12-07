@@ -1,0 +1,8 @@
+@using System.Collections.Generic
+@typeparam TItem
+@if (CanDisplay<TItem>())
+{
+    <DocumentEditor @key="item.Id" Item="item" OnChanged="@(() => Handle(item))" @attributes="attributes">
+        <ChildContent><span>Hello @item.Name!</span></ChildContent>
+    </DocumentEditor>
+}
