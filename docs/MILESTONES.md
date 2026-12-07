@@ -374,3 +374,12 @@ Correct the source-confirmed quadratic and unordered byte assertions, retain rea
 Primary milestone: `docs/milestones/M0047-validation-performance-assessment.md`.
 Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
 Research: `docs/research/M0047-validation-performance-assessment.md`.
+
+## M0049 — Native Biome selection and minimal Autoformat reporting
+**State:** READY — owner-requested simplification (2026-12-07)
+**Mode:** AI-executed; ordinary independent PR review
+
+Delegate native selection and size handling to project configuration, retain authorized candidate scope and shared mutation protection, eliminate exact selection reporting and unused SDK reports. M0048 reserved for independent validation performance planning. No C# configuration redesign, consumer deployment or release.
+
+Primary milestone: `docs/milestones/M0049-native-biome-selection.md`.
+Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
