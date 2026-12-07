@@ -1,0 +1,214 @@
+﻿fileKind=Component languageVersion=11.0 useRoslynTokenizer=False
+directives=attribute,code,functions,implements,inherits,inject,layout,namespace,page,preservewhitespace,rendermode,typeparam
+inputLength=264 rootTextEqualsInput=True
+   0 p=-1   dep=0  RazorDocument                      [0,264) w=264 tok=0 miss=0 diag=0 "@preservewhitespace true
+<p>Hello <strong>@Name</strong>!  @@literal 😀</p>
+<pre>first
+  second</pre>
+@* <NotMarkup /> *@
+<!-- <AlsoNotMarkup /> -->
+@code {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}
+"
+   1 p=0    dep=1  MarkupBlock                        [0,264) w=264 tok=0 miss=0 diag=0 "@preservewhitespace true
+<p>Hello <strong>@Name</strong>!  @@literal 😀</p>
+<pre>first
+  second</pre>
+@* <NotMarkup /> *@
+<!-- <AlsoNotMarkup /> -->
+@code {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}
+"
+   2 p=1    dep=2  MarkupTextLiteral                  [0,0) w=0 tok=0 miss=0 diag=0 ""
+   3 p=2    dep=3  Marker                             [0,0) w=0 tok=1 miss=0 diag=0 ""
+   4 p=1    dep=2  CSharpCodeBlock                    [0,26) w=26 tok=0 miss=0 diag=0 "@preservewhitespace true
+"
+   5 p=4    dep=3  RazorDirective                     [0,26) w=26 tok=0 miss=0 diag=0 "@preservewhitespace true
+"
+   6 p=5    dep=4  CSharpTransition                   [0,1) w=1 tok=0 miss=0 diag=0 "@"
+   7 p=6    dep=5  Transition                         [0,1) w=1 tok=1 miss=0 diag=0 "@"
+   8 p=5    dep=4  RazorDirectiveBody                 [1,26) w=25 tok=0 miss=0 diag=0 "preservewhitespace true
+"
+   9 p=8    dep=5  RazorMetaCode                      [1,19) w=18 tok=0 miss=0 diag=0 "preservewhitespace"
+  10 p=9    dep=6  Identifier                         [1,19) w=18 tok=1 miss=0 diag=0 "preservewhitespace"
+  11 p=8    dep=5  CSharpCodeBlock                    [19,26) w=7 tok=0 miss=0 diag=0 " true
+"
+  12 p=11   dep=6  CSharpStatementLiteral             [19,20) w=1 tok=0 miss=0 diag=0 " "
+  13 p=12   dep=7  Whitespace                         [19,20) w=1 tok=1 miss=0 diag=0 " "
+  14 p=11   dep=6  CSharpStatementLiteral             [20,24) w=4 tok=0 miss=0 diag=0 "true"
+  15 p=14   dep=7  Keyword                            [20,24) w=4 tok=1 miss=0 diag=0 "true"
+  16 p=11   dep=6  MarkupEphemeralTextLiteral         [24,26) w=2 tok=0 miss=0 diag=0 "
+"
+  17 p=16   dep=7  NewLine                            [24,26) w=2 tok=1 miss=0 diag=0 "
+"
+  18 p=1    dep=2  MarkupElement                      [26,76) w=50 tok=0 miss=0 diag=0 "<p>Hello <strong>@Name</strong>!  @@literal 😀</p>"
+  19 p=18   dep=3  MarkupStartTag                     [26,29) w=3 tok=0 miss=0 diag=0 "<p>"
+  20 p=19   dep=4  OpenAngle                          [26,27) w=1 tok=1 miss=0 diag=0 "<"
+  21 p=19   dep=4  Text                               [27,28) w=1 tok=1 miss=0 diag=0 "p"
+  22 p=19   dep=4  CloseAngle                         [28,29) w=1 tok=1 miss=0 diag=0 ">"
+  23 p=18   dep=3  MarkupTextLiteral                  [29,35) w=6 tok=0 miss=0 diag=0 "Hello "
+  24 p=23   dep=4  Text                               [29,34) w=5 tok=1 miss=0 diag=0 "Hello"
+  25 p=23   dep=4  Whitespace                         [34,35) w=1 tok=1 miss=0 diag=0 " "
+  26 p=18   dep=3  MarkupElement                      [35,57) w=22 tok=0 miss=0 diag=0 "<strong>@Name</strong>"
+  27 p=26   dep=4  MarkupStartTag                     [35,43) w=8 tok=0 miss=0 diag=0 "<strong>"
+  28 p=27   dep=5  OpenAngle                          [35,36) w=1 tok=1 miss=0 diag=0 "<"
+  29 p=27   dep=5  Text                               [36,42) w=6 tok=1 miss=0 diag=0 "strong"
+  30 p=27   dep=5  CloseAngle                         [42,43) w=1 tok=1 miss=0 diag=0 ">"
+  31 p=26   dep=4  CSharpCodeBlock                    [43,48) w=5 tok=0 miss=0 diag=0 "@Name"
+  32 p=31   dep=5  CSharpImplicitExpression           [43,48) w=5 tok=0 miss=0 diag=0 "@Name"
+  33 p=32   dep=6  CSharpTransition                   [43,44) w=1 tok=0 miss=0 diag=0 "@"
+  34 p=33   dep=7  Transition                         [43,44) w=1 tok=1 miss=0 diag=0 "@"
+  35 p=32   dep=6  CSharpImplicitExpressionBody       [44,48) w=4 tok=0 miss=0 diag=0 "Name"
+  36 p=35   dep=7  CSharpCodeBlock                    [44,48) w=4 tok=0 miss=0 diag=0 "Name"
+  37 p=36   dep=8  CSharpExpressionLiteral            [44,48) w=4 tok=0 miss=0 diag=0 "Name"
+  38 p=37   dep=9  Identifier                         [44,48) w=4 tok=1 miss=0 diag=0 "Name"
+  39 p=26   dep=4  MarkupEndTag                       [48,57) w=9 tok=0 miss=0 diag=0 "</strong>"
+  40 p=39   dep=5  OpenAngle                          [48,49) w=1 tok=1 miss=0 diag=0 "<"
+  41 p=39   dep=5  ForwardSlash                       [49,50) w=1 tok=1 miss=0 diag=0 "/"
+  42 p=39   dep=5  Text                               [50,56) w=6 tok=1 miss=0 diag=0 "strong"
+  43 p=39   dep=5  CloseAngle                         [56,57) w=1 tok=1 miss=0 diag=0 ">"
+  44 p=18   dep=3  MarkupTextLiteral                  [57,60) w=3 tok=0 miss=0 diag=0 "!  "
+  45 p=44   dep=4  Bang                               [57,58) w=1 tok=1 miss=0 diag=0 "!"
+  46 p=44   dep=4  Whitespace                         [58,60) w=2 tok=1 miss=0 diag=0 "  "
+  47 p=18   dep=3  MarkupEphemeralTextLiteral         [60,61) w=1 tok=0 miss=0 diag=0 "@"
+  48 p=47   dep=4  Transition                         [60,61) w=1 tok=1 miss=0 diag=0 "@"
+  49 p=18   dep=3  MarkupTextLiteral                  [61,72) w=11 tok=0 miss=0 diag=0 "@literal 😀"
+  50 p=49   dep=4  Transition                         [61,62) w=1 tok=1 miss=0 diag=0 "@"
+  51 p=49   dep=4  Text                               [62,69) w=7 tok=1 miss=0 diag=0 "literal"
+  52 p=49   dep=4  Whitespace                         [69,70) w=1 tok=1 miss=0 diag=0 " "
+  53 p=49   dep=4  Text                               [70,72) w=2 tok=1 miss=0 diag=0 "😀"
+  54 p=18   dep=3  MarkupEndTag                       [72,76) w=4 tok=0 miss=0 diag=0 "</p>"
+  55 p=54   dep=4  OpenAngle                          [72,73) w=1 tok=1 miss=0 diag=0 "<"
+  56 p=54   dep=4  ForwardSlash                       [73,74) w=1 tok=1 miss=0 diag=0 "/"
+  57 p=54   dep=4  Text                               [74,75) w=1 tok=1 miss=0 diag=0 "p"
+  58 p=54   dep=4  CloseAngle                         [75,76) w=1 tok=1 miss=0 diag=0 ">"
+  59 p=1    dep=2  MarkupTextLiteral                  [76,78) w=2 tok=0 miss=0 diag=0 "
+"
+  60 p=59   dep=3  NewLine                            [76,78) w=2 tok=1 miss=0 diag=0 "
+"
+  61 p=1    dep=2  MarkupElement                      [78,104) w=26 tok=0 miss=0 diag=0 "<pre>first
+  second</pre>"
+  62 p=61   dep=3  MarkupStartTag                     [78,83) w=5 tok=0 miss=0 diag=0 "<pre>"
+  63 p=62   dep=4  OpenAngle                          [78,79) w=1 tok=1 miss=0 diag=0 "<"
+  64 p=62   dep=4  Text                               [79,82) w=3 tok=1 miss=0 diag=0 "pre"
+  65 p=62   dep=4  CloseAngle                         [82,83) w=1 tok=1 miss=0 diag=0 ">"
+  66 p=61   dep=3  MarkupTextLiteral                  [83,98) w=15 tok=0 miss=0 diag=0 "first
+  second"
+  67 p=66   dep=4  Text                               [83,88) w=5 tok=1 miss=0 diag=0 "first"
+  68 p=66   dep=4  NewLine                            [88,90) w=2 tok=1 miss=0 diag=0 "
+"
+  69 p=66   dep=4  Whitespace                         [90,92) w=2 tok=1 miss=0 diag=0 "  "
+  70 p=66   dep=4  Text                               [92,98) w=6 tok=1 miss=0 diag=0 "second"
+  71 p=61   dep=3  MarkupEndTag                       [98,104) w=6 tok=0 miss=0 diag=0 "</pre>"
+  72 p=71   dep=4  OpenAngle                          [98,99) w=1 tok=1 miss=0 diag=0 "<"
+  73 p=71   dep=4  ForwardSlash                       [99,100) w=1 tok=1 miss=0 diag=0 "/"
+  74 p=71   dep=4  Text                               [100,103) w=3 tok=1 miss=0 diag=0 "pre"
+  75 p=71   dep=4  CloseAngle                         [103,104) w=1 tok=1 miss=0 diag=0 ">"
+  76 p=1    dep=2  MarkupTextLiteral                  [104,106) w=2 tok=0 miss=0 diag=0 "
+"
+  77 p=76   dep=3  NewLine                            [104,106) w=2 tok=1 miss=0 diag=0 "
+"
+  78 p=1    dep=2  RazorComment                       [106,125) w=19 tok=0 miss=0 diag=0 "@* <NotMarkup /> *@"
+  79 p=78   dep=3  RazorCommentTransition             [106,107) w=1 tok=1 miss=0 diag=0 "@"
+  80 p=78   dep=3  RazorCommentStar                   [107,108) w=1 tok=1 miss=0 diag=0 "*"
+  81 p=78   dep=3  RazorCommentLiteral                [108,123) w=15 tok=1 miss=0 diag=0 " <NotMarkup /> "
+  82 p=78   dep=3  RazorCommentStar                   [123,124) w=1 tok=1 miss=0 diag=0 "*"
+  83 p=78   dep=3  RazorCommentTransition             [124,125) w=1 tok=1 miss=0 diag=0 "@"
+  84 p=1    dep=2  MarkupEphemeralTextLiteral         [125,127) w=2 tok=0 miss=0 diag=0 "
+"
+  85 p=84   dep=3  NewLine                            [125,127) w=2 tok=1 miss=0 diag=0 "
+"
+  86 p=1    dep=2  MarkupCommentBlock                 [127,153) w=26 tok=0 miss=0 diag=0 "<!-- <AlsoNotMarkup /> -->"
+  87 p=86   dep=3  MarkupTextLiteral                  [127,131) w=4 tok=0 miss=0 diag=0 "<!--"
+  88 p=87   dep=4  OpenAngle                          [127,128) w=1 tok=1 miss=0 diag=0 "<"
+  89 p=87   dep=4  Bang                               [128,129) w=1 tok=1 miss=0 diag=0 "!"
+  90 p=87   dep=4  DoubleHyphen                       [129,131) w=2 tok=1 miss=0 diag=0 "--"
+  91 p=86   dep=3  MarkupTextLiteral                  [131,150) w=19 tok=0 miss=0 diag=0 " <AlsoNotMarkup /> "
+  92 p=91   dep=4  Whitespace                         [131,132) w=1 tok=1 miss=0 diag=0 " "
+  93 p=91   dep=4  OpenAngle                          [132,133) w=1 tok=1 miss=0 diag=0 "<"
+  94 p=91   dep=4  Text                               [133,146) w=13 tok=1 miss=0 diag=0 "AlsoNotMarkup"
+  95 p=91   dep=4  Whitespace                         [146,147) w=1 tok=1 miss=0 diag=0 " "
+  96 p=91   dep=4  ForwardSlash                       [147,148) w=1 tok=1 miss=0 diag=0 "/"
+  97 p=91   dep=4  CloseAngle                         [148,149) w=1 tok=1 miss=0 diag=0 ">"
+  98 p=91   dep=4  Whitespace                         [149,150) w=1 tok=1 miss=0 diag=0 " "
+  99 p=86   dep=3  MarkupTextLiteral                  [150,153) w=3 tok=0 miss=0 diag=0 "-->"
+ 100 p=99   dep=4  DoubleHyphen                       [150,152) w=2 tok=1 miss=0 diag=0 "--"
+ 101 p=99   dep=4  CloseAngle                         [152,153) w=1 tok=1 miss=0 diag=0 ">"
+ 102 p=1    dep=2  MarkupTextLiteral                  [153,155) w=2 tok=0 miss=0 diag=0 "
+"
+ 103 p=102  dep=3  NewLine                            [153,155) w=2 tok=1 miss=0 diag=0 "
+"
+ 104 p=1    dep=2  CSharpCodeBlock                    [155,264) w=109 tok=0 miss=0 diag=0 "@code {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}
+"
+ 105 p=104  dep=3  RazorDirective                     [155,262) w=107 tok=0 miss=0 diag=0 "@code {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}"
+ 106 p=105  dep=4  CSharpTransition                   [155,156) w=1 tok=0 miss=0 diag=0 "@"
+ 107 p=106  dep=5  Transition                         [155,156) w=1 tok=1 miss=0 diag=0 "@"
+ 108 p=105  dep=4  RazorDirectiveBody                 [156,262) w=106 tok=0 miss=0 diag=0 "code {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}"
+ 109 p=108  dep=5  RazorMetaCode                      [156,160) w=4 tok=0 miss=0 diag=0 "code"
+ 110 p=109  dep=6  Identifier                         [156,160) w=4 tok=1 miss=0 diag=0 "code"
+ 111 p=108  dep=5  CSharpCodeBlock                    [160,262) w=102 tok=0 miss=0 diag=0 " {
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+}"
+ 112 p=111  dep=6  UnclassifiedTextLiteral            [160,161) w=1 tok=0 miss=0 diag=0 " "
+ 113 p=112  dep=7  Whitespace                         [160,161) w=1 tok=1 miss=0 diag=0 " "
+ 114 p=111  dep=6  RazorMetaCode                      [161,162) w=1 tok=0 miss=0 diag=0 "{"
+ 115 p=114  dep=7  LeftBrace                          [161,162) w=1 tok=1 miss=0 diag=0 "{"
+ 116 p=111  dep=6  CSharpCodeBlock                    [162,261) w=99 tok=0 miss=0 diag=0 "
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+"
+ 117 p=116  dep=7  CSharpStatementLiteral             [162,261) w=99 tok=0 miss=0 diag=0 "
+    private string Example = \"\"\"<FakeTag /> } \"\"\";
+    private string Other = \"<FakeAgain />\";
+"
+ 118 p=117  dep=8  NewLine                            [162,164) w=2 tok=1 miss=0 diag=0 "
+"
+ 119 p=117  dep=8  Whitespace                         [164,168) w=4 tok=1 miss=0 diag=0 "    "
+ 120 p=117  dep=8  Keyword                            [168,175) w=7 tok=1 miss=0 diag=0 "private"
+ 121 p=117  dep=8  Whitespace                         [175,176) w=1 tok=1 miss=0 diag=0 " "
+ 122 p=117  dep=8  Keyword                            [176,182) w=6 tok=1 miss=0 diag=0 "string"
+ 123 p=117  dep=8  Whitespace                         [182,183) w=1 tok=1 miss=0 diag=0 " "
+ 124 p=117  dep=8  Identifier                         [183,190) w=7 tok=1 miss=0 diag=0 "Example"
+ 125 p=117  dep=8  Whitespace                         [190,191) w=1 tok=1 miss=0 diag=0 " "
+ 126 p=117  dep=8  Assign                             [191,192) w=1 tok=1 miss=0 diag=0 "="
+ 127 p=117  dep=8  Whitespace                         [192,193) w=1 tok=1 miss=0 diag=0 " "
+ 128 p=117  dep=8  StringLiteral                      [193,195) w=2 tok=1 miss=0 diag=0 "\"\""
+ 129 p=117  dep=8  StringLiteral                      [195,211) w=16 tok=1 miss=0 diag=0 "\"<FakeTag /> } \""
+ 130 p=117  dep=8  StringLiteral                      [211,213) w=2 tok=1 miss=0 diag=0 "\"\""
+ 131 p=117  dep=8  Semicolon                          [213,214) w=1 tok=1 miss=0 diag=0 ";"
+ 132 p=117  dep=8  NewLine                            [214,216) w=2 tok=1 miss=0 diag=0 "
+"
+ 133 p=117  dep=8  Whitespace                         [216,220) w=4 tok=1 miss=0 diag=0 "    "
+ 134 p=117  dep=8  Keyword                            [220,227) w=7 tok=1 miss=0 diag=0 "private"
+ 135 p=117  dep=8  Whitespace                         [227,228) w=1 tok=1 miss=0 diag=0 " "
+ 136 p=117  dep=8  Keyword                            [228,234) w=6 tok=1 miss=0 diag=0 "string"
+ 137 p=117  dep=8  Whitespace                         [234,235) w=1 tok=1 miss=0 diag=0 " "
+ 138 p=117  dep=8  Identifier                         [235,240) w=5 tok=1 miss=0 diag=0 "Other"
+ 139 p=117  dep=8  Whitespace                         [240,241) w=1 tok=1 miss=0 diag=0 " "
+ 140 p=117  dep=8  Assign                             [241,242) w=1 tok=1 miss=0 diag=0 "="
+ 141 p=117  dep=8  Whitespace                         [242,243) w=1 tok=1 miss=0 diag=0 " "
+ 142 p=117  dep=8  StringLiteral                      [243,258) w=15 tok=1 miss=0 diag=0 "\"<FakeAgain />\""
+ 143 p=117  dep=8  Semicolon                          [258,259) w=1 tok=1 miss=0 diag=0 ";"
+ 144 p=117  dep=8  NewLine                            [259,261) w=2 tok=1 miss=0 diag=0 "
+"
+ 145 p=111  dep=6  RazorMetaCode                      [261,262) w=1 tok=0 miss=0 diag=0 "}"
+ 146 p=145  dep=7  RightBrace                         [261,262) w=1 tok=1 miss=0 diag=0 "}"
+ 147 p=104  dep=3  RazorMetaCode                      [262,264) w=2 tok=0 miss=0 diag=0 "
+"
+ 148 p=147  dep=4  NewLine                            [262,264) w=2 tok=1 miss=0 diag=0 "
+"
+ 149 p=0    dep=1  EndOfFile                          [264,264) w=0 tok=1 miss=0 diag=0 ""

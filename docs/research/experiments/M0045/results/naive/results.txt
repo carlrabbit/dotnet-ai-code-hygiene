@@ -1,0 +1,7 @@
+[INFO] mode=naive runtime=11.0.0 os=Microsoft Windows 10.0.26300 arch=X64
+[INFO] naive same-context load failed: System.Reflection.ReflectionTypeLoadException: Unable to load one or more of the requested types.
+[INFO]   loader exception: System.IO.FileNotFoundException: Could not load file or assembly 'Microsoft.CodeAnalysis, Version=5.12.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'. The system cannot find the file specified.
+[INFO]   loader exception: System.IO.FileNotFoundException: Could not load file or assembly 'Microsoft.CodeAnalysis.CSharp, Version=5.12.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35'. The system cannot find the file specified.
+[INFO] naive context=default assembly=Microsoft.CodeAnalysis version=5.0.0.0 file=Microsoft.CodeAnalysis.dll
+[INFO] naive context=default assembly=Microsoft.CodeAnalysis.CSharp version=5.0.0.0 file=Microsoft.CodeAnalysis.CSharp.dll
+[INFO] naive context=default assembly=Microsoft.CodeAnalysis.Razor.Compiler version=11.1.0.0 file=Microsoft.CodeAnalysis.Razor.Compiler.dll

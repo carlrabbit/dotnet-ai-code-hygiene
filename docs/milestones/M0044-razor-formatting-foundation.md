@@ -2,7 +2,7 @@
 
 **ID:** M0044-razor-formatting-foundation
 **State:** DRAFT — planning only, not authorized for implementation
-**Baseline:** main `461331de45b454dff2c0fd33fdd6ccb7234fd045` (M0042 merged); Guide 1.2.0, base + cli-tool.
+**Baseline:** main `fcfc19d2a9184be40cea68289e3a7f1bbadc53ba` (M0042 and M0045 merged); Guide 1.2.0, base + cli-tool.
 **Coordination:** M0043 / PR #72 is independently planning environment-independent setup and native trace attribution. Do not change its scope or assume it is merged.
 
 ## Planning question
@@ -16,3 +16,7 @@ No ready contract, ledger or implementation prompt exists yet. Complete the guid
 ## Research handoff (2026-12-07)
 
 The linked multi-language research has been reconciled with merged M0040/M0042 and the owner discussions. Read its accepted direction, preliminary Razor rule portfolio, historical source investigations and new current-state/open-question sections in full. Read the updated workbench/product-direction notes for context. Start the new planning conversation with a recap of settled versus open decisions, then discuss the material choices with the owner. Review the actual current coordinator and Razor/parser candidates rather than reconstructing the previous C# engine. Keep this milestone draft until the guide's executor-oriented design and verification readiness assessment succeeds; no ready acceptance obligations seeded prematurely.
+
+## M0045 investigation accepted (2026-12-07)
+
+Read [M0045 findings](../research/M0045-razor-parser-feasibility.md) and retained probe. The owner accepted and closed M0045 (PR #74). Parser feasibility is established on the tested SDK; dependency isolation, compact projection and installed-SDK resolution are proposed production direction, pending detailed planning. No further parser feasibility milestone is needed. Discuss render-visible whitespace, structural layout rules, SDK resolution and selection/integration before readiness. No extraction. No implementation authorized.
