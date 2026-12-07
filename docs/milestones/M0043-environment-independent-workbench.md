@@ -82,3 +82,15 @@ Update directly affected README setup/deploy/dev and hook sections, docs/ENGINEE
 Ledger: `.execution/M0043-environment-independent-workbench.md`. Maintain every seeded obligation; reconcile against actual results before COMPLETE. Follow normal PR review; no merge or release authorization. Brief durable completion note: delivered behavior, actual tests/results, migration safety/limitations and deferred field/release checks.
 
 ## Completion note (implementation)
+
+Implemented on `planning/M0043-environment-independent-workbench` (PR #72) from accepted planning revision 81fba36.
+
+- **Ordinary launch (AC-01).** Launchers are protocol 3: the installation root is the parent of the launcher `bin`, and no Workbench environment variable is read. A leading `--workbench-dev` argument selects the development channel for that one invocation; an absent development channel exits 70 with no fallback.
+- **Setup and overrides (AC-02).** `eng/setup.ps1 -InstallationRoot` is the only persistent setting (`DotNetAiWorkbench/setup.json`). Explicit `-InstallationRoot` and `-SettingsPath` are invocation overrides and are never saved. `eng/status.ps1` is read-only and reports obsolete variables that remain set.
+- **Upgrade in place (AC-03).** `eng/deploy.ps1 -UpgradeLauncher` refuses ordinary deploy on protocol 2, stages and verifies the complete new deployment and launcher set, backs up the previous marker, default pointer and bin, switches under `activation.lock`, and restores exactly on failure. Verified against a real protocol-2 build of 81fba36, including injected pre-switch and post-switch faults.
+- **Native identity (AC-04).** Session is `<provider>:<native session id>`; actor adds the subagent identity. No inherited AgentTrace identity variables.
+- **Capture policy (AC-05).** Operator-local `agenttrace-settings.json`, set with `agenttrace config capture --repo --mode full|fingerprint`; fingerprint by default; malformed or duplicate policy fails closed.
+- **Reports (AC-06).** `report --session`, `--actor` and `--all` group per session and never pair events across sessions.
+- **Documentation (DOC-01).** README, ENGINEERING, ARCHITECTURE, the AgentTrace skill and the planning extension (0.3.0) describe the new workflow; `eng/validate-readme.ps1` passes.
+
+Evidence: AgentTrace suite 37/37; `eng/deployment/smoke.ps1` 12/12 on a disposable root with a consumer directory containing spaces; `eng/validate.ps1` ran autoformat 139, hygiene core 122 and CLI 46, AgentTrace 37, AgentSkills 36, README policy and self-host checks green. Its final repository whitespace gate fails on trailing whitespace in `docs/milestones/M0042-biome-integration.md`, which predecessor commit 461331d introduced on this branch. That gate is outside this milestone, and this change does not modify that file.

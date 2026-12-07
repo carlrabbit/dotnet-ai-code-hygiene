@@ -4,5 +4,7 @@ using System.CommandLine;
 internal static class ProtectedOptions
 {
     public static readonly Option<string?> Repo = new("--repo") { Description = "Repository root; defaults to the current Git worktree." };
-    public static Option<string?>? Output;
+
+    /// <summary>The --out option of each file-writing command, keyed by command name, so each command protects its own destination.</summary>
+    public static readonly Dictionary<string, Option<string?>> Outputs = new(StringComparer.Ordinal);
 }

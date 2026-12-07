@@ -134,12 +134,24 @@ internal sealed class TraceService
                 group.Count(), group.Min(item => item.Event.TimestampUtc), group.Max(item => item.Event.TimestampUtc))).ToArray();
     }
 
-    private EventProjection Projection(string session)
+    /// <summary>
+    /// Projection of one session. An actor selection filters the raw records first, so indices, counts and pairs are recalculated
+    /// for that actor alone. An absent session or actor is an explicit no-events error.
+    /// </summary>
+    private EventProjection Projection(string session, string? actor = null)
     {
-        EventProjection projection = EventProjectionBuilder.Build(Events(), session);
+        IReadOnlyList<StoredEvent> all = Events();
+        return ProjectionFrom(all, session, actor);
+    }
+
+    private EventProjection ProjectionFrom(IReadOnlyList<StoredEvent> all, string session, string? actor)
+    {
+        IReadOnlyList<StoredEvent> scoped = actor is null ? all : all.Where(item => item.Event.Actor == actor).ToArray();
+        EventProjection projection = EventProjectionBuilder.Build(scoped, session);
         if (projection.Events.Count == 0)
         {
-            throw new TraceException($"No recorded events for session '{session}' in the currently configured {_repository.Store.Provider} store at '{_repository.Store.Location}'.");
+            string selection = actor is null ? string.Empty : $" and actor '{actor}'";
+            throw new TraceException($"No recorded events for session '{session}'{selection} in the currently configured {_repository.Store.Provider} store at '{_repository.Store.Location}'.");
         }
 
         return projection;
@@ -199,9 +211,47 @@ internal sealed class TraceService
         };
     }
 
-    public string Report(string session, bool markdown)
+    /// <summary>Human report of one session, optionally narrowed to one exact actor key (raw records filtered before projection).</summary>
+    public string Report(string session, bool markdown, string? actor = null)
+        => ReportFor(Projection(session, actor), session, actor, markdown);
+
+    /// <summary>
+    /// Combined report of every session in the store. Each session is projected independently in stable session-key order with its
+    /// own heading and event counts; no cross-session pairing, ordering, duration or throughput is inferred.
+    /// </summary>
+    public string ReportAll(bool markdown)
     {
-        EventProjection p = Projection(session);
+        IReadOnlyList<StoredEvent> all = Events();
+        string location = $"{_repository.Store.Provider} store at '{_repository.Store.Location}'";
+        if (all.Count == 0)
+        {
+            return $"AgentTrace combined report: no recorded events in the currently configured {location}.{Environment.NewLine}";
+        }
+
+        StoredEvent[][] groups = all.GroupBy(item => item.Event.Session, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => group.ToArray()).ToArray();
+        var b = new StringBuilder();
+        b.AppendLine(markdown ? "# AgentTrace combined report" : "AgentTrace combined report");
+        b.AppendLine($"Store: {location}. {groups.Length} session(s), {all.Count} event(s) in total.");
+        b.AppendLine("Each session is an independent observation below. No cross-session pairing, ordering, duration or throughput is inferred.");
+        foreach (StoredEvent[] group in groups)
+        {
+            string session = group[0].Event.Session;
+            string sources = string.Join("; ", group.GroupBy(item => item.Event.Source ?? "manual", StringComparer.Ordinal).OrderBy(sourceGroup => sourceGroup.Key, StringComparer.Ordinal).Select(sourceGroup => $"{sourceGroup.Key}={sourceGroup.Count()}"));
+            b.AppendLine();
+            b.AppendLine(markdown ? $"## Session `{session}`" : $"=== Session {session} (events={group.Length}; sources: {sources}) ===");
+            if (markdown)
+            {
+                b.AppendLine($"Events: {group.Length}; sources: {sources}.");
+            }
+
+            b.Append(ReportFor(ProjectionFrom(all, session, null), session, null, markdown));
+        }
+
+        return b.ToString();
+    }
+
+    private string ReportFor(EventProjection p, string session, string? selectedActor, bool markdown)
+    {
         DateTimeOffset first = p.Events.Min(item => item.Event.TimestampUtc);
         DateTimeOffset last = p.Events.Max(item => item.Event.TimestampUtc);
         IReadOnlyList<Interval> commandIntervals = MatchedIntervals(p, p.Commands);
@@ -216,6 +266,11 @@ internal sealed class TraceService
 
         var b = new StringBuilder();
         b.AppendLine(markdown ? $"# AgentTrace — `{session}`" : $"AgentTrace session {session}");
+        if (selectedActor is not null)
+        {
+            b.AppendLine($"Actor selection: {selectedActor} (exact key; only this actor's records are projected).");
+        }
+
         b.AppendLine($"Observed event window: {first:O} to {last:O} ({Fmt(window)}). Events describe only this observed window, not necessarily the complete session lifetime.");
         b.AppendLine($"Recorded command coverage (union, actor pauses excluded): {Fmt(commandUnion)} | declared operation coverage: {Fmt(operationUnion)} | combined observed coverage: {Fmt(observedCoverage)} | unattributed observed gaps: {Fmt(Math.Max(0, window - observedCoverage))}.");
         b.AppendLine("Unattributed gaps are not model thinking time; they may contain latency, human waiting, unwrapped commands, uninstrumented MCP activity, or explicitly paused intervals.");

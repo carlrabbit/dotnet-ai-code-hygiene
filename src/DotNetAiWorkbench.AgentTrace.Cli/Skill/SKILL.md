@@ -18,8 +18,8 @@ Use `agenttrace --build-info` to diagnose the executing workbench build. Ordinar
 
 ## Keys
 
-- `--session <key>` groups the events of one unit of work, for example `PR-45`. Choose it deliberately and reuse it. Hook recording uses the inherited `AGENTTRACE_SESSION` value when the runtime was launched with one, otherwise `<runtime>:<native session>`.
-- `--actor <key>` tells concurrent agents apart. Omit it only when a single actor works in the session. Hook recording uses the inherited `AGENTTRACE_ACTOR` value, otherwise `<runtime>:<native session>` (plus the native agent identity for subagents).
+- `--session <key>` groups the events of one unit of work, for example `PR-45`. Choose it deliberately and reuse it. Hook recording uses the runtime's native session key, `<runtime>:<native session id>`, which `agenttrace sessions` lists.
+- `--actor <key>` tells concurrent agents apart. Omit it only when a single actor works in the session. Hook recording uses the native actor: the session key, or `<session key>:<agent id>` for a subagent.
 - Keys never gate recording. Lifecycle commands are annotations, not state changes.
 
 ## Recording a command manually (manual mode)
@@ -36,7 +36,7 @@ Supply `--exit-code`, `--status`, or both on `command end`. Pairing uses a deter
 
 For a command that may contain secrets, pass `--sensitive` on both start and end. AgentTrace then stores only an unkeyed SHA-256 fingerprint, the sensitivity flag, an optional label and the outcome, never the command text. A hash supports matching only. It does not protect a low-entropy secret from guessing, and the text can still appear in shell history. Never put a secret into a command or a label; this skill does not authorize reading or handling secrets.
 
-Hook recording is fingerprint-only with the sensitivity flag by default. It stores command text only when the operator launched the runtime with `AGENTTRACE_CAPTURE_COMMANDS=1`, and then only on command starts.
+Hook recording is fingerprint-only with the sensitivity flag by default. It stores command text only when the operator has set full capture for the repository with `agenttrace config capture --mode full`, and then only on command starts.
 
 ## Other events
 
