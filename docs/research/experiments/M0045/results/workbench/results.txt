@@ -1,0 +1,62 @@
+[INFO] mode=workbench runtime=11.0.0 os=Microsoft Windows 10.0.26300 arch=X64
+[INFO] before-razor context=default assembly=Microsoft.CodeAnalysis version=5.0.0.0 file=Microsoft.CodeAnalysis.dll
+[INFO] before-razor context=default assembly=Microsoft.CodeAnalysis.CSharp version=5.0.0.0 file=Microsoft.CodeAnalysis.CSharp.dll
+[INFO] before-razor context=default assembly=Microsoft.CodeAnalysis.CSharp.Workspaces version=5.0.0.0 file=Microsoft.CodeAnalysis.CSharp.Workspaces.dll
+[INFO] before-razor context=default assembly=Microsoft.CodeAnalysis.Workspaces version=5.0.0.0 file=Microsoft.CodeAnalysis.Workspaces.dll
+[PASS] AC03.roslyn-before-razor :: csharpTokens=16 adhocWorkspaceRoot=CompilationUnit
+[INFO] compiler assembly=Microsoft.CodeAnalysis.Razor.Compiler, Version=11.1.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60 file=Sdks\Microsoft.NET.Sdk.Razor\source-generators\Microsoft.CodeAnalysis.Razor.Compiler.dll sha256=8D1A2718ED2403A5D3E9DB3095350B3323D6E0EA8D28E661248CD24E2555F5EE
+[INFO] isolated-context assembly=Microsoft.CodeAnalysis.Razor.Compiler version=11.1.0.0 file=Sdks\Microsoft.NET.Sdk.Razor\source-generators\Microsoft.CodeAnalysis.Razor.Compiler.dll
+[INFO] isolated-context assembly=Microsoft.CodeAnalysis.CSharp version=5.12.0.0 file=Roslyn\bincore\Microsoft.CodeAnalysis.CSharp.dll
+[INFO] isolated-context assembly=Microsoft.AspNetCore.Razor.Utilities.Shared version=11.1.0.0 file=Sdks\Microsoft.NET.Sdk.Razor\source-generators\Microsoft.AspNetCore.Razor.Utilities.Shared.dll
+[PASS] F1.fidelity-coverage-hierarchy :: root span == input (278); token coverage exact; children contiguous
+[PASS] F1.no-diagnostics :: diagnostics=0
+[PASS] F1.using-directive-node :: chain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorUsingDirective > CSharpTransition > Transition
+[PASS] F1.typeparam-directive-node :: node=RazorDirective[34,51) chain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > CSharpTransition > Transition
+[PASS] F1.if-block-is-csharp :: block=[51,278) stmt=CSharpStatementLiteral
+[PASS] F1.generic-brackets-are-csharp :: lt=LessThan gt=GreaterThan chain=RazorDocument > MarkupBlock > CSharpCodeBlock > CSharpStatementLiteral > LessThan
+[PASS] F1.component-element-span :: startTag=exact element=exact
+[PASS] F1.attributes-ordered :: attributes=[ @key="item.Id" |  Item="item" |  OnChanged="@(() => Handle(item))" |  @attributes="attributes"]
+[PASS] F1.event-lambda-in-attribute :: lambdaNode=CSharpExpressionLiteral withinOnChanged=True
+[PASS] F1.childcontent-nested :: childContent=exact nested=True
+[PASS] F1.text-and-implicit-expression :: implicit=CSharpImplicitExpression @item.Name hello=MarkupTextLiteral
+[PASS] F2[LF].fidelity-coverage-hierarchy :: root span == input (254 UTF-16 units); token coverage exact
+[PASS] F2[LF].round-trip-root-text :: rootText==input:True length=254
+[PASS] F2[LF].no-diagnostics :: diagnostics=0 
+[PASS] F2[LF].preservewhitespace-directive :: chain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > CSharpTransition > Transition
+[PASS] F2[LF].paragraph-element-exact :: exact span, text preserved
+[PASS] F2[LF].escaped-transition-is-text :: chain=RazorDocument > MarkupBlock > MarkupElement > MarkupEphemeralTextLiteral > Transition
+[PASS] F2[LF].surrogate-pair-offsets :: token=Text width=2 start=69
+[PASS] F2[LF].pre-content-literal :: element=exact innerStartTags=0
+[PASS] F2[LF].html-comment-is-comment :: chain=RazorDocument > MarkupBlock > MarkupCommentBlock > MarkupTextLiteral > OpenAngle
+[PASS] F2[LF].razor-comment-is-comment :: chain=RazorDocument > MarkupBlock > RazorComment > RazorCommentLiteral
+[PASS] F2[LF].code-block-csharp-raw-string :: block=[149,254) rawBraceEnd=202 finalBraceEnd=253
+[PASS] F2[LF].fake-markup-in-code-is-csharp :: fakeTagChain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > RazorDirectiveBody > CSharpCodeBlock > CSharpCodeBlock > CSharpStatementLiteral > StringLiteral
+[PASS] F2[CRLF].fidelity-coverage-hierarchy :: root span == input (264 UTF-16 units); token coverage exact
+[PASS] F2[CRLF].round-trip-root-text :: rootText==input:True length=264
+[PASS] F2[CRLF].no-diagnostics :: diagnostics=0 
+[PASS] F2[CRLF].preservewhitespace-directive :: chain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > CSharpTransition > Transition
+[PASS] F2[CRLF].paragraph-element-exact :: exact span, text preserved
+[PASS] F2[CRLF].escaped-transition-is-text :: chain=RazorDocument > MarkupBlock > MarkupElement > MarkupEphemeralTextLiteral > Transition
+[PASS] F2[CRLF].surrogate-pair-offsets :: token=Text width=2 start=70
+[PASS] F2[CRLF].pre-content-literal :: element=exact innerStartTags=0
+[PASS] F2[CRLF].html-comment-is-comment :: chain=RazorDocument > MarkupBlock > MarkupCommentBlock > MarkupTextLiteral > OpenAngle
+[PASS] F2[CRLF].razor-comment-is-comment :: chain=RazorDocument > MarkupBlock > RazorComment > RazorCommentLiteral
+[PASS] F2[CRLF].code-block-csharp-raw-string :: block=[155,264) rawBraceEnd=209 finalBraceEnd=262
+[PASS] F2[CRLF].fake-markup-in-code-is-csharp :: fakeTagChain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > RazorDirectiveBody > CSharpCodeBlock > CSharpCodeBlock > CSharpStatementLiteral > StringLiteral
+[PASS] F3b.valid-control-clean :: diagnostics=0 missing=0 fidelity=0
+[PASS] F3a.incomplete-expression-distinct :: diagnostics=1 missing=8 :: [6,7) The explicit expression block is missing a closing ")" character.  Make sure you have a matching ")" character for all the "(" characters within this block, and that none of the ")" characters are being interpreted as markup.
+[PASS] F3a.diagnostic-located-in-expression :: expressionStart=5; diagnostic starts=[6]
+[PASS] F3a.coverage-preserved-or-gap-reported :: token coverage exact
+[PASS] F3c.unclosed-component-coverage :: diagnostics=0 fidelityViolations=0
+[PASS] F3c.unclosed-start-tag-kept :: startTagAt0=present; endTags=0
+[PASS] F4.deterministic-repeat-parse :: projectionsEqual=True nodes=189/189 diagnosticsEqual=True
+[INFO] CONTROL legacy-file-kind @typeparam chain=RazorDocument > MarkupBlock > CSharpCodeBlock > CSharpImplicitExpression > CSharpTransition > Transition diagnostics=0 | component-file-kind chain=RazorDocument > MarkupBlock > CSharpCodeBlock > RazorDirective > CSharpTransition > Transition diagnostics=0
+[INFO] after-razor context=default assembly=Microsoft.CodeAnalysis version=5.0.0.0 file=Microsoft.CodeAnalysis.dll
+[INFO] after-razor context=m0045-sdk-razor assembly=Microsoft.CodeAnalysis version=5.12.0.0 file=Microsoft.CodeAnalysis.dll
+[INFO] after-razor context=default assembly=Microsoft.CodeAnalysis.CSharp version=5.0.0.0 file=Microsoft.CodeAnalysis.CSharp.dll
+[INFO] after-razor context=m0045-sdk-razor assembly=Microsoft.CodeAnalysis.CSharp version=5.12.0.0 file=Microsoft.CodeAnalysis.CSharp.dll
+[INFO] after-razor context=default assembly=Microsoft.CodeAnalysis.CSharp.Workspaces version=5.0.0.0 file=Microsoft.CodeAnalysis.CSharp.Workspaces.dll
+[INFO] after-razor context=m0045-sdk-razor assembly=Microsoft.CodeAnalysis.Razor.Compiler version=11.1.0.0 file=Microsoft.CodeAnalysis.Razor.Compiler.dll
+[INFO] after-razor context=default assembly=Microsoft.CodeAnalysis.Workspaces version=5.0.0.0 file=Microsoft.CodeAnalysis.Workspaces.dll
+[PASS] AC03.roslyn-after-razor :: csharpTokens=16 adhocWorkspaceRoot=CompilationUnit
+[PASS] AC03.two-roslyn-graphs-coexist :: defaultContext=5.0.0.0 isolatedSdkContext=5.12.0.0

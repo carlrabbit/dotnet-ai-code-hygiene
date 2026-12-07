@@ -1,0 +1,16 @@
+﻿fileKind=Component languageVersion=11.0 useRoslynTokenizer=False
+directives=attribute,code,functions,implements,inherits,inject,layout,namespace,page,preservewhitespace,rendermode,typeparam
+inputLength=22 rootTextEqualsInput=True
+   0 p=-1   dep=0  RazorDocument                      [0,22) w=22 tok=0 miss=0 diag=0 "<DocumentEditor><span>"
+   1 p=0    dep=1  MarkupBlock                        [0,22) w=22 tok=0 miss=0 diag=0 "<DocumentEditor><span>"
+   2 p=1    dep=2  MarkupElement                      [0,22) w=22 tok=0 miss=0 diag=0 "<DocumentEditor><span>"
+   3 p=2    dep=3  MarkupStartTag                     [0,16) w=16 tok=0 miss=0 diag=0 "<DocumentEditor>"
+   4 p=3    dep=4  OpenAngle                          [0,1) w=1 tok=1 miss=0 diag=0 "<"
+   5 p=3    dep=4  Text                               [1,15) w=14 tok=1 miss=0 diag=0 "DocumentEditor"
+   6 p=3    dep=4  CloseAngle                         [15,16) w=1 tok=1 miss=0 diag=0 ">"
+   7 p=2    dep=3  MarkupElement                      [16,22) w=6 tok=0 miss=0 diag=0 "<span>"
+   8 p=7    dep=4  MarkupStartTag                     [16,22) w=6 tok=0 miss=0 diag=0 "<span>"
+   9 p=8    dep=5  OpenAngle                          [16,17) w=1 tok=1 miss=0 diag=0 "<"
+  10 p=8    dep=5  Text                               [17,21) w=4 tok=1 miss=0 diag=0 "span"
+  11 p=8    dep=5  CloseAngle                         [21,22) w=1 tok=1 miss=0 diag=0 ">"
+  12 p=0    dep=1  EndOfFile                          [22,22) w=0 tok=1 miss=0 diag=0 ""
