@@ -344,3 +344,9 @@ Not merged. Committed to PR #73's branch for owner review.
 **Focused verification:** `eng/autoformat/validate.ps1 -Class RazorCliContractTests` and `eng/validate-readme.ps1` (the planner updated README/skill and related docs). Record actual final results. Prior A4 aggregate/Hygiene evidence accepted for unchanged production behavior; no new aggregate or native Biome/release qualification solely for these two test changes and documentation text. If a focused check exposes a real product defect, diagnose it under the original milestone and validate the affected behavior proportionately; do not weaken the assertion to match incidental output. No tokenizer switch or unrelated work.
 
 Reconcile AC-01/06 against the actual focused result, all seven ledger IDs, final milestone/index status and a brief A5 completion note. Do not repeat documentation work already done by planner unless a concrete validation discrepancy requires the smallest correction. Push to PR #73, do not merge. Report actual results to the project owner. 
+
+## A5 completion note (executor, 2026-12-07)
+
+The A5 CLI evidence correction is complete. `RazorCliContractTests` now verifies the built CLI's JSON reports for format and normalize, and the invocation-level metrics record, and the policy-violation failure contract on separated streams. Focused results on the final code: `RazorCliContractTests` 2 of 2 passed; `eng/validate-readme.ps1` passed. No product code changed in A5, so the accepted A4 aggregate and Hygiene Unit evidence stand for unchanged production behavior; no new aggregate was run for these test and documentation changes.
+
+All seven obligation IDs (AC-01 through AC-06 and DOC-01) are done. Limitations carried forward unchanged: native Biome interop skipped without `AUTOFORMAT_BIOME_FIXTURE`; the tokenizer remains `UseRoslynTokenizer=false`, with the observed multi-line raw-string skip documented for that configuration only. Not merged.
