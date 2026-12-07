@@ -16,7 +16,7 @@ pwsh -NoProfile -File docs/research/experiments/M0045/run-m0045-probe.ps1
 
 Expected outcome, from the retained run: SDK-only 42/42 checks pass (exit 0); Workbench graph 45/45 pass (exit 0); the naive same-context control reports an observed incompatibility (`FileNotFoundException` for Microsoft.CodeAnalysis 5.12.0.0). The naive result is an observation, not a pass/fail gate.
 
-The runner writes its scratch copy to the system temp directory and does not modify the repository, install packages into it, or change production dependencies.
+The runner writes its scratch copy to the system temp directory and rewrites retained files under `results/`, but does not build inside the repository or change production dependencies.
 
 ## Limitations
 
