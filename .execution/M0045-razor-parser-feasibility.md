@@ -1,11 +1,11 @@
 # Execution Obligation Ledger — M0045-razor-parser-feasibility
 
 **Milestone:** docs/milestones/M0045-razor-parser-feasibility.md
-**Updated:** 2026-12-07 (planning seed)
+**Updated:** 2026-12-07 (implementation evidence)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
-| AC-01 | Identify the actual SDK Razor compiler artifact, assembly/dependency identities and reproducible acquisition route. | pending | — |
-| AC-02 | Execute a project-independent component-mode parser and full-fidelity traversal probe against the specified contrasting fixtures; retain independent assertions and actual outputs or concrete failure evidence. | pending | — |
-| AC-03 | Establish coexistence or a reproducible incompatibility with the current Workbench Roslyn dependency graph, and assess deployment/package implications without changing production dependencies. | pending | — |
-| DOC-01 | Retain reproducible scratch probe sources, fixture assertions, commands, results, limitations and a reasoned feasibility recommendation for M0044; complete ledger and milestone index. | pending | — |
+| AC-01 | Identify the actual SDK Razor compiler artifact, assembly/dependency identities and reproducible acquisition route. | met | SDK 11.0.100 `Sdks\Microsoft.NET.Sdk.Razor\source-generators\Microsoft.CodeAnalysis.Razor.Compiler.dll` 11.1.0.0, SHA-256 `8D1A2718…F5EE`; Roslyn 5.12.0.0 in `Roslyn\bincore`; acquisition is the installed SDK. Evidence: `results/environment.txt`, research note AC-01. |
+| AC-02 | Execute a project-independent component-mode parser and full-fidelity traversal probe against the specified contrasting fixtures; retain independent assertions and actual outputs or concrete failure evidence. | met | Configured component engine parse with exact coverage, hierarchy, comment/code boundaries, surrogate pair, LF/CRLF round-trip, malformed and determinism checks. SDK-only run 42/42, exit 0. Evidence: `results/sdk/`. One initial assertion used a guessed kind name (`RazorCommentBlock`); corrected to the compiler's `RazorComment` before the retained run. |
+| AC-03 | Establish coexistence or a reproducible incompatibility with the current Workbench Roslyn dependency graph, and assess deployment/package implications without changing production dependencies. | met (constraint) | Workbench graph (`Microsoft.CodeAnalysis*` 5.0.0) coexists with the SDK compiler only via an isolated load context (45/45, exit 0; AdhocWorkspace and CSharp parse before and after). Naive same-context load fails reproducibly (`FileNotFoundException` for 5.12.0.0). Distribution and redistribution licensing unresolved. Evidence: `results/workbench/`, `results/naive/`. No production dependency changed. |
+| DOC-01 | Retain reproducible scratch probe sources, fixture assertions, commands, results, limitations and a reasoned feasibility recommendation for M0044; complete ledger and milestone index. | met | Probe and runner under `docs/research/experiments/M0045/`; findings and M0044 recommendation in `docs/research/M0045-razor-parser-feasibility.md`; milestone completion note and `docs/MILESTONES.md` entry updated. Reproduce with `run-m0045-probe.ps1`. |
