@@ -1,0 +1,122 @@
+{
+  "schema": "m0047-diagnostic-run-3-v1",
+  "purpose": "Stage and process facts for the three remaining SDK-backed tests named in the contract, one isolated run each, with temporary probes that were reverted before commit.",
+  "method": "Temporary per-method probe: Stopwatch marks at policy init, the explicit test restore, and each coordinator call; one ExecutionInvocation shared by the method's coordinator calls, record written at method end. Each run used eng/autoformat/validate.ps1 -Class <class> -Method <method> under a 240 s owned-process supervisor. File reverted and hash-verified after each run.",
+  "tests": [
+    {
+      "test": "CanonicalizerTests.EngineNormalizesDisposableSdkProjectAndSecondPassIsStable",
+      "supervisorWallSeconds": 28.1,
+      "timedOut": false,
+      "runnerSeconds": 18.834,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "stageMsFromMethodStart": {
+        "policyInitialize": 2193.4,
+        "explicitTestRestore": 550.7,
+        "normalizeFirstCoordinatorRun": 7631.1,
+        "normalizeSecondCoordinatorRun": 7271.7,
+        "recordWrite": 77.0
+      },
+      "record": {
+        "elapsedMs": 17646.6,
+        "spans": 51,
+        "processStarts": 12,
+        "spanSumsMs": {
+          "rewrite.normalize (2)": 14885.0,
+          "dotnet.format.sdk_combined (2)": 10042.4,
+          "assignment (2)": 2939.6,
+          "dotnet.restore (2)": 1084.5,
+          "git.ls_files (6)": 347.4,
+          "git.rev_parse (2)": 111.6
+        }
+      },
+      "observed": "Two coordinator restores (one per normalize invocation) plus the explicit test restore. Each normalize invocation launches a dotnet format process. Cost is concentrated in the two normalize invocations, each dominated by dotnet format."
+    },
+    {
+      "test": "CorrectionContractTests.SdkFixtureFormatAndNormalizeShareACleanInputAndNormalizeReachesAFixedPoint",
+      "supervisorWallSeconds": 38.1,
+      "timedOut": false,
+      "runnerSeconds": 30.215,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "stageMsFromMethodStart": {
+        "policyInitialize": 2876.0,
+        "explicitTestRestore": 766.2,
+        "coordinatorCallFormat": 7154.8,
+        "coordinatorCallNormalize1": 9452.5,
+        "coordinatorCallNormalize2": 9009.7,
+        "recordWrite": 144.3
+      },
+      "record": {
+        "elapsedMs": 29300.3,
+        "spans": 109,
+        "processStarts": 48,
+        "spanSumsMs": {
+          "rewrite.normalize (2)": 18229.1,
+          "rewrite.format (1)": 7146.3,
+          "dotnet.format.sdk_combined (2)": 11518.2,
+          "dotnet.format.sdk_whitespace (1)": 3758.1,
+          "assignment (3)": 4942.6,
+          "dotnet.restore (3)": 1715.0,
+          "git.rev_parse (15)": 1041.3,
+          "git.diff (15)": 1035.8,
+          "checkpoint (3)": 762.5,
+          "phaseBoundary (3)": 701.6
+        }
+      },
+      "observed": "Three coordinator invocations with three restores, three dotnet format runs, and 48 process starts in total. git rev-parse and git diff account for 30 of those launches, each short; the SDK format and restore processes dominate elapsed time."
+    },
+    {
+      "test": "AutoformatContractTests.HeadOrIndexChangesDuringMutationAreReportedIncomplete",
+      "supervisorWallSeconds": 16.7,
+      "timedOut": false,
+      "runnerSeconds": 8.877,
+      "result": "passed 1/1, failed 0, skipped 0",
+      "stageMsFromMethodStart": {
+        "cumulativeAtEndOfHeadIteration": 4300.8,
+        "cumulativeAtEndOfIndexIteration": 7896.1,
+        "note": "cumulative marks from method start, which include Git setup and the test's RestoreProjectAsync per iteration",
+        "recordWrite": 119.1
+      },
+      "record": {
+        "elapsedMs": 7922.5,
+        "spans": 57,
+        "processStarts": 20,
+        "spanSumsMs": {
+          "rewrite.format (2)": 5977.6,
+          "assignment (2)": 4280.3,
+          "projectAcquisition (2)": 4271.3,
+          "git.diff (8)": 611.1,
+          "git.rev_parse (8)": 527.8,
+          "restoreVerify (2)": 407.1,
+          "checkpoint (2)": 380.9,
+          "workspace.create (2)": 377.9,
+          "preMutationVerify (2)": 349.1,
+          "git.ls_files (4)": 261.1
+        }
+      },
+      "observed": "Two mutation iterations, one invocation each. projectAcquisition accounts for about 2.1 s per iteration, the largest single span family. The test's own RestoreProjectAsync runs outside the invocation (not in the record), and the coordinator's restoreVerify launches no dotnet restore process of its own."
+    }
+  ],
+  "cross": {
+    "measuredBoundariesNamedInAllFourSdkTests": [
+      "policy initialize (~2.2 to 2.9 s per test, measured by probe, not decomposed)",
+      "explicit test restore (~0.55 to 0.77 s per test, a separate process outside the coordinator record)",
+      "coordinator restore spans (once per coordinator invocation in the normalize and format tests; none in the HEAD/index test)",
+      "dotnet format SDK spans (in every normalize/format test)",
+      "git subprocess spans (short, numerous; largest counts in the fixture test)"
+    ],
+    "candidateCauseClassification": {
+      "measured": "per-stage elapsed and process launch counts above",
+      "suspectedNotMeasured": [
+        "policy initialize cost composition (MSBuild workspace or session) is unknown",
+        "projectAcquisition in the HEAD/index test may be MSBuild workspace load; boundary not decomposed",
+        "the contention factor between isolated and aggregate execution is a hypothesis"
+      ]
+    }
+  },
+  "caveats": [
+    "One isolated run per test; not repeated.",
+    "Temporary probes were reverted and hash-verified after each run; none is committed.",
+    "Explicit test restores and policy initialize sit outside the coordinator's invocation record, so their costs are probe-timed only.",
+    "The aggregate contention factor for these tests was not re-measured in this run."
+  ]
+}

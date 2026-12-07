@@ -184,7 +184,8 @@ public sealed class BiomeNativeInteropTests
             await Assert.That(normalized.ChangedPaths.Any(path => excluded.Contains(path))).IsFalse();
             foreach (KeyValuePair<string, byte[]> entry in before)
             {
-                await Assert.That(await File.ReadAllBytesAsync(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar)))).IsEquivalentTo(entry.Value);
+                byte[] actual = await File.ReadAllBytesAsync(Path.Combine(root, entry.Key.Replace('/', Path.DirectorySeparatorChar)));
+                await Assert.That(actual.AsSpan().SequenceEqual(entry.Value)).IsTrue();
             }
 
             await Assert.That(Git(root, "rev-parse", "HEAD").Trim()).IsEqualTo(head);
