@@ -94,7 +94,9 @@ try {
     try {
         Push-Location $consumer
         try {
-            Assert-Smoke ([string]::Equals((Get-Command agenttrace -CommandType Application).Source, $defaultAgentTrace, [StringComparison]::OrdinalIgnoreCase)) 'agenttrace resolves to the real default apphost on PATH'
+            # The operator may already have another agenttrace on PATH; the default directory is first, so the first match must be the default apphost.
+            $firstAgentTrace = (Get-Command agenttrace -CommandType Application | Select-Object -First 1).Source
+            Assert-Smoke ([string]::Equals($firstAgentTrace, $defaultAgentTrace, [StringComparison]::OrdinalIgnoreCase)) 'agenttrace resolves to the real default apphost on PATH'
             $onPath = Invoke-WorkbenchProcess -FilePath 'agenttrace' -Arguments @('--build-info')
             Assert-Smoke ($onPath.ExitCode -eq 0 -and ($onPath.Stdout | ConvertFrom-Json).deploymentId -ceq $defaultIdentity.deploymentId) 'agenttrace --build-info through PATH reports the default deployment'
             $dotnetAutoformat = Invoke-WorkbenchProcess -FilePath 'dotnet' -Arguments @('autoformat', '--build-info')
