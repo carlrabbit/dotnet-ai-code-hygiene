@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using DotNetAiWorkbench.Autoformat.Core;
 using DotNetAiWorkbench.ExecutionMetrics;
 
@@ -61,33 +63,102 @@ public sealed class BiomeNativeInteropTests
         finally { DeleteTree(root); }
     }
 
+    /// <summary>
+    /// M0049 C2 F01: the native project configuration excludes tracked supported sources (not Workbench fixed exclusions, so each one reaches the
+    /// native executable). An ignored-only request runs a real native phase, exits 0 under the no-unmatched switch and changes no bytes; a mixed
+    /// request formats only the eligible file. Adjacent unrequested and configuration bytes are preserved.
+    /// </summary>
     [Test]
-    public async Task RestrictedScopeAndProjectConfigurationLeaveExcludedAndAdjacentFilesByteIdentical()
+    public async Task NativeExclusionOwnsIgnoredRequestsAndLeavesAdjacentAndConfigBytesUnchanged()
     {
         string root = CloneFixture(FixtureOrSkip());
         try
         {
-            // Project-owned selection, expressed in native syntax: negated patterns for generated and vendored output.
+            // Project-owned selection in native syntax: a negated pattern for one tracked source under src/.
             string config = File.ReadAllText(Path.Combine(root, "biome.json")).Replace(
-                "\"**/*.{ts,tS,Ts,TS}\"", "\"**/*.{ts,tS,Ts,TS}\", \"!**/dist\", \"!**/vendor\"", StringComparison.Ordinal);
+                "\"**/*.{ts,tS,Ts,TS}\"", "\"**/*.{ts,tS,Ts,TS}\", \"!**/src/ignored.ts\"", StringComparison.Ordinal);
             File.WriteAllText(Path.Combine(root, "biome.json"), config);
             WriteSample(root, "src/requested.ts", "let   requested=1\n");
             WriteSample(root, "src/adjacent.ts", "let   adjacent=1\n");
-            WriteSample(root, "dist/bundle.ts", "let   bundle=1\n");
-            WriteSample(root, "vendor/lib.ts", "let   lib=1\n");
+            WriteSample(root, "src/ignored.ts", "let   ignored=1\n");
             Commit(root, "selection");
             byte[] adjacentBefore = File.ReadAllBytes(Path.Combine(root, "src", "adjacent.ts"));
+            byte[] ignoredBefore = File.ReadAllBytes(Path.Combine(root, "src", "ignored.ts"));
+            byte[] configBefore = File.ReadAllBytes(Path.Combine(root, "biome.json"));
 
-            RewriteResult result = AutoformatCoordinator.Run(root, "format", ["src/requested.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            await Assert.That(result.ChangedPaths).IsEquivalentTo(["src/requested.ts"]);
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "requested.ts"))).Contains("let requested = 1;");
-            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "adjacent.ts")).AsSpan().SequenceEqual(adjacentBefore)).IsTrue();
-
-            // An explicit request for ignored-only input succeeds with no change (the native switch makes an unmatched request a non-error).
-            byte[] bundleBefore = File.ReadAllBytes(Path.Combine(root, "dist", "bundle.ts"));
-            RewriteResult ignored = AutoformatCoordinator.Run(root, "format", ["dist/bundle.ts", "vendor/lib.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            // Ignored-only: the candidate reaches the native executable (a real biome-format phase executes), which exits 0 and changes nothing.
+            RewriteResult ignored = AutoformatCoordinator.Run(root, "format", ["src/ignored.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(ignored.ExecutedPhases.Contains("biome-format")).IsTrue();
             await Assert.That(ignored.ChangedPaths.Count).IsEqualTo(0);
-            await Assert.That(File.ReadAllBytes(Path.Combine(root, "dist", "bundle.ts")).AsSpan().SequenceEqual(bundleBefore)).IsTrue();
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "ignored.ts")).AsSpan().SequenceEqual(ignoredBefore)).IsTrue();
+
+            // Mixed: the native executable formats only the eligible request; the ignored request and the unrequested adjacent file keep their bytes.
+            RewriteResult mixed = AutoformatCoordinator.Run(root, "format", ["src/ignored.ts", "src/requested.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
+            await Assert.That(mixed.ChangedPaths).IsEquivalentTo(["src/requested.ts"]);
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "requested.ts"))).Contains("let requested = 1;");
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "ignored.ts")).AsSpan().SequenceEqual(ignoredBefore)).IsTrue();
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "adjacent.ts")).AsSpan().SequenceEqual(adjacentBefore)).IsTrue();
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "biome.json")).AsSpan().SequenceEqual(configBefore)).IsTrue();
+        }
+        finally { DeleteTree(root); }
+    }
+
+    /// <summary>
+    /// M0049 C2 F02: one compact native contrast. The root is a single biome.jsonc (JSONC comment, VCS ignore on, issue-template formatter override).
+    /// A nested configuration extends the root with a 2-space indent; the root applies 4 spaces to its own source. Issue-template Markdown with YAML
+    /// front matter keeps its exact bytes, while an unprotected Markdown control and a VCS-ignored tracked source differ as observed. Configuration
+    /// files keep their bytes. Behaviour was observed from Biome 2.6.10 on the same inputs before this test was written.
+    /// </summary>
+    [Test]
+    public async Task RootJsoncNestedConfigFrontMatterOverrideAndVcsIgnoreAreNativeOwnedAndByteExact()
+    {
+        string root = CloneFixture(FixtureOrSkip());
+        try
+        {
+            // Exactly one root configuration, JSONC: the committed template plus VCS ignore and an issue-template formatter-disabled override.
+            JsonNode template = JsonNode.Parse(File.ReadAllText(Path.Combine(root, "biome.json")))!;
+            template["vcs"] = JsonNode.Parse("{\"enabled\":true,\"clientKind\":\"git\",\"useIgnoreFile\":true}");
+            template["overrides"] = JsonNode.Parse("[{\"includes\":[\".github/ISSUE_TEMPLATE/**\"],\"formatter\":{\"enabled\":false}}]");
+            File.Delete(Path.Combine(root, "biome.json"));
+            File.WriteAllText(Path.Combine(root, "biome.jsonc"), "// root JSONC configuration\n" + template.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+
+            // Nested configuration inherits the root with `extends: //` and overrides only the indent width.
+            WriteSample(root, "src/nested/biome.json", "{\"root\": false, \"extends\": \"//\", \"formatter\": {\"indentWidth\": 2}}\n");
+            WriteSample(root, "src/nested/change.ts", "function f() {\n      return 1;\n}\n");
+            WriteSample(root, "src/change.ts", "function g() {\n      return 1;\n}\n");
+
+            // Protected issue template (YAML front matter, formatter disabled by the root override) and an unprotected Markdown control.
+            const string frontMatter = "---\nname:   Bug\nabout: report\n---\n\nBody   text\n";
+            WriteSample(root, ".github/ISSUE_TEMPLATE/bug.md", frontMatter);
+            WriteSample(root, "docs/note.md", "Body   text\n");
+
+            // VCS ignore: a tracked source matched by .gitignore is protected; a tracked source not matched is formatted.
+            File.AppendAllText(Path.Combine(root, ".gitignore"), "src/vcs-ignored.ts\n");
+            WriteSample(root, "src/vcs-ignored.ts", "let   vcs=1\n");
+            WriteSample(root, "src/vcs-eligible.ts", "let   eligible=1\n");
+            Commit(root, "c2 configuration");
+            Git(root, "add", "-f", "src/vcs-ignored.ts");
+            Commit(root, "tracked ignored source");
+
+            byte[] rootConfig = File.ReadAllBytes(Path.Combine(root, "biome.jsonc"));
+            byte[] nestedConfig = File.ReadAllBytes(Path.Combine(root, "src", "nested", "biome.json"));
+            byte[] protectedMarkdown = File.ReadAllBytes(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md"));
+            byte[] vcsIgnored = File.ReadAllBytes(Path.Combine(root, "src", "vcs-ignored.ts"));
+
+            RewriteResult result = AutoformatCoordinator.Run(root, "format",
+                ["src/change.ts", "src/nested/change.ts", "docs/note.md", ".github/ISSUE_TEMPLATE/bug.md", "src/vcs-ignored.ts", "src/vcs-eligible.ts"],
+                noRestore: true, ExecutionInvocation.Disabled.Root, null);
+
+            await Assert.That(result.ChangedPaths).IsEquivalentTo(["src/change.ts", "src/nested/change.ts", "docs/note.md", "src/vcs-eligible.ts"]);
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "change.ts"))).IsEqualTo("function g() {\n    return 1;\n}\n");
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "nested", "change.ts"))).IsEqualTo("function f() {\n  return 1;\n}\n");
+            await Assert.That(File.ReadAllText(Path.Combine(root, "docs", "note.md"))).IsEqualTo("Body text\n");
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md")).AsSpan().SequenceEqual(protectedMarkdown)).IsTrue();
+            await Assert.That(File.ReadAllText(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md"))).IsEqualTo(frontMatter);
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "vcs-ignored.ts")).AsSpan().SequenceEqual(vcsIgnored)).IsTrue();
+            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "vcs-eligible.ts"))).IsEqualTo("let eligible = 1;\n");
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "biome.jsonc")).AsSpan().SequenceEqual(rootConfig)).IsTrue();
+            await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "nested", "biome.json")).AsSpan().SequenceEqual(nestedConfig)).IsTrue();
         }
         finally { DeleteTree(root); }
     }
