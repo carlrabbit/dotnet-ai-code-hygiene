@@ -156,10 +156,11 @@ try {
     Remove-Item -LiteralPath (Join-Path $defaultDirectory 'restore-marker.txt') -Force
     Assert-Smoke ((Get-Fingerprint -Directory $defaultDirectory) -ceq $beforeDev) 'the default directory is back to the verified deployment after cleanup'
 
-    $lockedHandle = [IO.File]::Open($defaultAgentTrace, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
     $lockedMessage = $null
     $lockedStaging = Join-Path $root '.staging-smoke-locked'
+    # Copy before locking: the exclusive lock below is on the selected directory's own apphost, which the copy would need to read.
     Copy-Item -LiteralPath $defaultDirectory -Destination $lockedStaging -Recurse
+    $lockedHandle = [IO.File]::Open($defaultAgentTrace, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
     try { Install-WorkbenchChannelDirectory -Root $root -DirectoryName 'default' -Staging $lockedStaging }
     catch { $lockedMessage = $_.Exception.Message }
     finally { $lockedHandle.Dispose() }
