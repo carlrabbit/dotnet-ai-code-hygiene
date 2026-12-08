@@ -31,7 +31,7 @@ public sealed class BiomeNativeInteropTests
             Commit(root, "sources");
 
             RewriteResult formatted = AutoformatCoordinator.Run(root, "format", ["src"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            string afterFormat = File.ReadAllText(Path.Combine(root, "src", "sample.ts"));
+            string afterFormat = NativeText.ReadAllTextLf(Path.Combine(root, "src", "sample.ts"));
             await Assert.That(formatted.ChangedPaths.Contains("src/sample.ts")).IsTrue();
             // Whitespace only: declarations keep var/let, imports keep their order, and expression bodies are not rewritten.
             await Assert.That(afterFormat).Contains("var legacy = 1;");
@@ -41,8 +41,8 @@ public sealed class BiomeNativeInteropTests
             Commit(root, "formatted");
 
             RewriteResult normalized = AutoformatCoordinator.Run(root, "normalize", ["src"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
-            string sample = File.ReadAllText(Path.Combine(root, "src", "sample.ts"));
-            string modern = File.ReadAllText(Path.Combine(root, "src", "modern.ts"));
+            string sample = NativeText.ReadAllTextLf(Path.Combine(root, "src", "sample.ts"));
+            string modern = NativeText.ReadAllTextLf(Path.Combine(root, "src", "modern.ts"));
             // Curated modernization the native policy really applies: var to const, type-only import, optional chaining, Array shorthand and
             // sorted named specifiers, all observed from the native executable.
             await Assert.That(sample).Contains("const legacy = 1;");
@@ -56,7 +56,7 @@ public sealed class BiomeNativeInteropTests
             await Assert.That(modern).Contains("import { unusedImport } from \"./unused\";");
             await Assert.That(modern.IndexOf("\"./b-effect\"", StringComparison.Ordinal)).IsLessThan(modern.IndexOf("\"./a-effect\"", StringComparison.Ordinal));
             // The biome-ignore suppression is respected: the suppressed declaration keeps let.
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "biome-keep.ts"))).Contains("let kept = 1;");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "biome-keep.ts"))).Contains("let kept = 1;");
             await Assert.That(normalized.ChangedPaths.Contains("src/modern.ts")).IsTrue();
             await Assert.That(normalized.ChangedPaths.Contains("src/biome-keep.ts")).IsFalse();
         }
@@ -75,9 +75,9 @@ public sealed class BiomeNativeInteropTests
         try
         {
             // Project-owned selection in native syntax: a negated pattern for one tracked source under src/.
-            string config = File.ReadAllText(Path.Combine(root, "biome.json")).Replace(
+            string config = NativeText.ReadAllTextLf(Path.Combine(root, "biome.json")).Replace(
                 "\"**/*.{ts,tS,Ts,TS}\"", "\"**/*.{ts,tS,Ts,TS}\", \"!**/src/ignored.ts\"", StringComparison.Ordinal);
-            File.WriteAllText(Path.Combine(root, "biome.json"), config);
+            NativeText.WriteAllText(Path.Combine(root, "biome.json"), config);
             WriteSample(root, "src/requested.ts", "let   requested=1\n");
             WriteSample(root, "src/adjacent.ts", "let   adjacent=1\n");
             WriteSample(root, "src/ignored.ts", "let   ignored=1\n");
@@ -95,7 +95,7 @@ public sealed class BiomeNativeInteropTests
             // Mixed: the native executable formats only the eligible request; the ignored request and the unrequested adjacent file keep their bytes.
             RewriteResult mixed = AutoformatCoordinator.Run(root, "format", ["src/ignored.ts", "src/requested.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null);
             await Assert.That(mixed.ChangedPaths).IsEquivalentTo(["src/requested.ts"]);
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "requested.ts"))).Contains("let requested = 1;");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "requested.ts"))).Contains("let requested = 1;");
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "ignored.ts")).AsSpan().SequenceEqual(ignoredBefore)).IsTrue();
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "adjacent.ts")).AsSpan().SequenceEqual(adjacentBefore)).IsTrue();
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "biome.json")).AsSpan().SequenceEqual(configBefore)).IsTrue();
@@ -116,11 +116,11 @@ public sealed class BiomeNativeInteropTests
         try
         {
             // Exactly one root configuration, JSONC: the committed template plus VCS ignore and an issue-template formatter-disabled override.
-            JsonNode template = JsonNode.Parse(File.ReadAllText(Path.Combine(root, "biome.json")))!;
+            JsonNode template = JsonNode.Parse(NativeText.ReadAllTextLf(Path.Combine(root, "biome.json")))!;
             template["vcs"] = JsonNode.Parse("{\"enabled\":true,\"clientKind\":\"git\",\"useIgnoreFile\":true}");
             template["overrides"] = JsonNode.Parse("[{\"includes\":[\".github/ISSUE_TEMPLATE/**\"],\"formatter\":{\"enabled\":false}}]");
             File.Delete(Path.Combine(root, "biome.json"));
-            File.WriteAllText(Path.Combine(root, "biome.jsonc"), "// root JSONC configuration\n" + template.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            NativeText.WriteAllText(Path.Combine(root, "biome.jsonc"), "// root JSONC configuration\n" + template.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
 
             // Nested configuration inherits the root with `extends: //` and overrides only the indent width.
             WriteSample(root, "src/nested/biome.json", "{\"root\": false, \"extends\": \"//\", \"formatter\": {\"indentWidth\": 2}}\n");
@@ -133,7 +133,7 @@ public sealed class BiomeNativeInteropTests
             WriteSample(root, "docs/note.md", "Body   text\n");
 
             // VCS ignore: a tracked source matched by .gitignore is protected; a tracked source not matched is formatted.
-            File.AppendAllText(Path.Combine(root, ".gitignore"), "src/vcs-ignored.ts\n");
+            NativeText.AppendAllText(Path.Combine(root, ".gitignore"), "src/vcs-ignored.ts\n");
             WriteSample(root, "src/vcs-ignored.ts", "let   vcs=1\n");
             WriteSample(root, "src/vcs-eligible.ts", "let   eligible=1\n");
             Commit(root, "c2 configuration");
@@ -150,13 +150,13 @@ public sealed class BiomeNativeInteropTests
                 noRestore: true, ExecutionInvocation.Disabled.Root, null);
 
             await Assert.That(result.ChangedPaths).IsEquivalentTo(["src/change.ts", "src/nested/change.ts", "docs/note.md", "src/vcs-eligible.ts"]);
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "change.ts"))).IsEqualTo("function g() {\n    return 1;\n}\n");
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "nested", "change.ts"))).IsEqualTo("function f() {\n  return 1;\n}\n");
-            await Assert.That(File.ReadAllText(Path.Combine(root, "docs", "note.md"))).IsEqualTo("Body text\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "change.ts"))).IsEqualTo("function g() {\n    return 1;\n}\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "nested", "change.ts"))).IsEqualTo("function f() {\n  return 1;\n}\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "docs", "note.md"))).IsEqualTo("Body text\n");
             await Assert.That(File.ReadAllBytes(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md")).AsSpan().SequenceEqual(protectedMarkdown)).IsTrue();
-            await Assert.That(File.ReadAllText(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md"))).IsEqualTo(frontMatter);
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, ".github", "ISSUE_TEMPLATE", "bug.md"))).IsEqualTo(frontMatter);
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "vcs-ignored.ts")).AsSpan().SequenceEqual(vcsIgnored)).IsTrue();
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "vcs-eligible.ts"))).IsEqualTo("let eligible = 1;\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "vcs-eligible.ts"))).IsEqualTo("let eligible = 1;\n");
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "biome.jsonc")).AsSpan().SequenceEqual(rootConfig)).IsTrue();
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "nested", "biome.json")).AsSpan().SequenceEqual(nestedConfig)).IsTrue();
         }
@@ -170,7 +170,7 @@ public sealed class BiomeNativeInteropTests
         try
         {
             const string malformed = "{ \"formatter\": ";
-            File.WriteAllText(Path.Combine(root, "biome.json"), malformed);
+            NativeText.WriteAllText(Path.Combine(root, "biome.json"), malformed);
             WriteSample(root, "src/a.ts", "let   a=1\n");
             Commit(root, "malformed");
             byte[] sourceBefore = File.ReadAllBytes(Path.Combine(root, "src", "a.ts"));
@@ -180,7 +180,7 @@ public sealed class BiomeNativeInteropTests
             catch (ProductException observed) { error = observed; }
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("failed with exit code 1");
-            await Assert.That(File.ReadAllText(Path.Combine(root, "biome.json"))).IsEqualTo(malformed);
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "biome.json"))).IsEqualTo(malformed);
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "src", "a.ts")).AsSpan().SequenceEqual(sourceBefore)).IsTrue();
         }
         finally { DeleteTree(root); }
@@ -193,11 +193,11 @@ public sealed class BiomeNativeInteropTests
         try
         {
             // The owner's generated bundle is excluded by project configuration; the adjacent TypeScript change is formatted.
-            string config = File.ReadAllText(Path.Combine(root, "biome.json")).Replace(
+            string config = NativeText.ReadAllTextLf(Path.Combine(root, "biome.json")).Replace(
                 "\"**/*.{ts,tS,Ts,TS}\"", "\"**/*.{ts,tS,Ts,TS}\", \"!**/generated\"", StringComparison.Ordinal);
-            File.WriteAllText(Path.Combine(root, "biome.json"), config);
+            NativeText.WriteAllText(Path.Combine(root, "biome.json"), config);
             Directory.CreateDirectory(Path.Combine(root, "generated"));
-            File.WriteAllText(Path.Combine(root, "generated", "bundle.ts"), new string(' ', FieldBundleBytes) + "let x=1\n");
+            NativeText.WriteAllText(Path.Combine(root, "generated", "bundle.ts"), new string(' ', FieldBundleBytes) + "let x=1\n");
             WriteSample(root, "src/change.ts", "let   change=1\n");
             Commit(root, "field");
             byte[] bundleBefore = File.ReadAllBytes(Path.Combine(root, "generated", "bundle.ts"));
@@ -221,7 +221,7 @@ public sealed class BiomeNativeInteropTests
             catch (ProductException observed) { error = observed; }
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("failed with exit code 1");
-            await Assert.That(File.ReadAllText(Path.Combine(root, "src", "broken.ts"))).IsEqualTo("const = ;\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "src", "broken.ts"))).IsEqualTo("const = ;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -271,7 +271,7 @@ public sealed class BiomeNativeInteropTests
     {
         string root = Path.Combine(Path.GetTempPath(), "biome-native-" + Guid.NewGuid().ToString("N"));
         Git(Path.GetTempPath(), "clone", "--no-hardlinks", "-q", fixture, root);
-        Git(root, "config", "core.autocrlf", "false");
+        Git(root, "config", "core.autocrlf", NativeText.GitAutocrlf);
         Git(root, "config", "user.email", "fixture@localhost");
         Git(root, "config", "user.name", "fixture");
         string sourceModules = Path.Combine(fixture, "node_modules", "@biomejs");
@@ -284,7 +284,7 @@ public sealed class BiomeNativeInteropTests
     {
         string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        File.WriteAllText(full, content);
+        NativeText.WriteAllText(full, content);
     }
 
     private static void Commit(string root, string message)

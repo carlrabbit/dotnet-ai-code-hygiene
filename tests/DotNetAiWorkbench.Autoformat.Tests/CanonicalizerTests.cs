@@ -15,11 +15,11 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string sourcePath = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, """
+        await NativeText.WriteAllTextAsync(project, """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         string fixtureSource = "using System.Collections.Generic;\nclass Sample { int _value; public Sample(int value) { _value = value; } int Value() { return 1; } IReadOnlyList<int> Items() { return new List<int> { 1, 2, 3 }; } void Process(int first, string second, bool third) { }\n // autoformat:retain readability.comments -- keep the annotated member's layout\n void KeepComments() {\n // keep this comment's indentation\n Call();\n CallAgain();\n }\n}";
-        await File.WriteAllTextAsync(sourcePath, fixtureSource);
+        await NativeText.WriteAllTextAsync(sourcePath, fixtureSource);
         _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
@@ -28,7 +28,7 @@ public class CanonicalizerTests
         }
 
         RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
-        string normalized = await File.ReadAllTextAsync(sourcePath);
+        string normalized = await NativeText.ReadAllTextLfAsync(sourcePath);
         await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
         await Assert.That(normalized).Contains("class Sample(int value)");
         await Assert.That(normalized).Contains("IReadOnlyList<int> Items() => [1,");
@@ -39,7 +39,7 @@ public class CanonicalizerTests
         await Assert.That(normalizedLines).Contains("void KeepComments()");
         await Assert.That(normalizedLines).Contains("\n // keep this comment's indentation\n");
         RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
-        string normalizedSecond = await File.ReadAllTextAsync(sourcePath);
+        string normalizedSecond = await NativeText.ReadAllTextLfAsync(sourcePath);
         await Assert.That(normalizedSecond).IsEqualTo(normalized);
         await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
 
@@ -53,11 +53,11 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string source = Path.Combine(root, "Flow.cs");
-        await File.WriteAllTextAsync(project, """
+        await NativeText.WriteAllTextAsync(project, """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         const string fixture = "class Sample { static void Run(string[] args) { var count = 0; for (int i = 0; i < args.Length; i++) { if (args[i].Length == 0) { continue; } count++; } if (count > 1) { count--; } } }\n";
-        await File.WriteAllTextAsync(source, fixture);
+        await NativeText.WriteAllTextAsync(source, fixture);
         _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
@@ -68,14 +68,14 @@ public class CanonicalizerTests
         try
         {
             RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
-            string canonical = await File.ReadAllTextAsync(source);
+            string canonical = await NativeText.ReadAllTextLfAsync(source);
             RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
             RewriteResult formatStable = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, false, null);
 
             await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
             await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
             await Assert.That(formatStable.CSharpOutcome.ChangedCount).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(source)).IsEqualTo(canonical);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(source)).IsEqualTo(canonical);
         }
         finally
         {

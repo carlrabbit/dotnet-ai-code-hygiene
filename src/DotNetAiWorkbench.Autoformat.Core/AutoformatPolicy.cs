@@ -34,8 +34,19 @@ public static class AutoformatPolicy
         .Concat(CSharpCompatibility.SeedValues.Where(seed => !DefaultOptions.Any(option => option.Key == seed.Key)))
         .ToArray();
 
-    /// <summary>The complete seed text: the root cutoff, the [*.cs] section and the seed options, in LF newlines.</summary>
-    internal static string SeedText => "root = true\n\n[*.cs]\n" + string.Join("\n", SeedOptions.Select(option => option.Key + " = " + option.Value)) + "\n";
+    /// <summary>
+    /// The complete seed text: the root cutoff, the [*.cs] section and the seed options, in the platform-native newline (CRLF on Windows, LF elsewhere).
+    /// The seed carries no end_of_line setting, so the file is portable across consumer platforms.
+    /// </summary>
+    internal static string SeedText
+    {
+        get
+        {
+            string newline = Environment.NewLine;
+            return "root = true" + newline + newline + "[*.cs]" + newline
+                + string.Join(newline, SeedOptions.Select(option => option.Key + " = " + option.Value)) + newline;
+        }
+    }
 
     /// <summary>The outcome of establishing the seed.</summary>
     public enum PolicyInitialization

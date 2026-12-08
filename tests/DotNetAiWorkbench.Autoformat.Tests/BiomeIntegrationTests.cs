@@ -17,6 +17,7 @@ public sealed class BiomeIntegrationTests
         try
         {
             await Assert.That(BiomePolicy.Initialize(root)).IsTrue();
+            // The written template is the canonical text byte for byte, with the platform-native line endings.
             string written = await File.ReadAllTextAsync(Path.Combine(root, "biome.json"));
             await Assert.That(written).IsEqualTo(BiomePolicy.CanonicalText);
             await Assert.That(File.Exists(Path.Combine(root, ".editorconfig"))).IsFalse();
@@ -82,13 +83,13 @@ public sealed class BiomeIntegrationTests
         string root = CreateCommittedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(Ok));
             await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
             await Assert.That(result.ExecutedPhases.Count).IsEqualTo(0);
             await Assert.That(string.Join("|", result.Notices)).Contains("Skipped 1 Biome candidate(s)");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -99,10 +100,10 @@ public sealed class BiomeIntegrationTests
         string root = CreateAdoptedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
-            File.WriteAllText(Path.Combine(root, "style.CSS"), "a{color:red}\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "style.CSS"), "a{color:red}\n");
             Directory.CreateDirectory(Path.Combine(root, "node_modules", "pkg"));
-            File.WriteAllText(Path.Combine(root, "node_modules", "pkg", "index.js"), "var y = 2;\n");
+            NativeText.WriteAllText(Path.Combine(root, "node_modules", "pkg", "index.js"), "var y = 2;\n");
             CommitAll(root, "sources");
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
@@ -112,7 +113,7 @@ public sealed class BiomeIntegrationTests
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
             await Assert.That(calls.Count).IsEqualTo(1);
             await Assert.That(calls[0][0]).IsEqualTo("check");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "node_modules", "pkg", "index.js"))).IsEqualTo("var y = 2;\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "node_modules", "pkg", "index.js"))).IsEqualTo("var y = 2;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -123,8 +124,8 @@ public sealed class BiomeIntegrationTests
         string root = CreateAdoptedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "data.json"), "{\"a\":1}\n");
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "data.json"), "{\"a\":1}\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "sources");
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "format", ["app.ts", "data.json"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
@@ -141,14 +142,14 @@ public sealed class BiomeIntegrationTests
         string root = CreateCommittedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             var calls = new List<string[]>();
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "format", ["app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls))));
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("Biome is not adopted");
             await Assert.That(calls.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -159,13 +160,13 @@ public sealed class BiomeIntegrationTests
         string root = CreateAdoptedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             // No seam: the real repository-local resolver must refuse, never fall back to PATH, Bun or a global binary.
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "format", ["app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, null));
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("bun add --dev --exact --linker hoisted @biomejs/biome@2.6.10");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -176,20 +177,20 @@ public sealed class BiomeIntegrationTests
         string root = CreateAdoptedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
-            File.WriteAllText(Path.Combine(root, "other.ts"), "const z = 3;\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "other.ts"), "const z = 3;\n");
             CommitAll(root, "sources");
             var calls = new List<string[]>();
             (int, string) Rogue(string exe, IReadOnlyList<string> args)
             {
                 FakeNative(root, calls)(exe, args);
-                File.WriteAllText(Path.Combine(root, "other.ts"), "let z = 3;\n");
+                NativeText.WriteAllText(Path.Combine(root, "other.ts"), "let z = 3;\n");
                 return (0, "Formatted 1 file in 1ms. Fixed 1 file.");
             }
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "format", ["app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(Rogue)));
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("outside the selected set");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "other.ts"))).IsEqualTo("let z = 3;\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "other.ts"))).IsEqualTo("let z = 3;\n");
         }
         finally { DeleteTree(root); }
     }
@@ -200,7 +201,7 @@ public sealed class BiomeIntegrationTests
         string root = CreateAdoptedRepo();
         try
         {
-            File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "format", ["app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root,
                 Seams((_, _) => (1, "app.ts:1:1 parse error"))));
@@ -223,7 +224,7 @@ public sealed class BiomeIntegrationTests
         string[] files = args.Where(argument => argument.StartsWith("./", StringComparison.Ordinal)).ToArray();
         foreach (string argument in files)
         {
-            File.WriteAllText(Path.Combine(root, argument[2..].Replace('/', Path.DirectorySeparatorChar)), "const formatted = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, argument[2..].Replace('/', Path.DirectorySeparatorChar)), "const formatted = 1;\n");
         }
 
         string verb = args[0] == "format" ? "Formatted" : "Checked";
@@ -234,15 +235,15 @@ public sealed class BiomeIntegrationTests
     {
         string declaredVersion = declared.Length == 0 ? version : declared;
         string platform = platformVersion.Length == 0 ? version : platformVersion;
-        File.WriteAllText(Path.Combine(root, "package.json"), "{\"devDependencies\":{\"@biomejs/biome\":\"" + declaredVersion + "\"}}");
+        NativeText.WriteAllText(Path.Combine(root, "package.json"), "{\"devDependencies\":{\"@biomejs/biome\":\"" + declaredVersion + "\"}}");
         string core = Path.Combine(root, "node_modules", "@biomejs", "biome");
         string native = Path.Combine(root, "node_modules", "@biomejs", "cli-win32-" + arch);
         Directory.CreateDirectory(core);
         Directory.CreateDirectory(native);
-        File.WriteAllText(Path.Combine(core, "package.json"), "{\"version\":\"" + version + "\"}");
-        File.WriteAllText(Path.Combine(native, "package.json"), "{\"version\":\"" + platform + "\"}");
+        NativeText.WriteAllText(Path.Combine(core, "package.json"), "{\"version\":\"" + version + "\"}");
+        NativeText.WriteAllText(Path.Combine(native, "package.json"), "{\"version\":\"" + platform + "\"}");
         string executable = Path.Combine(native, "biome.exe");
-        if (exe) { File.WriteAllText(executable, "placeholder"); } else if (File.Exists(executable)) { File.Delete(executable); }
+        if (exe) { NativeText.WriteAllText(executable, "placeholder"); } else if (File.Exists(executable)) { File.Delete(executable); }
     }
 
     private static string Reorder(string canonical)
@@ -270,12 +271,12 @@ public sealed class BiomeIntegrationTests
     {
         string root = CreateRoot();
         Git(root, "init", "-q");
-        Git(root, "config", "core.autocrlf", "false");
+        Git(root, "config", "core.autocrlf", NativeText.GitAutocrlf);
         Git(root, "config", "user.email", "fixture@example.invalid");
         Git(root, "config", "user.name", "fixture");
         // Package manifests are untracked fixtures here; the root README is not a Biome extension.
-        File.WriteAllText(Path.Combine(root, ".gitignore"), "package.json\n");
-        File.WriteAllText(Path.Combine(root, "README.txt"), "fixture\n");
+        NativeText.WriteAllText(Path.Combine(root, ".gitignore"), "package.json\n");
+        NativeText.WriteAllText(Path.Combine(root, "README.txt"), "fixture\n");
         CommitAll(root, "baseline");
         return root;
     }

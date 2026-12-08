@@ -147,7 +147,7 @@ public sealed class CSharpWorkspacePreferenceTests
         {
             string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            await File.WriteAllTextAsync(full, content);
+            await NativeText.WriteAllTextAsync(full, content);
         }
 
         using Process process = Process.Start(new ProcessStartInfo("dotnet", ["restore", Path.Combine(root, "Fixture.csproj"), "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!;

@@ -1,0 +1,3 @@
+# Git stores ordinary text as LF. Each checkout uses the platform-native line ending: CRLF on Windows (core.autocrlf=true), LF on Linux/macOS.
+# No blanket eol override: an eol attribute would contradict the native policy. Binary or intentionally non-native fixture data is marked -text explicitly.
+* text=auto

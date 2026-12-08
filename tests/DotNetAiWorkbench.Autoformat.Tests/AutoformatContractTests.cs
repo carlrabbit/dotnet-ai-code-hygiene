@@ -72,12 +72,12 @@ public class AutoformatContractTests
         {
             string source = Path.Combine(root, "Sample.cs");
             const string original = "public class Sample{ }\n";
-            await File.WriteAllTextAsync(source, original);
+            await NativeText.WriteAllTextAsync(source, original);
             foreach (string[] args in new[] { new[] { "--check" }, new[] { "--changed" }, new[] { "format", "Sample.cs", "--check" }, new[] { "normalize", "--changed" } })
             {
                 (int exitCode, _) = await RunAutoformatCliAsync(root, args);
                 await Assert.That(exitCode).IsNotEqualTo(0);
-                await Assert.That(await File.ReadAllTextAsync(source)).IsEqualTo(original);
+                await Assert.That(await NativeText.ReadAllTextLfAsync(source)).IsEqualTo(original);
             }
         }
         finally { Directory.Delete(root, true); }
@@ -88,8 +88,8 @@ public class AutoformatContractTests
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        await File.WriteAllTextAsync(source, "class Sample { }\n");
+        await NativeText.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await NativeText.WriteAllTextAsync(source, "class Sample { }\n");
         await RestoreProjectAsync(root, project);
         try
         {
@@ -97,7 +97,7 @@ public class AutoformatContractTests
             var seams = new CSharpSeams((_, phase, files, diagnostics, noRestore) =>
             {
                 calls.Add((phase, noRestore, string.Join(",", diagnostics)));
-                if (phase == "sdk-combined") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
+                if (phase == "sdk-combined") { NativeText.WriteAllText(files[0], "class Sample { int Value; }\n"); }
                 return (0, string.Empty);
             }, null);
             RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
@@ -106,7 +106,7 @@ public class AutoformatContractTests
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true, string.Join(",", plan.SdkDiagnostics)) });
             await Assert.That(string.Join(",", result.CSharpOutcome.RuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
             await Assert.That(result.ChangedPaths).IsEquivalentTo(new[] { "Sample.cs" });
-            await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(source)).Contains("Value");
         }
         finally { Directory.Delete(root, true); }
     }
@@ -119,8 +119,8 @@ public class AutoformatContractTests
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
         try
         {
-            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(source, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await NativeText.WriteAllTextAsync(source, "class Sample { }\n");
             await RestoreProjectAsync(root, project);
             var calls = new List<(string Phase, string Diagnostics)>();
             var seams = new CSharpSeams((_, phase, _, diagnostics, _) =>
@@ -140,8 +140,8 @@ public class AutoformatContractTests
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        await File.WriteAllTextAsync(source, "class Sample { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
+        await NativeText.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await NativeText.WriteAllTextAsync(source, "class Sample { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
         _ = AutoformatPolicy.Initialize(root);
         await RestoreProjectAsync(root, project);
         try
@@ -149,7 +149,7 @@ public class AutoformatContractTests
             string? styleInput = null;
             var seams = new CSharpSeams((_, phase, files, _, _) =>
             {
-                if (phase == "sdk-combined") { styleInput = File.ReadAllText(files[0]); }
+                if (phase == "sdk-combined") { styleInput = NativeText.ReadAllTextLf(files[0]); }
                 return (0, string.Empty);
             }, null);
             RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
@@ -158,7 +158,7 @@ public class AutoformatContractTests
             await Assert.That(styleInput!).Contains("class Sample { static void Run(string[] args) {");
             // Phase 4 (single readability layout): the custom layout's own blank-line ownership is applied once after
             // SDK whitespace. Brace expansion is SDK-owned and this stubbed run has no SDK, so the braces stay compact.
-            await Assert.That(await File.ReadAllTextAsync(source)).Contains("int count = 0;\n\nif (count > 1)");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(source)).Contains("int count = 0;\n\nif (count > 1)");
             await Assert.That(result.CSharpOutcome.ChangedCount).IsEqualTo(1);
         }
         finally { Directory.Delete(root, true); }
@@ -169,21 +169,21 @@ public class AutoformatContractTests
     {
         string root = CreateRepo();
         string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        await File.WriteAllTextAsync(source, "public class Sample { }\n");
+        await NativeText.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await NativeText.WriteAllTextAsync(source, "public class Sample { }\n");
         await RestoreProjectAsync(root, project);
         try
         {
             var seams = new CSharpSeams((_, phase, files, _, _) =>
             {
-                if (phase == "sdk-combined") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
+                if (phase == "sdk-combined") { NativeText.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
                 return (0, string.Empty);
             }, null);
             ProductException? observed = null;
             try { _ = AutoformatCoordinator.RunCSharp(root, "normalize", [], false, ExecutionInvocation.Disabled.Root, false, seams); } catch (ProductException error) { observed = error; }
             await Assert.That(observed).IsNotNull();
             await Assert.That(observed!.Message).Contains("formatting is incomplete");
-            await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value = 1");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(source)).Contains("Value = 1");
         }
         finally { Directory.Delete(root, true); }
     }
@@ -196,9 +196,9 @@ public class AutoformatContractTests
             string root = Path.Combine(Path.GetTempPath(), "autoformat-git-contract-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "**/obj/\n**/bin/\n");
-            await File.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            await File.WriteAllTextAsync(source, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "**/obj/\n**/bin/\n");
+            await NativeText.WriteAllTextAsync(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            await NativeText.WriteAllTextAsync(source, "class Sample { }\n");
             await GitAsync(root, "init", "-q", "-b", "main");
             await GitAsync(root, "config", "user.email", "test@example.invalid");
             await GitAsync(root, "config", "user.name", "Test");
@@ -210,7 +210,7 @@ public class AutoformatContractTests
                 var seams = new CSharpSeams((_, _, _, _, _) =>
                 {
                     if (mutation == "head") { RunGit(root, "commit", "--allow-empty", "-qm", "concurrent"); }
-                    else { File.WriteAllText(Path.Combine(root, "Other.cs"), "class Other {}\n"); RunGit(root, "add", "Other.cs"); }
+                    else { NativeText.WriteAllText(Path.Combine(root, "Other.cs"), "class Other {}\n"); RunGit(root, "add", "Other.cs"); }
                     return (0, string.Empty);
                 }, null);
                 ProductException? error = null;

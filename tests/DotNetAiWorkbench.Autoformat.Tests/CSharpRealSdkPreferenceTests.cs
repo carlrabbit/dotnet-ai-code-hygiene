@@ -34,8 +34,8 @@ public sealed class CSharpRealSdkPreferenceTests
 
             // Format: real SDK, no preflight. Root applies 4 spaces; the nested configuration applies 2 spaces to its own file.
             AutoformatCoordinator.RunCSharp(root, "format", [rootFile, nestedFile], noRestore: false, ExecutionInvocation.Disabled.Root, requireCleanCheckpoint: false, csharpSeams: null);
-            string formattedRoot = await File.ReadAllTextAsync(rootFile);
-            string formattedNested = await File.ReadAllTextAsync(nestedFile);
+            string formattedRoot = await NativeText.ReadAllTextLfAsync(rootFile);
+            string formattedNested = await NativeText.ReadAllTextLfAsync(nestedFile);
             // Method sits at depth two (namespace, class): 4-space root gives 8 spaces; 2-space nested gives 4 spaces.
             await Assert.That(formattedRoot).Contains("\n        void Method()");
             await Assert.That(formattedNested).Contains("\n    void Method()");
@@ -70,7 +70,7 @@ public sealed class CSharpRealSdkPreferenceTests
         {
             string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            await File.WriteAllTextAsync(full, content);
+            await NativeText.WriteAllTextAsync(full, content);
         }
 
         using Process process = Process.Start(new ProcessStartInfo("dotnet", ["restore", Path.Combine(root, "Fixture.csproj"), "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!;

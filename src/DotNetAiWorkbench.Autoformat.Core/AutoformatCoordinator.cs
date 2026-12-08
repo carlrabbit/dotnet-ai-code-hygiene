@@ -264,6 +264,8 @@ public static class AutoformatCoordinator
             return new RewriteResult(run.Command, [], notices, [], new CSharpOutcome(0, 0, 0, []));
         }
 
+        // The Git line-ending preflight runs before any snapshot, checkpoint, restore or write; a non-Git root is not checked.
+        LineEndingPolicy.Require(span, root);
         span.AddWorkload("selectedFiles", knownEligible);
         if (candidateCount > 0) { span.AddWorkload("candidateFiles", candidateCount); }
 

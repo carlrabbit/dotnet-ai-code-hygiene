@@ -56,7 +56,7 @@ public sealed class RazorCliContractTests
                 byte[][] normalized = Read(root, Selected);
                 for (int i = 0; i < Selected.Length; i++) { await Assert.That(normalized[i].AsSpan().SequenceEqual(formatted[i])).IsTrue(); }
 
-                using JsonDocument record = JsonDocument.Parse(await File.ReadAllTextAsync(metricsPath));
+                using JsonDocument record = JsonDocument.Parse(await NativeText.ReadAllTextLfAsync(metricsPath));
                 JsonElement workload = record.RootElement.GetProperty("workload").GetProperty("counters");
                 // One selectedFiles total for the four eligible files; Bad.razor is skipped before it becomes eligible.
                 await Assert.That(workload.GetProperty("selectedFiles").GetInt64()).IsEqualTo(4L);
@@ -91,7 +91,7 @@ public sealed class RazorCliContractTests
             await Assert.That(result.Stderr).Contains("components/Local.razor");
             await Assert.That(result.Stderr).Contains("No changes were made.");
             await Assert.That(File.ReadAllBytes(Path.Combine(root, "components", "Local.razor")).AsSpan().SequenceEqual(before)).IsTrue();
-            await Assert.That(File.ReadAllText(Path.Combine(root, "_Imports.razor"))).IsEqualTo("@preservewhitespace true\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "_Imports.razor"))).IsEqualTo("@preservewhitespace true\n");
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }
@@ -133,15 +133,15 @@ public sealed class RazorCliContractTests
     {
         string root = LifecycleTestSupport.CreateRoot();
         LifecycleTestSupport.Git(root, "init", "-q");
-        LifecycleTestSupport.Git(root, "config", "core.autocrlf", "false");
+        LifecycleTestSupport.Git(root, "config", "core.autocrlf", NativeText.GitAutocrlf);
         LifecycleTestSupport.Git(root, "config", "user.email", "fixture@example.invalid");
         LifecycleTestSupport.Git(root, "config", "user.name", "fixture");
-        File.WriteAllText(Path.Combine(root, "global.json"), GlobalJson);
+        NativeText.WriteAllText(Path.Combine(root, "global.json"), GlobalJson);
         foreach ((string relative, string content) in files)
         {
             string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content, new UTF8Encoding(false));
+            File.WriteAllText(full, NativeText.Convert(content), new UTF8Encoding(false));
         }
 
         LifecycleTestSupport.CommitAll(root, "fixture");
@@ -156,7 +156,7 @@ public sealed class RazorCliContractTests
         string[] expected = [RazorFormattingTests.OracleAAfter, RazorFormattingTests.OracleBAfter, RazorFormattingTests.OracleCAfter, RazorFormattingTests.OracleDAfter, Malformed];
         for (int i = 0; i < expected.Length; i++)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(expected[i]);
+            byte[] bytes = Encoding.UTF8.GetBytes(NativeText.Convert(expected[i]));
             if (!actual[i].AsSpan().SequenceEqual(bytes)) { throw new InvalidOperationException($"Oracle bytes differ for file index {i}."); }
         }
     }

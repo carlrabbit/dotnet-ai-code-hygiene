@@ -79,6 +79,8 @@ static int Initialize(string output, ExecutionScope scope)
 {
     ValidateOutput(output);
     string repo = FindRoot();
+    // The Git line-ending preflight refuses a violating repository before any seed is written.
+    LineEndingPolicy.Require(scope, repo);
     // The seed is created only when no root .editorconfig exists; an existing one is never read, repaired or replaced.
     AutoformatPolicy.PolicyInitialization outcome;
     using (ExecutionScope policy = scope.Child("policy.initialize", measureResources: false))
@@ -106,6 +108,7 @@ static int InitializeBiome(string output, ExecutionScope scope)
 {
     ValidateOutput(output);
     string repo = FindRoot();
+    LineEndingPolicy.Require(scope, repo);
     BiomePolicy.BiomeInitOutcome outcome;
     using (ExecutionScope policy = scope.Child("policy.biome", measureResources: false))
     {
