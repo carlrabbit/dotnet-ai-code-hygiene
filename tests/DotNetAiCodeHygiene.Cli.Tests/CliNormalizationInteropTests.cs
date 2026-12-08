@@ -63,6 +63,44 @@ public sealed class CliNormalizationInteropTests
         finally { CliTestFiles.DeleteTree(repo); }
     }
 
+    /// <summary>
+    /// M0049 C1 F02, delegated Hygiene normalize: an incompatible effective preference in a nested configuration is refused by the same
+    /// targeted preflight before any write, with HEAD, the index and the selected bytes unchanged.
+    /// </summary>
+    [Test]
+    public async Task NormalizeRefusesAnIncompatibleNestedPreferenceBeforeAnyWriteThroughTheProductionDelegation()
+    {
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-normalize-preference-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(repo, "app"));
+            Git(repo, "init", "-q", "-b", "main");
+            Git(repo, "config", "user.email", "fixture@example.invalid");
+            Git(repo, "config", "user.name", "Normalization Fixture");
+            await File.WriteAllTextAsync(Path.Combine(repo, "app", "app.csproj"), Project);
+            string native = Path.Combine(repo, "app", "Native.cs");
+            const string source = "public class Native\n{\n    public object Ordinary = new object();\n}\n";
+            await File.WriteAllTextAsync(native, source);
+            // The nested configuration overrides the seeded root value with an incompatible effective preference.
+            await File.WriteAllTextAsync(Path.Combine(repo, "app", ".editorconfig"), "[*.cs]\ncsharp_style_var_elsewhere = true:warning\n");
+
+            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
+            Git(repo, "add", "-A");
+            Git(repo, "commit", "-q", "-m", "preference fixture");
+            string headBefore = Git(repo, "rev-parse", "HEAD");
+            byte[] before = await File.ReadAllBytesAsync(native);
+
+            Invocation normalize = await RunProduction(repo, "normalize", "--output", "json");
+
+            await Assert.That(normalize.ExitCode).IsNotEqualTo(0);
+            await Assert.That(normalize.StandardError).Contains("csharp_style_var_elsewhere=true");
+            await Assert.That((await File.ReadAllBytesAsync(native)).AsSpan().SequenceEqual(before)).IsTrue();
+            await Assert.That(Git(repo, "rev-parse", "HEAD")).IsEqualTo(headBefore);
+            await Assert.That(Git(repo, "diff", "--cached", "--name-only")).IsEmpty();
+        }
+        finally { CliTestFiles.DeleteTree(repo); }
+    }
+
     private sealed record Invocation(int ExitCode, string StandardOutput, string StandardError);
 
     /// <summary>Runs the real command composition with the production Git and Autoformat boundaries, rooted at <paramref name="repo"/>.</summary>
