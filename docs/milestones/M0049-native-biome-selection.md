@@ -126,8 +126,8 @@ Review of `1c05046b828a587541b04acc8ee48d0cf7cc6393` requires [C1 focused comple
 
 ## Active amendment A3 — suspend Hygiene and install active tools directly
 
-Read [A3](M0049-native-biome-selection-A3.md) for the complete active engineering and local installation contract. Autoformat and AgentTrace are the active products; Hygiene is dormant. Install real apphosts in fixed default/dev directories, with no launcher. A3 governs remaining validation, including no further Hygiene execution. A2/C1 formatter outcomes and recorded evidence remain binding. 
+Read [A3](M0049-native-biome-selection-A3.md) for the complete active engineering and local installation contract. Autoformat and AgentTrace are the active products; Hygiene is dormant. Install real apphosts in fixed default/dev directories, with no launcher. A3 governs remaining validation, including no further Hygiene execution. A2/C1 formatter outcomes and recorded evidence remain binding.
 
 ## Documentation and completion
 
-Planner will reconcile `docs/specs/REWRITES.md`, `docs/PROJECT-GUIDANCE.md`, README, embedded `src/DotNetAiWorkbench.Autoformat.Cli/Skill/SKILL.md`, relevant Hygiene skill/profile spec, help assertions/engineering documentation, provider planning extension and index after source review. Implementer updates actual command help strings and executable test expectations where needed, not narrative docs; report factual command changes, native probe results and checks in ledger or compact evidence JSON. No user environment changes, publication or deployment. 
+Planner will reconcile `docs/specs/REWRITES.md`, `docs/PROJECT-GUIDANCE.md`, README, embedded `src/DotNetAiWorkbench.Autoformat.Cli/Skill/SKILL.md`, relevant Hygiene skill/profile spec, help assertions/engineering documentation, provider planning extension and index after source review. Implementer updates actual command help strings and executable test expectations where needed, not narrative docs; report factual command changes, native probe results and checks in ledger or compact evidence JSON. No user environment changes, publication or deployment.
