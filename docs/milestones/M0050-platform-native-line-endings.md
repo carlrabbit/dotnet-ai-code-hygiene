@@ -45,7 +45,7 @@ Use focused authoritative eng/autoformat/validate.ps1 selections (-Help, -Projec
 
 ## Operational instructions
 
-Follow AGENTS.md and existing engineering commands. Use the existing AgentTrace skill/session workflow if applicable to the execution environment; trace session entry and exit, keep command events paired, record factual evidence in ledger. No new tracing infrastructure. Commit implementation to this planning PR branch for independent review; do not merge.
+Follow AGENTS.md and existing engineering commands. Commit implementation to this planning PR branch for independent review; do not merge.
 
 ## Completion note
 
