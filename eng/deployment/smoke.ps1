@@ -102,8 +102,9 @@ try {
             $dotnetAutoformat = Invoke-WorkbenchProcess -FilePath 'dotnet' -Arguments @('autoformat', '--build-info')
             $autoformatIdentity = $dotnetAutoformat.Stdout | ConvertFrom-Json
             Assert-Smoke ($dotnetAutoformat.ExitCode -eq 0 -and $autoformatIdentity.tool -ceq 'autoformat' -and $autoformatIdentity.deploymentId -ceq $defaultIdentity.deploymentId) 'dotnet autoformat --build-info resolves the default apphost through PATH'
-            $help = Invoke-WorkbenchProcess -FilePath 'dotnet' -Arguments @('autoformat', '--help')
-            Assert-Smoke ($help.ExitCode -eq 0 -and $help.Stdout.Length -gt 0) 'dotnet autoformat --help runs with arguments from the consumer directory'
+            # Not $help: the script's [switch] $Help parameter is the same variable, case-insensitively.
+            $helpProbe = Invoke-WorkbenchProcess -FilePath 'dotnet' -Arguments @('autoformat', '--help')
+            Assert-Smoke ($helpProbe.ExitCode -eq 0 -and $helpProbe.Stdout.Length -gt 0) 'dotnet autoformat --help runs with arguments from the consumer directory'
 
             $stale = @{ WORKBENCH_HOME = 'C:\stale'; WORKBENCH_DEV = '1'; WORKBENCH_REVISION = ('0' * 40) + '-20000101T000000Z-00000000'; AGENTTRACE_SESSION = 'stale' }
             $withStale = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('--build-info') -Environment $stale
