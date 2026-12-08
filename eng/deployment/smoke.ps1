@@ -79,7 +79,9 @@ try {
     $timings['default publish'] = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     Assert-Smoke ($deployDefault.ExitCode -eq 0 -and $deployDefault.Stdout -match 'Channel: default') 'default deploy succeeds from the saved setup'
     $defaultFiles = @(Get-ChildItem -LiteralPath $defaultDirectory -File | ForEach-Object Name)
-    Assert-Smoke (@('dotnet-autoformat.exe', 'agenttrace.exe', 'DotNetAiWorkbench.Autoformat.Cli.dll', 'DotNetAiWorkbench.AgentTrace.Cli.dll') | Where-Object { $_ -notin $defaultFiles }).Count -eq 0 'default holds both command apphosts and their managed assemblies'
+    $expectedDefault = @('dotnet-autoformat.exe', 'agenttrace.exe', 'DotNetAiWorkbench.Autoformat.Cli.dll', 'DotNetAiWorkbench.AgentTrace.Cli.dll')
+    $missingDefault = @($expectedDefault | Where-Object { $_ -notin $defaultFiles })
+    Assert-Smoke ($missingDefault.Count -eq 0) 'default holds both command apphosts and their managed assemblies'
     Assert-Smoke (@($defaultFiles | Where-Object { $_ -match 'Hygiene|Launcher|dotnet-hygiene' }).Count -eq 0) 'default holds no Hygiene or launcher files'
     Assert-Smoke (@(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -in 'active.json', 'dev.json', 'manifest.json', 'bin', 'deployments' }).Count -eq 0) 'no pointer, manifest or legacy state is created'
 
