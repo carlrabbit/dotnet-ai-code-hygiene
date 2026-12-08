@@ -1,10 +1,12 @@
 # Supported .NET Hygiene Profile
 
+Hygiene is dormant as of M0049. This specification is retained for future explicitly authorized development, not an active Workbench installation or test gate.
+
 ## Current contract: `dotnet-11 v3`
 
-M0027 assigns the root `.editorconfig` mechanical formatting block to Autoformat. M0034 A2 adds three fixed layout keys to that block (`csharp_preserve_single_line_statements = false`, `csharp_preserve_single_line_blocks = false`, `csharp_new_line_before_members_in_anonymous_types = true`); a recognized historical block (the original revision or the M0034 expanded revision) is migrated in place by an explicit `dotnet autoformat init`, which removes only the retired owned severities and adds missing layout keys; no other block shape is rewritten. M0040 retires IDE0004 and IDE0005: the managed block no longer contains their severities, and standalone formatting requires the current block. Its `root = true` and `# autoformat profile:begin/end` boundaries are valid EditorConfig syntax. The Autoformat block sets SDK whitespace/import preferences and the approved IDE0011, IDE0034, IDE0036, IDE0040, IDE0037, and IDE0090 severities. Autoformat validates these values against eligible project sources' effective nested EditorConfig settings; conflicts are reported rather than overwritten. Hygiene no longer projects or adopts mechanical formatter settings. The Hygiene `dotnet-11 v3` marker continues to govern its analysis infrastructure and StyleCop policy.
+M0049 makes `.editorconfig` project-owned: bootstrap/update use Autoformat's ordinary seed only when the root file is absent, never rewrite an existing file, and do not require markers, root=true or effective mechanical conformity. Hygiene v3 still owns analysis infrastructure and StyleCop policy. Delegated normalize validates the same finite custom C# compatibility inventory as standalone Autoformat; profile analysis itself does not. See [REWRITES](REWRITES.md).
 
-Version 3 makes mechanical settings a coherent fixed profile owned by Autoformat. Only the current `dotnet-11` version 3 marker and current configuration are supported. Historical profile markers (versions 1 and 2) and configuration that names retired or non-configurable rule identifiers are rejected before any file changes; this product performs no historical profile or configuration migration and provides no compatibility adapter. The owner archives or resolves incompatible state explicitly, then runs `dotnet hygiene bootstrap`. Local `modernization-decisions.json` is never interpreted as approval or source suppression.
+Version 3 retains the independent Hygiene analysis profile. Only the current `dotnet-11` version 3 marker and current configuration are supported. Historical profile markers (versions 1 and 2) and configuration that names retired or non-configurable rule identifiers are rejected before any file changes; this product performs no historical profile or configuration migration and provides no compatibility adapter. The owner archives or resolves incompatible state explicitly, then runs `dotnet hygiene bootstrap`. Local `modernization-decisions.json` is never interpreted as approval or source suppression.
 
 Earlier M0005 and M0010 profile contracts below are historical where they conflict with the version 3 contract above. Update does not migrate version 1 or 2 repositories.
 
@@ -171,32 +173,9 @@ The repository root `Directory.Build.props` imports the namespaced profile fragm
 
 Project-local settings may still override imported props. The profile rule validates effective project values and reports such conflicts; bootstrap/update do not rewrite arbitrary project files merely to win precedence.
 
-### Root EditorConfig profile block
+### Root EditorConfig ownership
 
-The repository-root `.editorconfig` is the supported editor/analyzer configuration surface. Bootstrap/update maintain a clearly delimited hygiene-owned block and preserve unrelated user content.
-
-The root config must stop parent-directory inheritance:
-
-```text
-root = true
-```
-
-The managed C# projection is composed in canonical rule order. The current default contributions are:
-
-```ini
-[*.cs]
-# hygiene rule: style.braces.required
-csharp_prefer_braces = true
-dotnet_diagnostic.IDE0011.severity = error
-
-# hygiene rule: style.accessibility.explicit
-dotnet_style_require_accessibility_modifiers = always
-dotnet_diagnostic.IDE0040.severity = error
-```
-
-`root = true` is mandatory profile infrastructure. Braces/accessibility and the approved SDK mechanical diagnostic settings are fixed, non-disableable v3 policy.
-
-Deeper/user EditorConfig entries are allowed, but they must not conflict with fixed v3 values for eligible C# files. The root `root = true` prevents parent inheritance. Files included by multiple projects are validated deterministically; loose/unprojected C# files are outside profile project validation.
+Existing root/nested configuration belongs to the project. Bootstrap/update seed the ordinary Autoformat defaults only when absent; no mandatory block, root cutoff or style preference validation by Hygiene. Do not change project config to satisfy historical profile markers. Native SDK preferences remain project-owned; custom C# normalize conflicts are checked by the delegated Autoformat engine.
 
 ## Severity policy
 
@@ -228,9 +207,9 @@ No category-wide/all-analyzer severity override is generated by hygiene.
 Rationale: one predictable, tested .NET analyzer/code-style baseline keeps agents independent of ambient defaults. Only explicitly selected diagnostics are hardened, avoiding indiscriminate warnings-as-errors policy.
 
 Version: `2`
-Output: deterministic finding  
-Configurable: no  
-Ignorable: no  
+Output: deterministic finding
+Configurable: no
+Ignorable: no
 Deterministic remediation: yes
 
 The repository must effectively use, for every supported SDK-style C# project:
@@ -245,7 +224,7 @@ Repository-configured `TreatWarningsAsErrors=true` or non-empty `WarningsAsError
 
 The rule does not require a specific `TargetFramework`; the supported analyzer/runtime baseline is the .NET 11 SDK line.
 
-The rule validates effective MSBuild property values for Debug and Release evaluations and mandatory profile plumbing, not only whether canonical text happens to exist in generated artifacts. It scans repository project/import configuration for warning-promotion declarations, including project files, `.props`, and `.targets` files. Enabled style rules independently validate their effective EditorConfig contributions.
+The rule validates effective MSBuild property values for Debug and Release evaluations and mandatory profile plumbing, not only whether canonical text happens to exist in generated artifacts. It scans repository project/import configuration for warning-promotion declarations, including project files, `.props`, and `.targets` files.
 
 Its deterministic remediation installs/reconciles only the profile-owned marker/artifacts/managed sections described above. It does not rewrite arbitrary nested project/EditorConfig overrides.
 
@@ -253,10 +232,10 @@ Its deterministic remediation installs/reconciles only the profile-owned marker/
 
 Rationale: the product owns its supported policy rather than composing overlapping style-policy stacks. Automatic removal is unsafe because dependency and policy impact require caller judgment.
 
-Version: `1`  
-Output: deterministic finding  
-Configurable: no  
-Ignorable: no  
+Version: `1`
+Output: deterministic finding
+Configurable: no
+Ignorable: no
 Deterministic remediation: none
 
 StyleCop analyzers are outside and conflict with the supported hygiene policy.

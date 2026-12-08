@@ -1,5 +1,7 @@
 # Public Documentation
 
+Current authority (M0049): README documents only active Autoformat and AgentTrace, direct default/dev installation, seed-only native configuration and minimal reports. Hygiene is dormant; previous lifecycle guidance is retained in `HYGIENE-DORMANT.md` and the existing specs. The older milestone documentation obligations below are historical where inconsistent with this current contract.
+
 At M0005 completion, README/public docs must explain the supported-profile lifecycle:
 
 ```text

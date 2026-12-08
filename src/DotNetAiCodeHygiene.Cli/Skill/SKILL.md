@@ -5,9 +5,11 @@ description: Use the transitional dotnet hygiene command for .NET repository rev
 
 # dotnet hygiene
 
+**Dormant tool.** M0049 excludes Hygiene from default builds, validation, distribution and local deployment. Do not use this skill for ordinary milestones; the command examples apply only to explicitly authorized future Hygiene development with a separately built CLI.
+
 `dotnet hygiene` (tool package `DotNetAiCodeHygiene.Tool`) is the transitional Hygiene host. It keeps deterministic findings, selected semantic-review work and the bootstrap, baseline and gate lifecycle for a Git repository. It delegates mechanical formatting to `dotnet autoformat`, which is a separate tool with its own policy. Hygiene's semantic review is judgment work that you perform on the selected items. The tool itself makes no model or provider calls.
 
-Use `dotnet hygiene --build-info` to diagnose the executing workbench build. Ordinary work uses the installed default; no version selection is required. For setup or explicitly authorized workbench development, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup).
+Use `dotnet hygiene --build-info` to diagnose the executing workbench build. There is no active default Hygiene installation in M0049. For setup or explicitly authorized workbench development, see [Workbench operating instructions](https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup).
 
 Run it from inside the target Git repository. Use the `check` subcommands for read-only inspection, and use the bare command only when the user asked for the Hygiene lifecycle.
 

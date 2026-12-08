@@ -5,10 +5,9 @@
 ```text
 DotNetAiWorkbench.slnx
 ├── dotnet autoformat -> Autoformat engine -> SDK project/Git services
-├── dotnet hygiene (transitional) -> review/profile host -> Autoformat engine
 └── agenttrace -> append-only event stores -> deterministic pairing/report projections
 
-legacy check/bootstrap/update
+Dormant Hygiene source (not in active solution): check/bootstrap/update
 -> explicit RuleCatalog
 -> independent in-process rule modules
 -> host result materialization
@@ -27,9 +26,9 @@ Autoformat format/normalize
 
 Standalone mixed runs use one shared lifecycle owned by `AutoformatCoordinator`: a single snapshot, one checkpoint with a tracked baseline, the restore guard, the C# phases, then `razor-layout`, then the Biome phases (`biome-format` or `biome-check` batches), each on its eligible owner set, with a per-language boundary proof after each and one finalization over the union. There are exactly two operational modes over that lifecycle: standalone multi-language runs (`AutoformatCoordinator.Run`, clean checkpoint required, built-in Razor and adopted Biome allowed) and Hygiene's C#-only delegation (`AutoformatCoordinator.RunCSharpForHygiene`, no clean checkpoint, normal restore, pre-existing dirty worktree permitted, no Razor or Biome). No compatibility facade exists; Hygiene reaches the coordinator through the `HygieneFormatting` domain translation only.
 
-The GitHub repository name is historical; the root solution is the workbench monorepo. Autoformat is independently executable and has no reference to Hygiene profile, review, audit or index code. Transitional Hygiene delegates formatting to Autoformat and retains its semantic-review capabilities.
+The GitHub repository name is historical; the root solution is the workbench monorepo. Autoformat is independently executable and has no reference to Hygiene profile, review, audit or index code. Dormant Hygiene source delegates C# formatting to Autoformat and retains its semantic-review capabilities; it is not built or distributed by default.
 
-The workbench solution is `DotNetAiWorkbench.slnx`; the historical GitHub repository name remains unchanged. `dotnet autoformat` owns its fixed mechanical policy and source transforms. `dotnet hygiene` delegates formatting to Autoformat and keeps its independent profile/lifecycle and semantic-review host. The Autoformat command session owns target discovery, language-specific SDK/project and native tool context where needed, source syntax, snapshots and Git checkpoint operations; it does not construct compilations or semantic-review facts.
+The workbench solution is `DotNetAiWorkbench.slnx`; the historical GitHub repository name remains unchanged. `dotnet autoformat` owns fixed custom transforms and delegates native settings to project-owned configuration. Dormant Hygiene delegates C# formatting and keeps independent profile/lifecycle and semantic-review code. The Autoformat command session owns target discovery, language-specific SDK/project and native tool context where needed, source syntax, snapshots and Git checkpoint operations; it does not construct compilations or semantic-review facts.
 
 `agenttrace` is a separate local event-only CLI with no references to Autoformat or Hygiene and no process execution path. Each recording call appends one caller-keyed event with UTC time, session and optional actor. Session/actor lifecycle labels are annotations, not state. Ordinary command starts preserve exact command text and its SHA-256 fingerprint; sensitive command starts and ends preserve only the unkeyed fingerprint, sensitivity flag, optional caller label and applicable outcome. Sensitive commands have no inferred or supplied command name; `--name` is reserved for declared operations. Read-time pairing matches by session, actor, fingerprint or operation name, and optional caller label; overlapping identical starts pair FIFO with ambiguity disclosed. Under the JSONL writer lock, appends discard a malformed partial final record while preserving prior complete records and emit a stderr warning; syntactically valid unterminated JSON is preserved and separated before the next event. Default per-session JSONL and configured SQLite WAL retain the same raw event schema, while explicitly configured local absolute paths allow repositories to share a store. Reports and exports distinguish stored events from pairing/timing interpretations and label manual command activity as agent-reported. Native hook registration (M0041) adds one explicit, optional source without a new event family or persistent registry: `agenttrace ingest claude|codex` reads one documented hook payload from stdin, maps it through a small provider-specific parser onto the existing vocabulary, and appends it with `source` and `invocationId` metadata. Hook pairs correlate by exact native invocation within the logical session and never match manual events; compaction pairs first in, first out inside the native session scope. Routing uses the payload working directory's Git root and an adopted-repository check, sessions and actors come from inherited launch keys or the native session, and the default capture policy stores fingerprints only. Ingestion is synchronous, never prints decisions, never exits 2 and never executes or alters recorded activity. `agenttrace hooks install|status|uninstall claude|codex` edits only the exact AgentTrace handler groups in the user's runtime configuration and preserves everything else.
 
@@ -208,7 +207,7 @@ bootstrap/update
 
 Profile lifecycle/remediation infrastructure may remain shared. Rule-specific diagnostic text remains owned by the corresponding profile rule even when shared inspection code emits the underlying condition.
 
-The Hygiene profile owns mandatory analysis infrastructure and StyleCop prohibition. Autoformat independently owns the fixed mechanical `.editorconfig` block and validates its effective settings; Hygiene does not project or adopt mechanical rule settings.
+The dormant Hygiene profile owns analysis infrastructure and StyleCop prohibition. Existing `.editorconfig` is project-owned; initialize only when absent. Autoformat normalize validates explicit effective conflicts with custom C# transforms; Hygiene profile analysis does not repeat those checks.
 
 ## Rewrite architecture
 
@@ -217,16 +216,16 @@ The SDK supplies whitespace formatting and allowlisted style fixes. Autoformat's
 ```text
 C# pipeline (inside AutoformatCoordinator.RunPrepared)
   resolve eligible SDK project source (explicit files use their nearest project first)
-  validate the effective policy of the selected eligible sources (standalone mutation)
+  validate explicit effective custom-rule conflicts (normalize only, shared with Hygiene delegation)
   source-only syntax/readability canonicalization (normalize; one parse shared per file, parallel computation)
   invoke one combined root dotnet format per batch (normalize) or whitespace per batch (format)
   reapply syntax layout rules on fresh post-SDK bytes (normalize; parallel computation, ordered publication)
-  report syntax proposals, SDK changes, paths and notices
+  report actual changed paths and meaningful notices
 ```
 
 For C#, `dotnet autoformat format` runs SDK whitespace formatting only. The default command and `normalize` apply all nine opinionated modernization families and readability rules, run one combined SDK root invocation per batch (SDK whitespace plus the allowlisted style diagnostics IDE0011, IDE0036, IDE0040, IDE0090, IDE0034 and IDE0037; IDE0004 and IDE0005 are retired), then reapply final syntax layout and retained-comment stabilization. Custom syntax work uses each project's effective parse options. File-local computations run with a bounded worker count and their results are published in stable path order. It does not request target compilations, run builds/tests or require equivalence; the implementing agent repairs build consequences. Autoformat has one direct mutation path and no formatter check-only or changed-files mode. For read-only semantic inspection use `dotnet hygiene check`; for CI verification use a disposable clean checkout and inspect the mutator's Git diff.
 
-M0042 introduced an opt-in Biome pipeline; M0044 adds built-in Razor to the same coordinator. `AutoformatCoordinator` owns the standalone selection: it classifies explicit paths, applies the adoption decision table (canonical root `biome.json` adopted by `init --biome` (root `files.includes` negative exclusions preserved on explicit current-policy adoption/repair and honored by selection, M0046 A1; no legacy migration); nested configuration on a selected target's ancestor path is a conflict; the repository-local Biome 2.6.10 native executable is resolved from `node_modules` only), and performs all preflight before any write. C# selections keep the existing C# phases unchanged, including their restore and SDK contracts, now run by the same coordinator lifecycle. Biome-only and Razor-only selections never acquire C# project context. Mixed selections run C# → Razor → Biome within one shared clean checkpoint; each phase is constrained to its eligible sources, with pending/completed/context byte guards and tracked-change checks. M0046 A1 retains selected-scope excluded Biome context independently of native work, even if only C# or Razor executes. Biome targets are tracked regular files only, from `git ls-files`, excluding symbolic links, submodule gitlinks and the fixed generated, lockfile, vendor and workbench-control locations. Each native invocation is one `format --write` or `check --write` with an absolute `--config-path`, explicit `./`-prefixed paths and no shell; batches are ordinal and bounded at 24,000 UTF-16 code units. A batch succeeds only when its exit code is zero and its summary reports exactly its file count, because native Biome can silently skip an ignored explicit path with exit code zero.
+M0049 routes C#, Razor and opted-in Biome candidates through the existing coordinator. One root biome.json or biome.jsonc opts in; both fail, neither skips implicit Biome work or rejects an explicit candidate request. Existing configs are preserved; native discovery controls nesting, overrides, ignore handling and size. Git-tracked regular source candidates are bounded by authorized scope and fixed Workbench exclusions. Batches pass explicit ./ paths, --no-errors-on-unmatched and no forced config path, without a shell. Native zero is success; genuine nonzero is failure. Pending Biome candidates, even native-ignored ones, remain byte-guarded against earlier languages. The native phase is trusted to determine eligibility within its authorized candidates. Snapshot, HEAD/index and cross-language guards remain. C# and Razor known-eligible workload is distinct from Biome candidate workload.
 
 Mutating operations use a clean Git checkpoint and leave an inspectable worktree on failure:
 
@@ -277,7 +276,7 @@ Namespaced profile artifact remains:
 .hygiene/profile/Hygiene.props
 ```
 
-The product may maintain narrowly delimited integration points in repository-standard files such as root `Directory.Build.props` and `.editorconfig`.
+Dormant Hygiene maintains its profile-owned `Directory.Build.props` import and namespaced artifacts. It only seeds `.editorconfig` when absent; existing bytes are project-owned.
 
 Ownership remains explicit and bounded; unrelated user content is preserved.
 
@@ -295,7 +294,7 @@ For positional records, the synthesized property is the subject while the matchi
 
 ## Agent skill distribution
 
-Each executable owns one canonical `Skill/SKILL.md` in its source tree and embeds it as a resource (`dotnet-autoformat.SKILL.md`, `dotnet-hygiene.SKILL.md`, `agenttrace.SKILL.md`). The shared mechanism lives in `src/DotNetAiWorkbench.AgentSkills/` as an MSBuild shared-source project (`.projitems`) imported by each CLI. It is compiled into every executable, so no separate NuGet package or package identity is introduced.
+Each executable owns one canonical `Skill/SKILL.md` in its source tree and embeds it as a resource (`dotnet-autoformat.SKILL.md`, `dotnet-hygiene.SKILL.md`, `agenttrace.SKILL.md`). The shared mechanism lives in `src/DotNetAiWorkbench.AgentSkills/` as an MSBuild shared-source project (`.projitems`) imported by each CLI. It is compiled into the active executables (and retained in dormant Hygiene source), so no separate NuGet package or package identity is introduced.
 
 ```text
 <tool>.SKILL.md (embedded, canonical bytes)
@@ -310,24 +309,21 @@ Ownership is local conflict detection, not authorization. `--force` is scoped to
 
 ## Local workbench deployment architecture
 
-The workbench's local distribution is an explicitly updated default channel and an optional shared development channel. The three product CLIs never discover or install updates. They remain independent of distribution except for compiled build provenance.
+M0049 A3 removes the runtime dispatcher. Two real command-named framework-dependent apphosts, their managed files and dependencies are installed directly into each fixed directory.
 
 ```text
-clean committed source checkout
-  -> SDK publish (one complete immutable directory per deployment)
-  -> default deploy: atomically replace active.json
-  -> dev deploy:     atomically replace dev.json
-bin/ native launchers (protocol 3; root = parent of bin, read from the launcher's own location)
-  -> leading --workbench-dev argument (per invocation): dev.json; otherwise active.json
-  -> no Workbench environment variable is read (WORKBENCH_HOME, WORKBENCH_DEV, WORKBENCH_SOURCE, WORKBENCH_REVISION)
-  -> selected deployment manifest -> absolute product apphost
+clean committed source
+  -> publish active Autoformat + AgentTrace into owned staging
+  -> compose flat channel output (identical shared dependencies only)
+  -> execute both staged apphosts to verify build-info
+  -> replace <root>/default or <root>/dev, not both
+default commands -> PATH -> real apphost
+development commands -> explicit full path -> real apphost
 ```
 
-Use the existing common registry, staging/publish and manifest schema 1. Deployment ID (full source SHA + unique suffix) identifies a build, not a public selection input. Both pointers use the same schema-1 JSON shape, each naming one complete deployment. Separate fixed pointer filenames, no arbitrary revision override, no channel catalog. Deploy changes exactly one channel, only after all three apphosts are built and verified; it does not consult the calling process's selection. It never overwrites a completed directory. Keep old directories until an operator elects to remove unused ones; no automatic deletion while commands might run. Recovery is an explicit redeploy of known-good source, not historical revision activation.
+One saved root, optional invocation override, one explicit deployment selection `-Dev`. No launcher, pointer, manifest lookup, runtime protocol, revision selection or immutable archive. Common version and embedded deploymentId/sourceRevision remain diagnostic metadata. Replacement is a quiescent operator operation: move the old selected directory aside, move verified staged output into its place, restore on a caught replacement failure and remove the temporary old directory after success. No runtime resolution check, automatic migration or persistent PATH edit. Historical launcher files are left untouched; operator replaces PATH entry. See README for the procedure.
 
-Installation protocol 2 uses the existing ownership marker with schemaVersion 2 and owner DotNetAiWorkbench; manifest and pointer schemas remain 1. A protocol-1 launcher is not compatible. Deploy rejects an older root without modifying it; the documented one-time operator migration uses a fresh root and updates local configuration/PATH. Reuse protocol-2 launcher files across checkouts. No self-update, in-place launcher replacement or migration service. Retain basic accidental-overwrite safeguards, trusted local filesystem assumptions, and current foreground argument/cwd/stdio/exit forwarding. Only selected product resolution per invocation, no full verification of all products per command. Invalid selector or absent selected channel fails explicitly on stderr with exit 70; never fall back. The default does not require the dev pointer. The dev channel is shared/mutable: concurrent workbench development coordination is an operator concern, not a new isolation mechanism. Running processes retain the already chosen executable.
-
-Product version, build-info, metrics provenance, profile lifecycle, AgentTrace storage and command contracts, Autoformat policy and NuGet release qualification remain unchanged. No new executable, background service, agent integration or plugin runtime. The provider planning extension is plain Markdown; consumer adoption is explicit and independent of deployment.
+Hygiene is excluded from active solution, deployment and registry. Release candidates still use their separate exact-artifact manifest; that is not runtime dispatch. No automatic self-update or package publication.
 
 ## Workbench release architecture
 

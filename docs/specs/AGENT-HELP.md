@@ -1,6 +1,6 @@
 # Agent Help Contract
 
-The workbench ships independent `dotnet autoformat` and transitional `dotnet hygiene` commands. `dotnet autoformat init` establishes the fixed mechanical formatting policy; `dotnet autoformat [paths...]`, `dotnet autoformat format`, and `dotnet autoformat normalize` perform SDK formatting without review discovery or `.hygiene` state. The no-argument `dotnet hygiene` command remains the ordinary agent entrypoint; `dotnet hygiene help --agent` provides stable workflow guidance.
+The active workbench ships independent `dotnet autoformat` and `agenttrace`. Autoformat init seeds native defaults only when absent; format/normalize mutate within authorized scope, with normalize checking explicit incompatible custom preferences. Hygiene is dormant; the following lifecycle/help reference applies only to explicit future development. It is not an installed default command.
 
 Guidance describes bootstrap and explicit external baseline approval, trusted gate selection, repository-wide SDK formatting and normalization, findings, selected-only grouped review work, independent rule questions and decisions, escalation, stale-work revalidation, reruns after remediation, terminal status semantics, practical manual diagnostics, repository-profile reconciliation, and the fact that the CLI does not invoke a model/provider. Selected semantic work includes source-backed primary and related anchors with bounded evidence; unavailable or truncated necessary context is called out. Modernization verdicts are not durable approval: prefer the suggested syntax, retain only with a narrow justified source suppression, and leave uncertain work outstanding.
 
@@ -16,7 +16,7 @@ Each executable also offers `skill show` (exact canonical `SKILL.md` to stdout, 
 
 ## Workbench discovery and provenance (M0039)
 
-All three root help surfaces include the following planner-authored short pointer (exact URL; normal formatting/wrapping may differ):
+The active root help surfaces and retained dormant Hygiene source include the following planner-authored short pointer (exact URL; normal formatting/wrapping may differ):
 
 > Local workbench setup and development deployment: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup
 > Use --build-info to identify the running build. Workbench updates are explicit operator actions; tools do not update themselves.
@@ -25,4 +25,4 @@ Hygiene root and agent help distinguish the repository-profile `update` command 
 
 > dotnet hygiene update reconciles the repository profile; it does not update the workbench executable.
 
-`--build-info` is a read-only JSON command/option as specified by M0038. Suggested option description: "Print the running tool's version, source revision and deployment identity as JSON." Keep `--version` scalar. No startup banners or extra stdout for other structured commands. The canonical workbench operating procedure is in the README, not duplicated in individual tool skills. Each existing skill includes a short pointer to the README operating instructions and its own `--build-info` command, and makes clear that ordinary agents use the installed default without selection or pinning. Development-channel use belongs only to a separately authorized workbench-development task. Hygiene `help --agent` includes the same operating-instructions URL and the full report-hash-bound baseline acceptance example. Keep the skills focused on tool usage. No new skill or mandatory sync as part of deployment.
+`--build-info` is a read-only JSON command/option as specified by M0038. Suggested option description: "Print the running tool's version, source revision and deployment identity as JSON." Keep `--version` scalar. No startup banners or extra stdout for other structured commands. The canonical workbench operating procedure is in the README, not duplicated in individual tool skills. Each active skill includes a short pointer to the README and its own `--build-info` command; ordinary agents use the installed default directly. Development uses explicit executable paths. Development-channel use belongs only to a separately authorized workbench-development task. Hygiene `help --agent` includes the same operating-instructions URL and the full report-hash-bound baseline acceptance example. Keep the skills focused on tool usage. No new skill or mandatory sync as part of deployment.

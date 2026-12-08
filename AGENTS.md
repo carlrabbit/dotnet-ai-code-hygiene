@@ -16,7 +16,7 @@ For implementation work, read in this order:
 
 The milestone defines scope and acceptance; the ledger records execution and evidence. Repository-local authority is sufficient. Do not require an external guide repository or planning conversation to reconstruct the project contract.
 
-The repository is a workbench monorepo with independent `dotnet autoformat` and transitional `dotnet hygiene` executables. Use `DotNetAiWorkbench.slnx` as the root solution. Choose focused checks for development feedback when appropriate. Do not invent commands, claim aggregate success from partial logs, or treat investigative runs as acceptance evidence unless the milestone says they are a gate.
+The repository is a workbench monorepo with active `dotnet autoformat` and `agenttrace` executables. Hygiene source is dormant; exclude it from routine builds, validation, release and deployment unless the owner explicitly resumes its development. Use `DotNetAiWorkbench.slnx` as the root solution. Choose focused checks for development feedback when appropriate. Do not invent commands, claim aggregate success from partial logs, or treat investigative runs as acceptance evidence unless the milestone says they are a gate.
 
 ## Coordination metadata
 
@@ -36,7 +36,7 @@ Treat `.execution/<milestone-id>.md` as operational progress/evidence state, nev
 
 ## Test execution
 
-Run repository tests through the authoritative scripts: `eng/validate.ps1` for the complete development aggregate, and `eng/<tool>/validate.ps1` with `-Project`, `-Class` and `-Method` for focused runs (`-Help` lists the options). Do not construct raw `dotnet test` commands. A focused run is evidence only for the tests it executed; do not claim aggregate success from partial logs. Hygiene tests also carry native `Unit`, `Interop`, `Gate` and explicit `Stress` categories; select them with `eng/hygiene/validate.ps1 -Category Unit|Interop|Gate` (optionally with `-Project`), as described in `docs/ENGINEERING.md`.
+Run repository tests through the authoritative scripts: `eng/validate.ps1` for the complete development aggregate, and `eng/<tool>/validate.ps1` with `-Project`, `-Class` and `-Method` for focused runs (`-Help` lists the options). Do not construct raw `dotnet test` commands. A focused run is evidence only for the tests it executed; do not claim aggregate success from partial logs. Dormant Hygiene tests, for explicit development only, carry native `Unit`, `Interop`, `Gate` and explicit `Stress` categories; select them with `eng/hygiene/validate.ps1 -Category Unit|Interop|Gate` (optionally with `-Project`), as described in `docs/ENGINEERING.md`.
 
 ## Environment and permissions
 

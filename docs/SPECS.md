@@ -2,7 +2,7 @@
 
 ## Product role
 
-`dotnet-ai-code-hygiene` is the historical repository identity for a .NET AI Workbench monorepo. It ships independent `dotnet autoformat` and transitional `dotnet hygiene` tools. Autoformat is the opinionated C# canonicalizer and sole owner of mechanical `.editorconfig` formatting policy. Hygiene retains its live semantic-review and lifecycle capabilities and calls Autoformat for formatting.
+`dotnet-ai-code-hygiene` is the historical repository identity for a .NET AI Workbench monorepo. Active tools are `dotnet autoformat` and `agenttrace`; Autoformat owns fixed custom C# transformations, native configuration is project-owned. Hygiene is dormant, retaining source and explicit development entrypoints but not active builds/tests/distribution. The remaining Hygiene contracts below are retained for future owner-authorized resumption.
 
 The Hygiene tool owns a supported review/profile policy; Autoformat independently owns source canonicalization rather than attempting compatibility with arbitrary analyzer stacks.
 
