@@ -1,7 +1,7 @@
 # Milestone — Project-owned native configuration and minimal Autoformat reporting
 
 **ID:** M0049-native-biome-selection
-**State:** READY — A3 suspends Hygiene and installs active tools directly; C1 review pending (2026-12-08)
+**State:** CORRECTIONS REQUIRED — final focused native configuration evidence (2026-12-08)
 **Amendment:** A2 — owner accepts rejection of known incompatible C# settings, superseding A1's unrestricted C# normalization; A1 native ownership and Hygiene decoupling otherwise retained.
 **Type:** corrective simplification
 **Mode:** AI-executed; ordinary independent PR review
@@ -127,6 +127,10 @@ Review of `1c05046b828a587541b04acc8ee48d0cf7cc6393` requires [C1 focused comple
 ## Active amendment A3 — suspend Hygiene and install active tools directly
 
 Read [A3](M0049-native-biome-selection-A3.md) for the complete active engineering and local installation contract. Autoformat and AgentTrace are the active products; Hygiene is dormant. Install real apphosts in fixed default/dev directories, with no launcher. A3 governs remaining validation, including no further Hygiene execution. A2/C1 formatter outcomes and recorded evidence remain binding.
+
+## Final focused correction C2
+
+Read [C2](M0049-native-biome-selection-C2.md). Direct installation and Hygiene suspension accepted; close the narrowly identified native configuration evidence gaps before merge. No repeated broad validation or further deployment infrastructure.
 
 ## Documentation and completion
 

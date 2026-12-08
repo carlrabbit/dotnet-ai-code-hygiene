@@ -210,12 +210,12 @@ Execution ledger: `.execution/M0029-sdk-restore-and-autoformat-revalidation.md`.
 Revalidation report: `docs/research/M0029-autoformat-nuget-content-revalidation.md`.
 
 ## M0030 — Autoformat Source Safety, Check-Mode Performance, and Rewrite Coverage
-**State:** implementation complete in [PR #41](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/41) on `implementation/m0030-autoformat-correctness-check-performance`, targeting `planning/m0030-autoformat-correctness-check-performance`  
+**State:** implementation complete in [PR #41](https://github.com/carlrabbit/dotnet-ai-code-hygiene/pull/41) on `implementation/m0030-autoformat-correctness-check-performance`, targeting `planning/m0030-autoformat-correctness-check-performance`
 **Mode:** AI-executed; no formal human acceptance gate
 
 Corrected invalid sized-array declaration rewrites and the observed YADG layout defects, restored solution-aware batching in check-only previews, and strengthened direct source-to-source coverage across the nine modernization families. The fresh-baseline YADG raw output is appended to the existing [Draft PR #22](https://github.com/carlrabbit/yadg/pull/22), which remains open and DO NOT MERGE. One execution time per workload is recorded; the full check and no-restore workloads improved materially while single-file check time did not. The diagnostic build exposed one baseline-existing nullable assignment error. No target tests or release qualification were run.
 
-Primary milestone: `docs/milestones/M0030-autoformat-correctness-check-performance.md`.  
+Primary milestone: `docs/milestones/M0030-autoformat-correctness-check-performance.md`.
 Planner-seeded ledger: `.execution/M0030-autoformat-correctness-check-performance.md`.
 
 ## M0031 — Mutation-Only Autoformat Execution
@@ -224,7 +224,7 @@ Planner-seeded ledger: `.execution/M0030-autoformat-correctness-check-performanc
 
 Remove formatter `--check` and `--changed` across standalone Autoformat and the transitional Hygiene formatting adapter, and delete shadow/preview workspace execution. Preserve direct Git-checkpointed source edits, actual SDK-batched style/whitespace phases, all nine opinionated canonicalization families, explicit/full source selection, truthful output and source safety. The separate read-only `dotnet hygiene check --changed` semantic-review workflow remains intact. CI or agents can run the mutator in a disposable clean checkout and inspect Git differences; there is no Autoformat-specific verifier. No new formatter or release qualification.
 
-Primary milestone: `docs/milestones/M0031-mutation-only-autoformat.md`.  
+Primary milestone: `docs/milestones/M0031-mutation-only-autoformat.md`.
 Planner-seeded ledger: `.execution/M0031-mutation-only-autoformat.md`.
 
 ## M0032 — Local Agent Session Tracing CLI
@@ -233,7 +233,7 @@ Planner-seeded ledger: `.execution/M0031-mutation-only-autoformat.md`.
 
 Amended planning contract: implement an independent **append-only, event-only** `agenttrace` CLI. Caller-chosen session and optional actor keys group concurrent agents (for example PR work); start/pause/resume/stop are non-gating event annotations. The agent executes commands itself and records exact command begin/end text and results; no process runner or generated session/run/event handles. Concurrent same-command spans correlate by deterministic fingerprint and optional caller label, with FIFO/ambiguity disclosure. Sensitive commands retain only a flagged unkeyed hash and optional caller label, never a command name or full text; the label is not required. A truncated JSONL tail must be safely handled before any subsequent append. Support default JSONL and configured SQLite WAL (including external absolute paths), human reports and complete agent-readable export. No hooks or model/MCP/OTel integration. Focused CLI/store tests are milestone evidence; installed-tool qualification remains a release concern.
 
-Primary milestone: `docs/milestones/M0032-agent-cli-session-tracing.md`.  
+Primary milestone: `docs/milestones/M0032-agent-cli-session-tracing.md`.
 Planner-seeded ledger: `.execution/M0032-agent-cli-session-tracing.md`.
 
 ## M0033 — Self-Contained Agent Skills for Workbench CLIs
@@ -244,7 +244,7 @@ Bundle a portable, canonical Agent Skills `SKILL.md` within each current indepen
 
 The planning branch also directly upgrades the complete vendored Agentic Project Guides snapshot and matching `.guide-profile.json` pin from **1.0.0 to 1.1.1**; no guide-upgrade work is delegated to the feature implementer.
 
-Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.  
+Primary milestone: `docs/milestones/M0033-self-contained-agent-skills.md`.
 Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
 ## M0034 — Two-Repository Autoformat Review Experiments
@@ -253,7 +253,7 @@ Planner-seeded ledger: `.execution/M0033-self-contained-agent-skills.md`.
 
 Apply current mutation-only Autoformat once to fresh `main` clones of `carlrabbit/yadg` and this workbench repository. Initialize/verify policy, preserve raw C# output in new Draft DO NOT MERGE PRs, and run one diagnostic root-solution build per repository. The initial experiments are complete. A2 regenerated both Draft PRs and completed diagnostic builds. A3 corrected premature readability wrapping with one post-SDK layout pass. A4 implements final-layout statement/member boundaries and leading logical/pattern operators in the existing final operation. It also matches the first-run argument layout to SDK behavior when a logical argument wraps, preserving byte-identical complete normalization. Focused `CorrectionContractTests` passed 25/25 and `CanonicalizerTests` passed 30/30. PR #60 remains reviewed evidence; further regeneration is deferred pending separate owner authorization. No additional speculative rule families, broad tests or release qualification. M0034 remains open for corrected experiment regeneration, final human review and DOC-01 completion.
 
-Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.  
+Primary milestone: `docs/milestones/M0034-two-repo-autoformat-review-experiments.md`.
 Planner-seeded ledger: `.execution/M0034-two-repo-autoformat-review-experiments.md`.
 
 ## M0035 — Unified Workbench Versioning and NuGet Publication
@@ -376,7 +376,7 @@ Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
 Research: `docs/research/M0047-validation-performance-assessment.md`.
 
 ## M0049 — Project-owned native configuration and minimal Autoformat reporting
-**State:** READY — A3 direct installation; Hygiene suspended (2026-12-08)
+**State:** CORRECTIONS REQUIRED — C2 focused native configuration verification; A3 accepted (2026-12-08)
 **Mode:** AI-executed; ordinary independent PR review
 
 Delegate native Biome eligibility/size and SDK C# effective configuration to project-owned native settings; seed defaults only when absent. Remove C# structural conformity and Hygiene profile coupling; reject known incompatible native preferences in normalize through existing Roslyn context, retain authorized scope, project context and custom transformations, simplify reporting. M0048 reserved for independent validation performance planning. No consumer deployment or release.
@@ -385,3 +385,4 @@ Primary milestone: `docs/milestones/M0049-native-biome-selection.md`.
 Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
 Correction: `docs/milestones/M0049-native-biome-selection-C1.md`.
 Amendment A3: `docs/milestones/M0049-native-biome-selection-A3.md` (Hygiene dormant; direct installation of active tools).
+Final correction C2: `docs/milestones/M0049-native-biome-selection-C2.md`.
