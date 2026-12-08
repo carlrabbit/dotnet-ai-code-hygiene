@@ -1,7 +1,7 @@
 # Milestone — Project-owned native configuration and minimal Autoformat reporting
 
 **ID:** M0049-native-biome-selection
-**State:** READY — A4 direct installation; Hygiene suspended; C1 implementation review pending (2026-12-08)
+**State:** READY — A3 suspends Hygiene and installs active tools directly; C1 review pending (2026-12-08)
 **Amendment:** A2 — owner accepts rejection of known incompatible C# settings, superseding A1's unrestricted C# normalization; A1 native ownership and Hygiene decoupling otherwise retained.
 **Type:** corrective simplification
 **Mode:** AI-executed; ordinary independent PR review
@@ -124,13 +124,9 @@ Focused native integration one committed disposable fixture (reuse existing nati
 
 Review of `1c05046b828a587541b04acc8ee48d0cf7cc6393` requires [C1 focused completion](M0049-native-biome-selection-C1.md). A2 product contract and existing acceptance IDs remain effective; C1 governs correction and final validation ordering/budget. Do not treat implementation as complete or repeat broad validation until the focused defects are resolved.
 
-## Active amendment A3 — suspend Hygiene
+## Active amendment A3 — suspend Hygiene and install active tools directly
 
-Owner-approved [A3](M0049-native-biome-selection-A3.md) extends this milestone to remove Hygiene from active builds, validation, release/publication and local deployment. A3 governs the new engineering/distribution obligations and supersedes earlier Hygiene validation requirements. A2/C1 product behavior remains otherwise effective. C1 evidence is retained and reviewed with A3. The explicit role and bounded completion instructions in A3 apply.
-
-## Active amendment A4 — remove launcher and direct installation
-
-Owner-approved [A4](M0049-native-biome-selection-A4.md) supersedes A3's protocol-4 launcher/upgrade design, deployment smoke and AC-10/11 wording. No launcher, protocol or pointer mechanism remains; fixed default/dev directories and direct real apphosts. All other A3 Hygiene suspension, active engineering and A2/C1 formatter obligations remain effective. A4 is the controlling deployment/validation contract.
+Read [A3](M0049-native-biome-selection-A3.md) for the complete active engineering and local installation contract. Autoformat and AgentTrace are the active products; Hygiene is dormant. Install real apphosts in fixed default/dev directories, with no launcher. A3 governs remaining validation, including no further Hygiene execution. A2/C1 formatter outcomes and recorded evidence remain binding. 
 
 ## Documentation and completion
 

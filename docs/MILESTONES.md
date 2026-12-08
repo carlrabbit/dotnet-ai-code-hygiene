@@ -376,7 +376,7 @@ Planner-seeded ledger: `.execution/M0047-validation-performance-assessment.md`.
 Research: `docs/research/M0047-validation-performance-assessment.md`.
 
 ## M0049 — Project-owned native configuration and minimal Autoformat reporting
-**State:** READY — A4 direct installation; Hygiene suspended (2026-12-08)
+**State:** READY — A3 direct installation; Hygiene suspended (2026-12-08)
 **Mode:** AI-executed; ordinary independent PR review
 
 Delegate native Biome eligibility/size and SDK C# effective configuration to project-owned native settings; seed defaults only when absent. Remove C# structural conformity and Hygiene profile coupling; reject known incompatible native preferences in normalize through existing Roslyn context, retain authorized scope, project context and custom transformations, simplify reporting. M0048 reserved for independent validation performance planning. No consumer deployment or release.
@@ -384,5 +384,4 @@ Delegate native Biome eligibility/size and SDK C# effective configuration to pro
 Primary milestone: `docs/milestones/M0049-native-biome-selection.md`.
 Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
 Correction: `docs/milestones/M0049-native-biome-selection-C1.md`.
-Amendment A3: `docs/milestones/M0049-native-biome-selection-A3.md` (two active products; Hygiene dormant).
-Amendment A4: `docs/milestones/M0049-native-biome-selection-A4.md` (removes launcher; supersedes A3 upgrade design).
+Amendment A3: `docs/milestones/M0049-native-biome-selection-A3.md` (Hygiene dormant; direct installation of active tools).
