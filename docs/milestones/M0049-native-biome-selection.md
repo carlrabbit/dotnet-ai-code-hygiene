@@ -1,7 +1,7 @@
 # Milestone — Project-owned native configuration and minimal Autoformat reporting
 
 **ID:** M0049-native-biome-selection
-**State:** READY — A3 suspends Hygiene; C1 implementation review pending (2026-12-08)
+**State:** READY — A4 direct installation; Hygiene suspended; C1 implementation review pending (2026-12-08)
 **Amendment:** A2 — owner accepts rejection of known incompatible C# settings, superseding A1's unrestricted C# normalization; A1 native ownership and Hygiene decoupling otherwise retained.
 **Type:** corrective simplification
 **Mode:** AI-executed; ordinary independent PR review
@@ -98,8 +98,8 @@ In scope: native Biome root adoption/selection/runtime, C# project-owned native 
 - **AC-07:** Hygiene no longer enforces structural Autoformat conformity in profile analysis; bootstrap/update preserve project configuration and independent analysis/recovery, and delegated normalize applies the same targeted compatibility preflight.
 - **AC-08:** Implement and prove the finite source-derived C# compatibility inventory using native effective Roslyn document options, with actionable pre-mutation conflicts only in normalize and no extra project acquisition.
 - **AC-09:** Suspend Hygiene from the active solution, routine validation, release preparation and publication; retain its source and explicit development validation entrypoint.
-- **AC-10:** Deploy only Autoformat and AgentTrace; reconcile launchers, manifests, status and the explicit quiescent installation upgrade without breaking channel isolation or deleting historical deployments.
-- **AC-11:** Verify the two-product engineering and distribution boundary using focused executable checks and disposable deployment smoke; no Hygiene validation, publication or actual workstation deployment.
+- **AC-10:** Remove the launcher and runtime channel resolution entirely; install the two active products directly in fixed default and dev directories with independent replacement and direct invocation.
+- **AC-11:** Verify the two-product engineering boundary and direct two-directory installation with focused executable checks and disposable smoke; no Hygiene validation, publication or actual workstation deployment.
 - **DOC-01:** Planner reconciles product guidance, spec, README, embedded skill, help and milestone index with the accepted implementation; no implementer-authored documentation prose.
 
 ## Execution obligation ledger
@@ -127,6 +127,10 @@ Review of `1c05046b828a587541b04acc8ee48d0cf7cc6393` requires [C1 focused comple
 ## Active amendment A3 — suspend Hygiene
 
 Owner-approved [A3](M0049-native-biome-selection-A3.md) extends this milestone to remove Hygiene from active builds, validation, release/publication and local deployment. A3 governs the new engineering/distribution obligations and supersedes earlier Hygiene validation requirements. A2/C1 product behavior remains otherwise effective. C1 evidence is retained and reviewed with A3. The explicit role and bounded completion instructions in A3 apply.
+
+## Active amendment A4 — remove launcher and direct installation
+
+Owner-approved [A4](M0049-native-biome-selection-A4.md) supersedes A3's protocol-4 launcher/upgrade design, deployment smoke and AC-10/11 wording. No launcher, protocol or pointer mechanism remains; fixed default/dev directories and direct real apphosts. All other A3 Hygiene suspension, active engineering and A2/C1 formatter obligations remain effective. A4 is the controlling deployment/validation contract.
 
 ## Documentation and completion
 

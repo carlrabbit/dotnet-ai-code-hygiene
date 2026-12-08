@@ -1,5 +1,7 @@
 # M0049 A3 — Suspend Hygiene from the active Workbench
 
+**A4 supersession:** The launcher/protocol-4 design, deployment smoke, and AC-10/11 wording below are historical and MUST NOT be implemented. Follow [A4](M0049-native-biome-selection-A4.md) instead. A3 Hygiene suspension, release/validation exclusions and remaining formatter checks still apply.
+
 **Owner decision:** 2026-12-08. The owner explicitly requests this change within M0049, not a follow-up milestone.
 **Reviewed implementation checkpoint:** `97098ccfeb4b06792f591f98b79e740864b14fd3`.
 **Role:** You are the detached implementer, not the planner or product owner. Implement this amendment and the still-effective A2/C1 outcomes. Continue independent obligations when another is blocked; use cheap reversible experiments. Do not search for a live planner, read the planning guide, merge, publish, or deploy to the operator's installation. Planner owns prose. Report factual evidence and update the seeded ledger.

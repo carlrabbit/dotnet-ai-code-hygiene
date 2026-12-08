@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0049-native-biome-selection
 
 **Milestone:** docs/milestones/M0049-native-biome-selection.md
-**Updated:** 2026-12-08 (planner A3; C1 implementer evidence retained, not independently accepted)
+**Updated:** 2026-12-08 (planner A4; C1 evidence retained, not independently accepted)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
@@ -14,8 +14,8 @@
 | AC-07 | Hygiene no longer enforces structural Autoformat conformity in profile analysis; bootstrap/update preserve project configuration and independent analysis/recovery, and delegated normalize applies the same targeted compatibility preflight. | verified (C1) | C1 F03 resolved. Root cause: the shipped Roslyn CodeStyle analyzers (`Microsoft.CodeAnalysis.CodeStyle.dll` and `.Fixes.dll`, copied to `RoslynAnalyzers/`) bind `Microsoft.Bcl.AsyncInterfaces, Version=9.0.0.0`. The CodeStyle package declares no dependencies, and the Roslyn workspace packages declare that dependency only under their `.NETStandard2.0` group, so a `net11.0` restore never brings it in and nothing copies it beside the analyzers. The analyzers load on the modernization path that `check` runs, which is why the two tests fail. Fix: explicit `Microsoft.Bcl.AsyncInterfaces` 9.0.0 `PackageReference` in `DotNetAiCodeHygiene.Core` (the version the analyzers bind). Evidence: `NativeSuppressionsAreValidatedSeparatelyAndDoNotDisableOtherSdkFixes` passes; `CliWorkflowUnitTests` 18/18; Hygiene Cli 44/44; Core 103/103. Security is not the cause: `dotnet list package --vulnerable --include-transitive` reports no vulnerable packages. Correction: the clean-HEAD single-test rerun also fails with the same error, so the earlier note that HEAD passes 18/18 is not confirmed for this test in isolation; the failure is not introduced by C1. `LifecycleTests.HygieneBootstrapPreservesAnExistingEditorConfigByteForByte` passes; `ProfileAnalysis` no longer emits marker, `root = true` or mechanical findings. |
 | AC-08 | Implement and prove the finite source-derived C# compatibility inventory using native effective Roslyn document options, with actionable pre-mutation conflicts only in normalize and no extra project acquisition. | verified (C1) | C1 F02: the 18-entry inventory is proven in process (`CSharpCompatibilityContractTests`, 5/5). Native effective resolution through a real MSBuildWorkspace provider is proven by `CSharpWorkspacePreferenceTests` (root and nested conflicts, compatible sibling, absent, format delegation) and by `CliNormalizationInteropTests.NormalizeRefusesAnIncompatibleNestedPreferenceBeforeAnyWriteThroughTheProductionDelegation` (production Hygiene normalize refused, HEAD and index unchanged, bytes unchanged; `CliNormalizationInteropTests` 2/2). `.globalconfig` conflicts are not separately covered by a workspace fixture. |
 | AC-09 | Suspend Hygiene from the active solution, routine validation, release preparation and publication; retain its source and explicit development validation entrypoint. | pending | A3 owner-approved scope extension. |
-| AC-10 | Deploy only Autoformat and AgentTrace; reconcile launchers, manifests, status and the explicit quiescent installation upgrade without breaking channel isolation or deleting historical deployments. | pending | A3 owner-approved scope extension. |
-| AC-11 | Verify the two-product engineering and distribution boundary using focused executable checks and disposable deployment smoke; no Hygiene validation, publication or actual workstation deployment. | pending | A3 owner-approved scope extension. |
+| AC-10 | Remove the launcher and runtime channel resolution entirely; install the two active products directly in fixed default and dev directories with independent replacement and direct invocation. | pending | A4 supersedes A3 launcher-upgrade design; direct installation only. |
+| AC-11 | Verify the two-product engineering boundary and direct two-directory installation with focused executable checks and disposable smoke; no Hygiene validation, publication or actual workstation deployment. | pending | A4 direct smoke replaces historical protocol matrix. |
 | DOC-01 | Planner reconciles product guidance, spec, README, embedded skill, help and milestone index with the accepted implementation; no implementer-authored documentation prose. | pending | Planner reconciliation after accepted correction. Help strings for `init --biome` and the command descriptions changed in `Program.cs` and are reported for planner reconciliation. |
 
 ## Validation evidence
@@ -58,3 +58,7 @@ Reviewed exact head `1c05046b828a587541b04acc8ee48d0cf7cc6393`. Corrections requ
 ## A3 owner scope extension
 
 Hygiene suspended from active product lifecycle; no further Hygiene build/test/qualification/publication in M0049. Preserve reported C1 outcomes as historical evidence. New obligations AC-09–11, [A3](../docs/milestones/M0049-native-biome-selection-A3.md), focused .globalconfig gap and active engineering/distribution validation remain. Planner DOC-01 pending. No actual operator deployment authorized.
+
+## A4 owner scope clarification
+
+Owner accepts eliminating launcher entirely. AC-10/11 replaced in place; AC-09 unchanged. A3 protocol-4/upgrade design not to be implemented. See [A4](../docs/milestones/M0049-native-biome-selection-A4.md). No workstation or publication action authorized. C1 evidence and .globalconfig gap retained.
