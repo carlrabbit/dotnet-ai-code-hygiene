@@ -5,7 +5,9 @@
     <RootNamespace>DotNetAiCodeHygiene.Cli</RootNamespace>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PackageId>DotNetAiCodeHygiene.Tool</PackageId>
-    <PackAsTool>true</PackAsTool>
+    <!-- Dormant (M0049 A3): not packed, not registered and not built by the active solution. Source and identity are retained. -->
+    <PackAsTool>false</PackAsTool>
+    <IsPackable>false</IsPackable>
     <ToolCommandName>dotnet-hygiene</ToolCommandName>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages</PackageOutputPath>
     <Description>Windows-first AI-assisted code hygiene command-line tool.</Description>

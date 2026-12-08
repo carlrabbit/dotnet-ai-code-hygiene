@@ -1,38 +1,30 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Builds one complete, immutable three-tool local deployment from this checkout's clean committed source and makes it the
-default channel, or the development channel with -Dev.
+Installs one of the two active workbench products, dotnet-autoformat and agenttrace, from this checkout's clean committed source.
 
 .DESCRIPTION
-Publishes dotnet-autoformat, dotnet-hygiene and agenttrace as framework-dependent native apphosts into a new deployment under the
-installation root. The root comes from -InstallationRoot (an invocation override that is never saved) or from the saved setup
-(eng/setup.ps1). Only after every product is built and verified is exactly one channel pointer atomically replaced: active.json
-for the default channel or dev.json for the development channel (-Dev). No environment variable selects the root or the channel.
-
--UpgradeLauncher replaces a protocol-2 launcher set in place (default channel only, no -Dev). It verifies the complete new
-launcher set before touching the installed one and restores the previous files if the switch cannot be verified. Run it with no
-Workbench tool running. No version increment, packing, release qualification, fetch or global tool installation occurs.
+Publishes both products as framework-dependent SDK apphosts into an owned staging directory under the installation root, verifies
+each real executable's --build-info, and only then replaces the selected fixed directory: <root>\default for the default channel,
+or <root>\dev with -Dev. The root comes from -InstallationRoot (an invocation override that is never saved) or from the saved setup
+(eng/setup.ps1). A failed build or verification leaves the selected directory unchanged. Only the default directory is intended for
+PATH; the development directory is invoked by its full path. No environment variable selects the root or the channel.
 #>
 [CmdletBinding()]
 param(
     [string] $InstallationRoot,
     [string] $SettingsPath,
     [switch] $Dev,
-    [switch] $UpgradeLauncher,
-    [switch] $Help,
-    [ValidateSet('', 'staged', 'switched')][string] $InjectUpgradeFault = ''
+    [switch] $Help
 )
 $ErrorActionPreference = 'Stop'
 
 if ($Help) {
     Write-Output 'Usage: .\eng\deploy.ps1 [-Dev] [-InstallationRoot <absolute local path>] [-SettingsPath <absolute file path>]'
-    Write-Output '       .\eng\deploy.ps1 -UpgradeLauncher [-InstallationRoot <path>]'
     Write-Output ''
-    Write-Output 'Builds one complete deployment from this script''s own clean committed checkout and atomically updates the selected'
-    Write-Output 'channel after every product is verified. A failed build leaves every channel unchanged. The installation root comes'
-    Write-Output 'from -InstallationRoot (not saved) or the saved setup from eng/setup.ps1. -UpgradeLauncher upgrades a protocol-2'
-    Write-Output 'installation in place to protocol 3; it is not combined with -Dev.'
+    Write-Output 'Publishes dotnet-autoformat and agenttrace from this script''s own clean committed checkout and replaces <root>\default,'
+    Write-Output 'or <root>\dev with -Dev, only after both products are built and verified. The installation root comes from -InstallationRoot'
+    Write-Output '(not saved) or the saved setup from eng/setup.ps1. Close the tools that run from the selected directory before deploying.'
     return
 }
 
@@ -40,12 +32,11 @@ Import-Module (Join-Path $PSScriptRoot 'deployment/Deployment.psm1') -Force
 $sourceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $resolved = Resolve-WorkbenchRoot -InstallationRoot $InstallationRoot -SettingsPath $SettingsPath
 $channel = if ($Dev) { 'development' } else { 'default' }
-$result = Invoke-WorkbenchDeploy -SourceRoot $sourceRoot -Root $resolved.Root -Channel $channel -UpgradeLauncher:$UpgradeLauncher -InjectUpgradeFault $InjectUpgradeFault
+$result = Invoke-WorkbenchDeploy -SourceRoot $sourceRoot -Root $resolved.Root -Channel $channel
 Write-Output "Installation root: $($resolved.Root) (from $($resolved.Source))"
 Write-Output "Channel: $($result.Channel)"
+Write-Output "Directory: $($result.Directory)"
 Write-Output "Deployment ID: $($result.DeploymentId)"
 Write-Output "Source revision: $($result.SourceRevision)"
 Write-Output "Version: $($result.Version)"
-Write-Output "Launcher: $($result.LauncherState)"
-Write-Output "Previous $($result.Channel) deployment: $(if ($result.PreviousDeployment) { $result.PreviousDeployment } else { 'none' })"
-if ($result.Backup) { Write-Output "Upgrade backup: $($result.Backup)" }
+Write-Output "Replaced previous directory: $(if ($result.Replaced) { 'yes' } else { 'no (none was present)' })"

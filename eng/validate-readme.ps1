@@ -19,13 +19,12 @@ if (-not $readmeText.Contains('clear obsolete WORKBENCH_REVISION settings')) {
     throw 'README must include guidance to clear obsolete WORKBENCH_REVISION settings during migration.'
 }
 
-# Environment-independent setup (M0043): the saved root, explicit overrides, the protocol-2 upgrade and the per-invocation channel.
+# Direct installation (M0049 A3): the saved root, the fixed default and development directories and build identity of the two active products.
+# Dormant Hygiene and the retired launcher are not documented workflows and are not required examples.
 foreach ($example in @(
-    'dotnet autoformat --build-info','dotnet hygiene --build-info','agenttrace --build-info',
+    'dotnet autoformat --build-info','agenttrace --build-info',
     'eng\setup.ps1',"-InstallationRoot '<absolute path to installation root>'",
-    'eng\deploy.ps1',"eng\deploy.ps1' -Dev",'eng\status.ps1',"eng\deploy.ps1' -UpgradeLauncher",'agenttrace --workbench-dev --build-info',
-    'dotnet hygiene check --base origin/main','dotnet hygiene review handoff','dotnet hygiene baseline accept --approver',
-    '--report-sha256','--yolo-all --attest-explicit-task','dotnet hygiene audit next --run','dotnet hygiene audit record --run','dotnet hygiene audit finish --run')) {
+    'eng\deploy.ps1',"eng\deploy.ps1' -Dev",'eng\status.ps1')) {
     if (-not $readmeText.Contains($example)) { throw "README is missing required lifecycle example '$example'." }
 }
 

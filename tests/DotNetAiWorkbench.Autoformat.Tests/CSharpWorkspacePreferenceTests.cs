@@ -14,11 +14,39 @@ public sealed class CSharpWorkspacePreferenceTests
     private const string Conflict = "[*.cs]\ncsharp_style_var_elsewhere = true:warning\n";
     private const string Compatible = "[*.cs]\ncsharp_style_var_elsewhere = false:warning\n";
     private const string Source = "class Sample { }\n";
+    private const string GlobalConfigProject = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><GlobalAnalyzerConfigFiles Include=\"Fixture.globalconfig\" /></ItemGroup></Project>";
+    private const string GlobalConflict = "is_global = true\nglobal_level = 1\ncsharp_style_var_elsewhere = true:warning\n";
 
     [Test]
     public async Task RootIncompatibleEffectivePreferenceRefusesNormalizeBeforeAnyPhaseAndChangesNoBytes()
     {
         string root = await FixtureAsync(("Fixture.csproj", Project), (".editorconfig", Conflict), ("Sample.cs", "class Sample { var   x = 1; }\n"));
+        try
+        {
+            var phases = new List<string>();
+            string source = Path.Combine(root, "Sample.cs");
+            byte[] before = await File.ReadAllBytesAsync(source);
+            ProductException? error = null;
+            try { Run(root, "normalize", source, phases); }
+            catch (ProductException observed) { error = observed; }
+
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message).Contains("csharp_style_var_elsewhere=true");
+            await Assert.That(error.Message).Contains("e.g. Sample.cs");
+            await Assert.That(phases.Count).IsEqualTo(0);
+            await Assert.That((await File.ReadAllBytesAsync(source)).AsSpan().SequenceEqual(before)).IsTrue();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    /// <summary>
+    /// M0049 A3 (.globalconfig coverage): a recognized incompatible preference supplied by a global analyzer configuration is effective for
+    /// the selected source through the real workspace and is refused by the normalize preflight before any phase, with unchanged bytes.
+    /// </summary>
+    [Test]
+    public async Task GlobalConfigIncompatibleEffectivePreferenceRefusesNormalizeBeforeAnyPhaseAndChangesNoBytes()
+    {
+        string root = await FixtureAsync(("Fixture.csproj", GlobalConfigProject), ("Fixture.globalconfig", GlobalConflict), ("Sample.cs", "class Sample { var   x = 1; }\n"));
         try
         {
             var phases = new List<string>();

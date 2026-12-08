@@ -184,7 +184,7 @@ public static class BiomePolicy
 
     private static ProductException Refusal(string reason) =>
         new($"Biome cannot be opted in by init --biome: {reason}. Keep one root configuration, then rerun init --biome. No changes were made.");
-
+
     private static string LoadCanonical()
     {
         using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("biome.json")

@@ -191,10 +191,18 @@ function Invoke-WorkbenchTestProject {
 }
 
 function Get-WorkbenchToolSelection {
-    <# Resolves the registered test projects for a tool key (or the shared AgentSkills suite) and the optional project alias. #>
+    <#
+    Resolves the test projects for a tool key (or the shared AgentSkills suite) and the optional project alias. A -Definition
+    is an explicit tool outside the active release registry (dormant Hygiene development); it replaces the registry lookup.
+    #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)] $Registry, [Parameter(Mandatory)][string] $Key, [string] $Project, [string] $Class, [string] $Method)
-    if ($Key -ceq 'agentskills') {
+    param([AllowNull()] $Registry, [Parameter(Mandatory)][string] $Key, [string] $Project, [string] $Class, [string] $Method, [AllowNull()] $Definition = $null)
+    if ($null -ne $Definition) {
+        if ($Definition.Key -cne $Key) { throw "Explicit definition key '$($Definition.Key)' does not match '$Key'." }
+        $entry = $Definition
+        $tests = @($Definition.TestProjects)
+    }
+    elseif ($Key -ceq 'agentskills') {
         $entry = $null
         $tests = @($Registry.SharedTestProjects)
     }
@@ -228,11 +236,12 @@ function Invoke-WorkbenchToolValidation {
         [string] $Project,
         [string] $Class,
         [string] $Method,
-        [string] $Category
+        [string] $Category,
+        [AllowNull()] $Definition = $null
     )
     Get-WorkbenchTreeNodeFilter -Class $Class -Method $Method -Category $Category | Out-Null
-    $registry = Get-RegistryDefinition -Root $Root
-    $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key -Project $Project -Class $Class -Method $Method
+    $registry = if ($null -eq $Definition) { Get-RegistryDefinition -Root $Root } else { $null }
+    $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key -Project $Project -Class $Class -Method $Method -Definition $Definition
     if ($selection.Build) {
         Write-Output "Building $($selection.Build)"
         $output = @(& dotnet build (Join-Path $Root $selection.Build) -c Release 2>&1)
@@ -253,9 +262,9 @@ function Invoke-WorkbenchToolValidation {
 
 function Write-WorkbenchValidationHelp {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Key, [Parameter(Mandatory)][string] $Script)
-    $registry = Get-RegistryDefinition -Root $Root
-    $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key
+    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Key, [Parameter(Mandatory)][string] $Script, [AllowNull()] $Definition = $null)
+    $registry = if ($null -eq $Definition) { Get-RegistryDefinition -Root $Root } else { $null }
+    $selection = Get-WorkbenchToolSelection -Registry $registry -Key $Key -Definition $Definition
     $aliases = @($selection.TestProjects | ForEach-Object { Get-WorkbenchTestProjectAlias $_ })
     Write-Output "Usage: .\$Script [-Project <alias>] [-Class <name>] [-Method <name>]"
     Write-Output ''
