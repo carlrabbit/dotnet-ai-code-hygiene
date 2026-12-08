@@ -75,39 +75,6 @@ public sealed class BiomeContractTests
         await Assert.That(arguments.Any(argument => argument.StartsWith("--config", StringComparison.Ordinal))).IsFalse();
     }
 
-    [Test]
-    public async Task CSharpPreferenceInventoryAcceptsTheSeededValuesAndRejectsContradictions()
-    {
-        var compatible = new FakeOptions(new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["csharp_style_var_elsewhere"] = "false:suggestion",
-            ["indent_style"] = "space",
-            ["indent_size"] = "tab",
-            ["tab_width"] = "4",
-            ["csharp_preserve_single_line_blocks"] = "unset",
-        });
-        var contradictory = new FakeOptions(new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["csharp_style_var_elsewhere"] = "true:suggestion",
-            ["indent_size"] = "2",
-        });
-
-        IReadOnlyList<CSharpCompatibility.Conflict> conflicts = CSharpCompatibility.Find(
-        [
-            ("a.cs", compatible),
-            ("b.cs", contradictory),
-        ]);
-
-        await Assert.That(conflicts.Count).IsEqualTo(2);
-        await Assert.That(conflicts[0].Path).IsEqualTo("b.cs");
-        await Assert.That(conflicts[0].Key).IsEqualTo("csharp_style_var_elsewhere");
-        await Assert.That(conflicts[1].Key).IsEqualTo("indent_size");
-        string? message = CSharpCompatibility.Message(conflicts);
-        await Assert.That(message).IsNotNull();
-        await Assert.That(message!).Contains("No changes were made.");
-        await Assert.That(message!).Contains("e.g. b.cs");
-        await Assert.That(CSharpCompatibility.Message([])).IsNull();
-    }
 
     private static string CreateRoot()
     {

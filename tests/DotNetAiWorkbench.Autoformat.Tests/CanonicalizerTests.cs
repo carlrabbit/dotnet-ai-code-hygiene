@@ -29,7 +29,7 @@ public class CanonicalizerTests
 
         RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
         string normalized = await File.ReadAllTextAsync(sourcePath);
-        await Assert.That(first.ChangedCount).IsEqualTo(1);
+        await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
         await Assert.That(normalized).Contains("class Sample(int value)");
         await Assert.That(normalized).Contains("IReadOnlyList<int> Items() => [1,");
         await Assert.That(normalized).Contains("readonly int _value");
@@ -41,7 +41,7 @@ public class CanonicalizerTests
         RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
         string normalizedSecond = await File.ReadAllTextAsync(sourcePath);
         await Assert.That(normalizedSecond).IsEqualTo(normalized);
-        await Assert.That(second.ChangedCount).IsEqualTo(0);
+        await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
 
 
     }
@@ -72,9 +72,9 @@ public class CanonicalizerTests
             RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
             RewriteResult formatStable = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, false, null);
 
-            await Assert.That(first.ChangedCount).IsEqualTo(1);
-            await Assert.That(second.ChangedCount).IsEqualTo(0);
-            await Assert.That(formatStable.ChangedCount).IsEqualTo(0);
+            await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
+            await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
+            await Assert.That(formatStable.CSharpOutcome.ChangedCount).IsEqualTo(0);
             await Assert.That(await File.ReadAllTextAsync(source)).IsEqualTo(canonical);
         }
         finally

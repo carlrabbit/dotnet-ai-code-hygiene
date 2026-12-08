@@ -362,7 +362,7 @@ public sealed class CorrectionContractTests
             await Assert.That(string.Join(",", first.ChangedPaths)).IsEqualTo(string.Join(",", Enumerable.Range(0, 8).Select(i => $"Long{i:D2}.cs")));
 
             RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", files.ToArray(), false, ExecutionInvocation.Disabled.Root, false, seams);
-            await Assert.That(second.ChangedCount).IsEqualTo(0);
+            await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
         }
         finally { DeleteTree(root); }
     }
@@ -379,12 +379,12 @@ public sealed class CorrectionContractTests
             RewriteResult serial = AutoformatCoordinator.RunCSharp(serialRoot, "normalize", serialFiles, false, ExecutionInvocation.Disabled.Root, false, new CSharpSeams(NoSdkPhase, null, ComputeWorkers: 1));
             RewriteResult parallel = AutoformatCoordinator.RunCSharp(parallelRoot, "normalize", parallelFiles, false, ExecutionInvocation.Disabled.Root, false, new CSharpSeams(NoSdkPhase, null, ComputeWorkers: 4));
 
-            await Assert.That(serial.ChangedCount).IsGreaterThan(0);
+            await Assert.That(serial.CSharpOutcome.ChangedCount).IsGreaterThan(0);
             await Assert.That(string.Join("|", parallel.Notices)).IsEqualTo(string.Join("|", serial.Notices));
             await Assert.That(serial.Notices.Count).IsGreaterThan(0);
-            await Assert.That(string.Join(",", parallel.SelectedPaths)).IsEqualTo(string.Join(",", serial.SelectedPaths));
             await Assert.That(string.Join(",", parallel.ChangedPaths)).IsEqualTo(string.Join(",", serial.ChangedPaths));
-            foreach (string relative in serial.SelectedPaths)
+            await Assert.That(string.Join(",", parallel.ChangedPaths)).IsEqualTo(string.Join(",", serial.ChangedPaths));
+            foreach (string relative in serial.ChangedPaths)
             {
                 await Assert.That(File.ReadAllBytes(Path.Combine(parallelRoot, relative)).SequenceEqual(File.ReadAllBytes(Path.Combine(serialRoot, relative)))).IsTrue();
             }
@@ -604,7 +604,7 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "checkout", "--", "Probe.cs");
             RewriteResult normalized = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, true, null);
             string text = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
-            await Assert.That(normalized.ChangedCount).IsEqualTo(1);
+            await Assert.That(normalized.CSharpOutcome.ChangedCount).IsEqualTo(1);
             await Assert.That(text).Contains("private static void Configure(\n        int first,\n        string second,\n        bool third\n    )");
             await Assert.That(text).Contains("catch (Exception)\n        {\n            Work();\n        }");
             await Assert.That(text).Contains("Action act = () =>\n        {\n            Work();\n        };");
@@ -640,7 +640,7 @@ public sealed class CorrectionContractTests
             await GitAsync(root, "commit", "-qm", "normalized output");
             byte[] committed = File.ReadAllBytes(source);
             RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, true, null);
-            await Assert.That(second.ChangedCount).IsEqualTo(0);
+            await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
             await Assert.That(File.ReadAllBytes(source).SequenceEqual(committed)).IsTrue();
         }
         finally { DeleteTree(root); }

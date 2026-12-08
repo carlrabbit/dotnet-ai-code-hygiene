@@ -94,10 +94,22 @@ public static class BiomePolicy
     /// </summary>
     public static bool Initialize(string root) => InitializeWithOutcome(root).Changed;
 
-    /// <summary>The explicit initialization with its outcome. It never invokes Biome.</summary>
-    public static BiomeInitOutcome InitializeWithOutcome(string root)
+    /// <summary>
+    /// The explicit initialization with its outcome. It never invokes Biome. The template is published without replacement: a uniquely named
+    /// same-directory temporary file is written, both root names are rechecked immediately before a non-overwriting move, and the temporary is
+    /// removed on every path. A directory or reparse point at a root name is refused, never followed or overwritten.
+    /// </summary>
+    public static BiomeInitOutcome InitializeWithOutcome(string root, Action? beforePublish = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        string json = Path.Combine(root, ConfigFileName);
+        string jsonc = Path.Combine(root, JsoncConfigFileName);
+        foreach (string target in new[] { json, jsonc })
+        {
+            if (Directory.Exists(target)) { throw Refusal($"{Path.GetFileName(target)} is a directory; no changes were made"); }
+            if (AutoformatGit.ReachesReparsePoint(root, target)) { throw Refusal($"{Path.GetFileName(target)} is a symbolic link or junction and is not followed; no changes were made"); }
+        }
+
         switch (Classify(root))
         {
             case AdoptionState.Conflict:
@@ -106,14 +118,33 @@ public static class BiomePolicy
                 return new BiomeInitOutcome(BiomeInitState.Ready);
         }
 
-        // Absent: the template is published with no replacement. A file created concurrently is refused rather than overwritten.
-        string json = Path.Combine(root, ConfigFileName);
-        if (File.Exists(json) || File.Exists(Path.Combine(root, JsoncConfigFileName)))
+        string temporary = json + ".autoformat-" + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            throw Refusal("a root Biome configuration was created concurrently; no changes were made");
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(new UTF8Encoding(false).GetBytes(CanonicalText));
+                stream.Flush(true);
+            }
+
+            beforePublish?.Invoke();
+            if (File.Exists(json) || File.Exists(jsonc))
+            {
+                throw Refusal("a root Biome configuration was created concurrently; no changes were written");
+            }
+
+            // File.Move without overwrite fails when the target appears after the recheck, so a concurrent file is never replaced.
+            try { File.Move(temporary, json); }
+            catch (IOException) when (File.Exists(json) || File.Exists(jsonc))
+            {
+                throw Refusal("a root Biome configuration was created concurrently; no changes were written");
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporary)) { File.Delete(temporary); }
         }
 
-        WriteUtf8(json, CanonicalText);
         return new BiomeInitOutcome(BiomeInitState.Created);
     }
 
@@ -153,9 +184,7 @@ public static class BiomePolicy
 
     private static ProductException Refusal(string reason) =>
         new($"Biome cannot be opted in by init --biome: {reason}. Keep one root configuration, then rerun init --biome. No changes were made.");
-
-    private static void WriteUtf8(string path, string text) => File.WriteAllText(path, text, new UTF8Encoding(false));
-
+
     private static string LoadCanonical()
     {
         using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("biome.json")

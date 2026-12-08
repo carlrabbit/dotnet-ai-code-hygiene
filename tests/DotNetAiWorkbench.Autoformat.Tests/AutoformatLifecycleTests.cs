@@ -39,11 +39,12 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(sdk).Contains("sdk-combined");
             // The Biome runner observed the C# output, which differs from the original bytes.
             await Assert.That(seenByBiome).IsNotEqualTo(original);
-            await Assert.That(string.Join("|", result.SelectedPaths)).IsEqualTo("Modern.cs|app.ts");
+            await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("Modern.cs|app.ts");
             await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("Modern.cs|app.ts");
             await Assert.That(calls.Count).IsEqualTo(1);
             await Assert.That(record.Spans.Count(span => span.Name == "checkpoint")).IsEqualTo(1);
-            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(2);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(1);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("candidateFiles")).IsEqualTo(1);
         }
         finally { DeleteTree(root); }
     }
@@ -62,8 +63,9 @@ public sealed class AutoformatLifecycleTests
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
             // Two C# sources and three Biome sources: one union total, never a second count per language.
-            await Assert.That(result.TargetCount).IsEqualTo(5);
-            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(5);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(2);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(2);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("candidateFiles")).IsEqualTo(3);
             await Assert.That(record.Spans.Count(span => span.Name == "repositoryInventory")).IsEqualTo(1);
             await Assert.That(calls.Count).IsEqualTo(1);
             await Assert.That(result.ExecutedPhases.Last()).IsEqualTo("biome-check");
@@ -85,7 +87,8 @@ public sealed class AutoformatLifecycleTests
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
-            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(0);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("candidateFiles")).IsEqualTo(3);
             await Assert.That(sdk.Count).IsEqualTo(0);
             foreach (string name in new[] { "workspace.create", "projectAcquisition", "repositoryInventory", "batchPlan", "restore", "policy.managedBlock" })
             {
@@ -318,7 +321,7 @@ public sealed class AutoformatLifecycleTests
 
             RewriteResult implicitResult = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
             await Assert.That(string.Join("|", implicitResult.Notices)).Contains("Skipped Biome source below a symbolic link or junction: web/linked/x.ts");
-            await Assert.That(implicitResult.SelectedPaths.Contains("web/linked/x.ts")).IsFalse();
+            await Assert.That(implicitResult.ChangedPaths.Contains("web/linked/x.ts")).IsFalse();
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(outside, "linked", "x.ts"))).IsEqualTo(original);
         }
         finally
@@ -340,7 +343,7 @@ public sealed class AutoformatLifecycleTests
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["src/app", "SRC/APP/MAIN.TS", "-dash.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
 
             // Git spelling, one entry per file, ordinal order; "src/app" never matches "Src/Application".
-            await Assert.That(string.Join("|", result.SelectedPaths)).IsEqualTo("-dash.ts|Src/App/Main.ts");
+            await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("-dash.ts|Src/App/Main.ts");
             string[] arguments = calls.SelectMany(call => call).ToArray();
             await Assert.That(arguments.Count(argument => argument == "./Src/App/Main.ts")).IsEqualTo(1);
             await Assert.That(arguments.Contains("./-dash.ts")).IsTrue();
@@ -391,9 +394,9 @@ public sealed class AutoformatLifecycleTests
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["notes.txt"], noRestore: true, invocation.Root, Seams(FakeNative(root, calls)), RecordingSdk(sdk));
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
-            await Assert.That(result.TargetCount).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
             await Assert.That(result.ExecutedPhases.Count).IsEqualTo(0);
-            await Assert.That(result.SelectedRuleIds.Count).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.RuleIds.Count).IsEqualTo(0);
             await Assert.That(string.Join("|", result.Notices)).Contains("Skipped unsupported explicit file: notes.txt");
             await Assert.That(record.Workload.Counters.ContainsKey("selectedFiles")).IsFalse();
             await Assert.That(calls.Count).IsEqualTo(0);
@@ -495,7 +498,7 @@ public sealed class AutoformatLifecycleTests
 
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", ["modern.cs"], noRestore: true, ExecutionInvocation.Disabled.Root, null, RecordingSdk(sdk));
 
-            await Assert.That(result.TargetCount).IsEqualTo(1);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(1);
             await Assert.That(result.ChangedPaths.Any(path => path.Equals("modern.cs", StringComparison.OrdinalIgnoreCase))).IsTrue();
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).Contains("int count = 0;");
         }

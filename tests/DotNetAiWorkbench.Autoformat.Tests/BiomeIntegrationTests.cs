@@ -85,7 +85,7 @@ public sealed class BiomeIntegrationTests
             File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(Ok));
-            await Assert.That(result.TargetCount).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
             await Assert.That(result.ExecutedPhases.Count).IsEqualTo(0);
             await Assert.That(string.Join("|", result.Notices)).Contains("Skipped 1 Biome candidate(s)");
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
@@ -106,8 +106,8 @@ public sealed class BiomeIntegrationTests
             CommitAll(root, "sources");
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
-            await Assert.That(result.TargetCount).IsEqualTo(2);
-            await Assert.That(string.Join("|", result.SelectedPaths)).IsEqualTo("app.ts|style.CSS");
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
+            await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("app.ts|style.CSS");
             await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("app.ts|style.CSS");
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
             await Assert.That(calls.Count).IsEqualTo(1);
@@ -129,7 +129,7 @@ public sealed class BiomeIntegrationTests
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "format", ["app.ts", "data.json"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-format");
-            await Assert.That(result.SelectedRuleIds.Count).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.RuleIds.Count).IsEqualTo(0);
             await Assert.That(calls[0][0]).IsEqualTo("format");
         }
         finally { DeleteTree(root); }

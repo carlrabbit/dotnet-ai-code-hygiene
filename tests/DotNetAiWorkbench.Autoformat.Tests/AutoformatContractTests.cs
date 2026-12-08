@@ -104,7 +104,7 @@ public class AutoformatContractTests
             // Orchestration follows the derived plan: one combined SDK invocation per necessary workspace, carrying the plan's allowlist.
             ExecutionPlan plan = ExecutionPlan.For("normalize");
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true, string.Join(",", plan.SdkDiagnostics)) });
-            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
+            await Assert.That(string.Join(",", result.CSharpOutcome.RuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
             await Assert.That(result.ChangedPaths).IsEquivalentTo(new[] { "Sample.cs" });
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value");
         }
@@ -130,7 +130,7 @@ public class AutoformatContractTests
             }, null);
             RewriteResult result = AutoformatCoordinator.RunCSharp(root, "format", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-whitespace", "") });
-            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
+            await Assert.That(string.Join(",", result.CSharpOutcome.RuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
         }
         finally { Directory.Delete(root, true); }
     }
@@ -159,7 +159,7 @@ public class AutoformatContractTests
             // Phase 4 (single readability layout): the custom layout's own blank-line ownership is applied once after
             // SDK whitespace. Brace expansion is SDK-owned and this stubbed run has no SDK, so the braces stay compact.
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("int count = 0;\n\nif (count > 1)");
-            await Assert.That(result.ChangedCount).IsEqualTo(1);
+            await Assert.That(result.CSharpOutcome.ChangedCount).IsEqualTo(1);
         }
         finally { Directory.Delete(root, true); }
     }

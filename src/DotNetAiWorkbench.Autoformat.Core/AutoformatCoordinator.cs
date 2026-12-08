@@ -212,13 +212,19 @@ public static class AutoformatCoordinator
             notices.Add($"Skipped Biome source below a symbolic link or junction: {relative}");
         }
 
-        // The root presence decision: one root biome.json or biome.jsonc opts in; both are refused, and nothing is chosen or overwritten.
-        if (targets.Count > 0 && BiomePolicy.Classify(root) != BiomePolicy.AdoptionState.Adopted)
+        // The root presence decision is classified once for the authorized candidates. Both root files are refused in every run, before any
+        // formatter or restore, and nothing is chosen or overwritten. An absent root skips an implicit run's candidates and fails an explicit request.
+        if (targets.Count > 0)
         {
-            if (!implicitRun) { BiomePolicy.RequireAdopted(root); }
-            // An implicit whole-repository run without a root configuration keeps the C# behavior and reports the skipped Biome candidates.
-            notices.Add($"Skipped {targets.Count} Biome candidate(s): Biome is not adopted at the repository root. Run `dotnet autoformat init --biome` to opt in.");
-            targets.Clear();
+            BiomePolicy.AdoptionState state = BiomePolicy.Classify(root);
+            if (state == BiomePolicy.AdoptionState.Conflict) { BiomePolicy.RequireAdopted(root); }
+            if (state == BiomePolicy.AdoptionState.Absent)
+            {
+                if (!implicitRun) { BiomePolicy.RequireAdopted(root); }
+                // An implicit whole-repository run without a root configuration keeps the C# behavior and reports the skipped Biome candidates.
+                notices.Add($"Skipped {targets.Count} Biome candidate(s): Biome is not adopted at the repository root. Run `dotnet autoformat init --biome` to opt in.");
+                targets.Clear();
+            }
         }
 
         if (targets.Count == 0) { return null; }
@@ -247,18 +253,19 @@ public static class AutoformatCoordinator
         string[] selectedRules = cs is not null ? plan.ReportedRuleIds.ToArray() : [];
         var notices = new List<string>(run.Notices);
 
-        // The invocation-level total is the union of C#, Razor and Biome candidates, each counted once. Biome entries are submitted candidates: native
-        // eligibility and ignore decisions are not known here, so this is a submitted workload, never a processed or changed count.
-        string[] selectedPaths = csharpRelative.Concat(razorRelative).Concat(biomeRelative).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
-        int selectedCount = selectedPaths.Length;
-        span.AddCount("eligibleFiles", selectedCount);
-        if (selectedCount == 0)
+        // Known eligibility: C# and Razor sources are eligible before any native run, so they keep the selectedFiles and eligibleFiles names. Biome
+        // entries are submitted candidates; native eligibility and ignore decisions are unknown here, so they only ever use candidateFiles.
+        int knownEligible = csharpRelative.Length + razorRelative.Length;
+        int candidateCount = biomeRelative.Length;
+        span.AddCount("eligibleFiles", knownEligible);
+        if (knownEligible + candidateCount == 0)
         {
             // Zero eligible sources: no checkpoint, no restore, no process, and no executed phase.
-            return new RewriteResult(run.Command, 0, 0, 0, [], [], selectedRules, notices, []);
+            return new RewriteResult(run.Command, [], notices, [], new CSharpOutcome(0, 0, 0, []));
         }
 
-        span.AddWorkload("selectedFiles", selectedCount);
+        span.AddWorkload("selectedFiles", knownEligible);
+        if (candidateCount > 0) { span.AddWorkload("candidateFiles", candidateCount); }
 
         // Every guarded byte is read once, before the checkpoint inspection and before any write. Skipped and context files are guarded too.
         var ledger = new SourceLedger(root);
@@ -358,7 +365,10 @@ public static class AutoformatCoordinator
             finish.AddCount("changedFiles", changed.Length);
             finish.Finish(ExecutionOutcome.Complete);
             span.AddCount("changedFiles", changed.Length);
-            return new RewriteResult(run.Command, selectedCount, changed.Length, Math.Max(0, selectedCount - changed.Length), selectedPaths, changed, selectedRules, notices, executed);
+            var csharpSet = new HashSet<string>(csharpRelative, StringComparer.Ordinal);
+            int csharpChanged = changed.Count(csharpSet.Contains);
+            var csharpOutcome = new CSharpOutcome(csharpRelative.Length, csharpChanged, csharpRelative.Length - csharpChanged, selectedRules);
+            return new RewriteResult(run.Command, changed, notices, executed, csharpOutcome);
         }
     }
 

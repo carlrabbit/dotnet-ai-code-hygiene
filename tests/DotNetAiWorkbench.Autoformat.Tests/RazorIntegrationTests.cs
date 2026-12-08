@@ -125,9 +125,10 @@ public sealed class RazorIntegrationTests
             await Assert.That(sequence.IndexOf("biome-check", StringComparison.Ordinal)).IsGreaterThan(razor);
             await Assert.That(File.ReadAllText(Path.Combine(root, "Widget.razor"))).IsEqualTo(RazorFormattingTests.OracleBAfter);
             await Assert.That(result.ChangedPaths.Count(path => path == "Widget.razor")).IsEqualTo(1);
-            await Assert.That(result.TargetCount).IsEqualTo(3);
-            // One selectedFiles workload total for the eligible union of the sources, never one per language.
-            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(3);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(1);
+            // selectedFiles counts the known C# and Razor eligible sources; the submitted Biome candidate is counted once as candidateFiles.
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("selectedFiles")).IsEqualTo(2);
+            await Assert.That(record.Workload.Counters.GetValueOrDefault("candidateFiles")).IsEqualTo(1);
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }
