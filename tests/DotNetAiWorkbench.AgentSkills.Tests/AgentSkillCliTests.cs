@@ -22,7 +22,7 @@ public sealed class AgentSkillCliTests
     }
 
     [Test]
-    public async Task SyncFromRelativeRootInstallsAllThreeSkillsIdempotentlyWithExactParity()
+    public async Task SyncFromRelativeRootInstallsAllActiveSkillsIdempotentlyWithExactParity()
     {
         using var area = new TempArea();
         foreach (ToolUnderTest tool in ToolUnderTest.All)
@@ -43,7 +43,7 @@ public sealed class AgentSkillCliTests
             .Select(path => Path.GetFileName(path) ?? "")
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
-        await Assert.That(string.Join(",", installedSkills)).IsEqualTo("dotnet-agenttrace,dotnet-autoformat,dotnet-hygiene");
+        await Assert.That(string.Join(",", installedSkills)).IsEqualTo("dotnet-agenttrace,dotnet-autoformat");
     }
 
     [Test]
@@ -51,9 +51,9 @@ public sealed class AgentSkillCliTests
     {
         using var area = new TempArea();
         string root = Path.Combine(area.Path, "skills");
-        ToolUnderTest autoformat = ToolUnderTest.All[0], hygiene = ToolUnderTest.All[1];
+        ToolUnderTest autoformat = ToolUnderTest.All[0], sibling = ToolUnderTest.All[1];
         await RunToolAsync(autoformat.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
-        await RunToolAsync(hygiene.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
+        await RunToolAsync(sibling.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
         string autoformatSkill = Path.Combine(root, autoformat.SkillName, "SKILL.md");
         string edited = File.ReadAllText(autoformatSkill) + "Local note added by a person.\n";
         File.WriteAllText(autoformatSkill, edited);
@@ -63,9 +63,9 @@ public sealed class AgentSkillCliTests
         await Assert.That(refused.Stderr).Contains("--force");
         await Assert.That(File.ReadAllText(autoformatSkill)).IsEqualTo(edited);
 
-        ProcessOutcome sibling = await RunToolAsync(hygiene.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
-        await Assert.That(sibling.ExitCode).IsEqualTo(0);
-        await Assert.That(Encoding.UTF8.GetString(sibling.Stdout)).StartsWith("unchanged ");
+        ProcessOutcome siblingRun = await RunToolAsync(sibling.CliAssemblyPath, area.Path, "skill", "sync", "--target", root);
+        await Assert.That(siblingRun.ExitCode).IsEqualTo(0);
+        await Assert.That(Encoding.UTF8.GetString(siblingRun.Stdout)).StartsWith("unchanged ");
 
         ProcessOutcome forced = await RunToolAsync(autoformat.CliAssemblyPath, area.Path, "skill", "sync", "--target", root, "--force");
         await Assert.That(forced.ExitCode).IsEqualTo(0);
@@ -151,13 +151,12 @@ public sealed class AgentSkillCliTests
     }
 }
 
-/// <summary>The three executables under test, with the canonical source file each embeds.</summary>
+/// <summary>The two active executables under test, with the canonical source file each embeds.</summary>
 internal sealed record ToolUnderTest(string SkillName, string CliAssemblyPath, string CanonicalSkillPath)
 {
     public static IReadOnlyList<ToolUnderTest> All { get; } =
     [
         new("dotnet-autoformat", Metadata("AutoformatCliAssemblyPath"), SkillSource("DotNetAiWorkbench.Autoformat.Cli")),
-        new("dotnet-hygiene", Metadata("HygieneCliAssemblyPath"), SkillSource("DotNetAiCodeHygiene.Cli")),
         new("dotnet-agenttrace", Metadata("AgentTraceCliAssemblyPath"), SkillSource("DotNetAiWorkbench.AgentTrace.Cli")),
     ];
 

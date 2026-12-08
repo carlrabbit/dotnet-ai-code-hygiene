@@ -9,11 +9,9 @@ internal sealed record BiomeSeams(Func<string, BiomeTool> Resolve, Func<string, 
 /// <summary>
 /// One prepared run for the shared lifecycle. The C#, Razor and Biome work are prepared before any write; each may be absent. The Razor work
 /// is present whenever Razor candidates were prepared, so its skipped and context files stay guarded; its eligible sources decide the phase.
-/// ExcludedContext lists the consumer-excluded Biome files in the requested scope: read-only context, guarded whenever any language executes,
-/// independently of whether native Biome work exists.
 /// </summary>
 internal sealed record PreparedRun(string Root, string Command, bool NoRestore, bool RequireCleanCheckpoint, CSharpPipeline CSharp, CSharpPreparation? CSharpWork,
-    BiomePreparation? BiomeWork, RazorPreparation? RazorWork, IReadOnlyList<string> Notices, IReadOnlyList<string> ExcludedContext);
+    BiomePreparation? BiomeWork, RazorPreparation? RazorWork, IReadOnlyList<string> Notices);
 
 /// <summary>
 /// The one Autoformat execution lifecycle. Standalone runs select C#, Razor and Biome work together and prepare all of it before any write;
@@ -76,11 +74,11 @@ public static class AutoformatCoordinator
             CSharpPreparation? work = null;
             if (targets.Length > 0)
             {
-                CSharpPreparation prepared = csharp.Prepare(span, session, plan, targets, paths, requireCleanCheckpoint, standalone: false);
+                CSharpPreparation prepared = csharp.Prepare(span, session, plan, targets, paths);
                 if (prepared.Eligible.Length > 0) { work = prepared; }
             }
 
-            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, csharp, work, null, null, [], []));
+            RewriteResult result = RunPrepared(span, new PreparedRun(root, command, noRestore, requireCleanCheckpoint, csharp, work, null, null, []));
             span.Finish(ExecutionOutcome.Complete);
             return result;
         }
@@ -89,13 +87,6 @@ public static class AutoformatCoordinator
             span.Finish(ExecutionOutcome.Failed);
             throw;
         }
-    }
-
-    /// <summary>The rule identifiers reported for the Biome selection: formatting only for non-JS/TS, and only for normalize.</summary>
-    internal static IReadOnlyList<string> BiomeRules(string command, IReadOnlyList<string> targets)
-    {
-        if (command != "normalize" || !targets.Any(BiomePolicy.IsScript)) { return []; }
-        return BiomePolicy.OrganizeImportsEnabled ? [.. BiomePolicy.SelectedRuleIds, BiomePolicy.OrganizeImportsRuleId] : [.. BiomePolicy.SelectedRuleIds];
     }
 
     /// <summary>
@@ -170,17 +161,16 @@ public static class AutoformatCoordinator
         string[] csharpTargets = implicitRun || csharpInputs.Count > 0 ? csharp.Discover(span, session, csharpArguments) : Array.Empty<string>();
 
         BiomePreparation? biome = null;
-        IReadOnlyList<string> biomeExcluded = [];
         if (implicitRun || biomeDirectories.Count > 0 || biomeFiles.Count > 0)
         {
-            (biome, biomeExcluded) = PrepareBiome(root, command, implicitRun, biomeDirectories, biomeFiles, notices, span, seams, Tracked());
+            biome = PrepareBiome(root, command, implicitRun, biomeDirectories, biomeFiles, notices, span, seams, Tracked());
         }
 
         CSharpPreparation? csharpWork = null;
         if (csharpTargets.Length > 0)
         {
             // Project evaluation happens only now, after the Razor and Biome decisions have passed.
-            CSharpPreparation prepared = csharp.Prepare(span, session, plan, csharpTargets, csharpArguments, requireCleanCheckpoint: true, standalone: true);
+            CSharpPreparation prepared = csharp.Prepare(span, session, plan, csharpTargets, csharpArguments);
             if (prepared.Eligible.Length > 0) { csharpWork = prepared; }
         }
 
@@ -189,24 +179,21 @@ public static class AutoformatCoordinator
             notices.Add("No eligible C#, Razor or Biome source in the selection.");
         }
 
-        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, csharp, csharpWork, biome, razorWork, notices, biomeExcluded));
+        return RunPrepared(span, new PreparedRun(root, command, noRestore, RequireCleanCheckpoint: true, csharp, csharpWork, biome, razorWork, notices));
     }
 
     /// <summary>
-    /// The Biome selection and its preparation: the tracked inventory, reparse decisions, the adoption decision table, the nested configuration
-    /// check, the repository-local toolchain and the preflight. The native preparation is null when no Biome target remains; the consumer-excluded
-    /// files in the requested scope are returned independently, because they are guarded as read-only context whenever another language executes.
+    /// The Biome selection and its preparation: the tracked inventory, reparse decisions, the root presence decision, the repository-local toolchain
+    /// and the bounded batch plan. The native executable decides eligibility, ignore handling and size limits; no configuration is interpreted here.
+    /// The native preparation is null when no Biome candidate remains.
     /// </summary>
-    private static (BiomePreparation? Work, IReadOnlyList<string> ExcludedContext) PrepareBiome(string root, string command, bool implicitRun, List<string> directories,
+    private static BiomePreparation? PrepareBiome(string root, string command, bool implicitRun, List<string> directories,
         List<string> files, List<string> notices, ExecutionScope span, BiomeSeams? seams, IReadOnlyList<string> tracked)
     {
-        // The root configuration is read once per invocation: its consumer exclusions are compiled into one immutable value before any candidate is decided.
-        BiomePolicy.BiomeRootPolicy policy = BiomePolicy.BiomeRootPolicy.Load(root);
-        BiomeExclusions exclusions = policy.State == BiomePolicy.AdoptionState.Adopted ? policy.Exclusions : BiomeExclusions.None;
         BiomeInventory inventory;
         using (ExecutionScope discovery = span.Child("biomeDiscovery"))
         {
-            inventory = BiomePipeline.Inventory(discovery, tracked, exclusions);
+            inventory = BiomePipeline.Inventory(discovery, tracked);
             discovery.Finish(ExecutionOutcome.Complete);
         }
 
@@ -225,20 +212,25 @@ public static class AutoformatCoordinator
             notices.Add($"Skipped Biome source below a symbolic link or junction: {relative}");
         }
 
-        if (targets.Count > 0 && policy.State != BiomePolicy.AdoptionState.Adopted)
+        // The root presence decision is classified once for the authorized candidates. Both root files are refused in every run, before any
+        // formatter or restore, and nothing is chosen or overwritten. An absent root skips an implicit run's candidates and fails an explicit request.
+        if (targets.Count > 0)
         {
-            if (!implicitRun) { policy.RequireAdopted("a Biome target selection"); }
-            // An implicit whole-repository run without adoption keeps the C# behavior and reports the skipped Biome candidates.
-            notices.Add($"Skipped {targets.Count} Biome candidate(s): Biome is not adopted at the repository root. Run `dotnet autoformat init --biome` to opt in.");
-            targets.Clear();
+            BiomePolicy.AdoptionState state = BiomePolicy.Classify(root);
+            if (state == BiomePolicy.AdoptionState.Conflict) { BiomePolicy.RequireAdopted(root); }
+            if (state == BiomePolicy.AdoptionState.Absent)
+            {
+                if (!implicitRun) { BiomePolicy.RequireAdopted(root); }
+                // An implicit whole-repository run without a root configuration keeps the C# behavior and reports the skipped Biome candidates.
+                notices.Add($"Skipped {targets.Count} Biome candidate(s): Biome is not adopted at the repository root. Run `dotnet autoformat init --biome` to opt in.");
+                targets.Clear();
+            }
         }
 
-        // The consumer-excluded supported files in the requested scope are read-only context, so a Git-hidden mutation of one is still caught.
-        if (targets.Count == 0) { return (null, selection.ExcludedInScope); }
-        BiomePolicy.RequireNoNestedConfiguration(root, targets);
+        if (targets.Count == 0) { return null; }
         BiomeTool tool = seams is null ? BiomeToolchain.Resolve(root) : seams.Resolve(root);
-        var work = new BiomeWork(command, targets, tool, BiomeRules(command, targets), seams?.Runner);
-        return (BiomePipeline.Prepare(root, work), selection.ExcludedInScope);
+        var work = new BiomeWork(command, targets, tool, seams?.Runner);
+        return BiomePipeline.Prepare(root, work);
     }
 
     /// <summary>
@@ -257,22 +249,23 @@ public static class AutoformatCoordinator
         string[] csharpRelative = cs is null ? [] : csharpAbsolute.Select(cs.Session.Relative).ToArray();
         string[] razorRelative = rz is null ? [] : rz.Eligible.Select(source => source.Relative).ToArray();
         string[] biomeRelative = bio is null ? [] : bio.Work.Targets.ToArray();
-        // No eligible C# work means no C# phase and no C# rule claim, in every mode.
-        IEnumerable<string> csharpRules = cs is not null ? plan.ReportedRuleIds : Array.Empty<string>();
-        string[] selectedRules = csharpRules.Concat(bio?.Work.SelectedRules ?? []).ToArray();
+        // No eligible C# work means no C# phase and no C# rule claim, in every mode. Biome claims no rule identifiers.
+        string[] selectedRules = cs is not null ? plan.ReportedRuleIds.ToArray() : [];
         var notices = new List<string>(run.Notices);
 
-        // The invocation-level selected-file total is the union of eligible sources, each counted once.
-        string[] selectedPaths = csharpRelative.Concat(razorRelative).Concat(biomeRelative).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
-        int selectedCount = selectedPaths.Length;
-        span.AddCount("eligibleFiles", selectedCount);
-        if (selectedCount == 0)
+        // Known eligibility: C# and Razor sources are eligible before any native run, so they keep the selectedFiles and eligibleFiles names. Biome
+        // entries are submitted candidates; native eligibility and ignore decisions are unknown here, so they only ever use candidateFiles.
+        int knownEligible = csharpRelative.Length + razorRelative.Length;
+        int candidateCount = biomeRelative.Length;
+        span.AddCount("eligibleFiles", knownEligible);
+        if (knownEligible + candidateCount == 0)
         {
             // Zero eligible sources: no checkpoint, no restore, no process, and no executed phase.
-            return new RewriteResult(run.Command, 0, 0, 0, [], [], selectedRules, notices, []);
+            return new RewriteResult(run.Command, [], notices, [], new CSharpOutcome(0, 0, 0, []));
         }
 
-        span.AddWorkload("selectedFiles", selectedCount);
+        span.AddWorkload("selectedFiles", knownEligible);
+        if (candidateCount > 0) { span.AddWorkload("candidateFiles", candidateCount); }
 
         // Every guarded byte is read once, before the checkpoint inspection and before any write. Skipped and context files are guarded too.
         var ledger = new SourceLedger(root);
@@ -289,19 +282,11 @@ public static class AutoformatCoordinator
                 foreach (RazorGuarded guarded in rz.Guarded) { ledger.Add(guarded.Relative, guarded.Full, guarded.Bytes, owner: null); }
             }
 
+            // Every authorized Biome candidate is a pending Biome owner, including those the native executable later ignores.
             foreach (string relative in biomeRelative)
             {
                 string full = FullBiomePath(root, relative);
                 ledger.Add(relative, full, AutoformatGit.ReadSource(snapshot, full), SourceLedger.BiomeOwner);
-            }
-
-            // Consumer-excluded files in the requested scope are never formatted, but a Git-hidden write to one is still caught: each existing regular
-            // file outside reparse points is guarded as read-only context, whichever language executes. Excluded files are not owners and never reach a native process.
-            foreach (string relative in run.ExcludedContext)
-            {
-                string full = FullBiomePath(root, relative);
-                if (!File.Exists(full) || AutoformatGit.ReachesReparsePoint(root, full)) { continue; }
-                ledger.Add(relative, full, AutoformatGit.ReadSource(snapshot, full), owner: null);
             }
 
             snapshot.Finish(ExecutionOutcome.Complete);
@@ -380,7 +365,10 @@ public static class AutoformatCoordinator
             finish.AddCount("changedFiles", changed.Length);
             finish.Finish(ExecutionOutcome.Complete);
             span.AddCount("changedFiles", changed.Length);
-            return new RewriteResult(run.Command, selectedCount, changed.Length, Math.Max(0, selectedCount - changed.Length), selectedPaths, changed, selectedRules, notices, executed);
+            var csharpSet = new HashSet<string>(csharpRelative, StringComparer.Ordinal);
+            int csharpChanged = changed.Count(csharpSet.Contains);
+            var csharpOutcome = new CSharpOutcome(csharpRelative.Length, csharpChanged, csharpRelative.Length - csharpChanged, selectedRules);
+            return new RewriteResult(run.Command, changed, notices, executed, csharpOutcome);
         }
     }
 

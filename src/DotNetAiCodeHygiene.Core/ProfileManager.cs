@@ -97,11 +97,9 @@ public sealed class ProfileManager
     private IReadOnlyList<ProfileFinding> AnalyzeCore()
     {
         string[] disabled = ReadDisabledRules();
-        IEnumerable<ProfileFinding> findings = AnalyzeRequiredProfile().Concat(AnalyzeStyleCop())
-            .Concat(DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.AnalyzeEffectiveMechanicalSettings(root)
-                .Select(finding => new ProfileFinding(ProfileAnalysisRuleModule.RuleId, finding.Path,
-                    ProfileAnalysisRuleModule.EditorSettingMismatch(finding.Key, DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.MechanicalOptions.First(option => option.Key == finding.Key).Value, finding.Actual),
-                    ProfileAnalysisRuleModule.EditorSettingSuggestion(finding.Key, DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.MechanicalOptions.First(option => option.Key == finding.Key).Value))));
+        // Profile analysis owns Hygiene's own state (props, import, warning promotion, SDK properties, StyleCop). It never enforces the C# formatting
+        // configuration: project-owned .editorconfig content, including deliberate divergence or absence, is not a finding.
+        IEnumerable<ProfileFinding> findings = AnalyzeRequiredProfile().Concat(AnalyzeStyleCop());
         return findings.GroupBy(f => (f.RuleId, f.Path, f.Message)).Select(g => g.First())
             .OrderBy(f => f.RuleId, StringComparer.Ordinal).ThenBy(f => f.Path, StringComparer.Ordinal).ToArray();
     }
@@ -117,10 +115,6 @@ public sealed class ProfileManager
         if (!File.Exists(P("Directory.Build.props")) || !File.ReadAllText(P("Directory.Build.props")).Contains(Import, StringComparison.Ordinal) || !File.ReadAllText(P("Directory.Build.props")).Contains(ImportEnd, StringComparison.Ordinal))
         {
             findings.Add(new(ProfileAnalysisRuleModule.RuleId, "Directory.Build.props", ProfileAnalysisRuleModule.ImportMissing, ProfileAnalysisRuleModule.ImportSuggestion));
-        }
-        if (!File.Exists(P(".editorconfig")) || !File.ReadAllText(P(".editorconfig")).Contains(DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.StartMarker, StringComparison.Ordinal) || !File.ReadAllText(P(".editorconfig")).Contains(DotNetAiWorkbench.Autoformat.Core.AutoformatPolicy.EndMarker, StringComparison.Ordinal) || !File.ReadAllText(P(".editorconfig")).Split('\n').Any(line => line.Trim().Equals("root = true", StringComparison.OrdinalIgnoreCase)))
-        {
-            findings.Add(new(ProfileAnalysisRuleModule.RuleId, ".editorconfig", ProfileAnalysisRuleModule.EditorBlockMissing, ProfileAnalysisRuleModule.EditorBlockSuggestion));
         }
         string[] projects = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Where(p => !Ignored(p)).ToArray();
         string[] msbuildFiles = Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
@@ -329,66 +323,6 @@ public sealed class ProfileManager
         }
         catch (JsonException) { }
         return false;
-    }
-
-    private IReadOnlyDictionary<string, string> EffectiveEditorConfig(string source)
-    {
-        string directory = Path.GetDirectoryName(source)!;
-        var chain = new List<string>();
-        for (string? current = directory; current is not null; current = Directory.GetParent(current)?.FullName)
-        {
-            string config = Path.Combine(current, ".editorconfig");
-            if (File.Exists(config))
-            {
-                chain.Add(config);
-                if (File.ReadLines(config).Any(line => line.Trim().Equals("root=true", StringComparison.OrdinalIgnoreCase) || line.Trim().Equals("root = true", StringComparison.OrdinalIgnoreCase)))
-                {
-                    break;
-                }
-            }
-        }
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string config in chain.AsEnumerable().Reverse())
-        {
-            string[] lines = File.ReadAllLines(config); string section = "*"; string relative = Path.GetRelativePath(Path.GetDirectoryName(config)!, source).Replace('\\', '/');
-            foreach (string line in lines)
-            {
-                string trimmed = line.Trim();
-                if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
-                {
-                    section = trimmed[1..^1].Trim();
-                    continue;
-                }
-                if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith(';'))
-                {
-                    continue;
-                }
-                int equals = trimmed.IndexOf('=');
-                if (equals < 0)
-                {
-                    continue;
-                }
-                string key = trimmed[..equals].Trim(); string value = trimmed[(equals + 1)..].Trim();
-                if (section == "*" || EditorPatternMatches(section, relative))
-                {
-                    values[key] = value;
-                }
-            }
-        }
-        return values;
-    }
-
-    private static bool EditorPatternMatches(string pattern, string relativePath)
-    {
-        string candidate = pattern.Contains('/') ? relativePath : Path.GetFileName(relativePath);
-        string glob = Regex.Escape(pattern.Replace('\\', '/')).Replace("\\*\\*/", "(?:.*/)?").Replace("\\*", "[^/]*").Replace("\\?", "[^/]");
-        return Regex.IsMatch(candidate, "^" + glob + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    }
-
-    private static bool OptionEquals(string key, string actual, string expected)
-    {
-        string value = actual.Split(':', 2)[0].Trim();
-        return value.Equals(expected, StringComparison.OrdinalIgnoreCase);
     }
 
     private ProfileResult Apply(string command)

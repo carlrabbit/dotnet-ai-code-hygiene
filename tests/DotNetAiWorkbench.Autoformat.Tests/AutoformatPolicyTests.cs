@@ -5,58 +5,81 @@ namespace DotNetAiWorkbench.Autoformat.Tests;
 public sealed class AutoformatPolicyTests
 {
     [Test]
-    public async Task InitializationPreservesUnrelatedEditorConfigContent()
+    public async Task AbsentConfigurationIsSeededWithTheCompatibleValuesAndNoManagedMarkers()
     {
         string root = await CreateRepositoryAsync();
         try
         {
-            const string unrelated = "root = true\n# user-owned policy\n[*.cs]\nend_of_line = lf\n";
-            string config = Path.Combine(root, ".editorconfig");
-            await File.WriteAllTextAsync(config, unrelated);
-
             await Assert.That(AutoformatPolicy.EnsureInitialized(root)).IsTrue();
-            string initialized = await File.ReadAllTextAsync(config);
-            await Assert.That(initialized.StartsWith(unrelated, StringComparison.Ordinal)).IsTrue();
-            await Assert.That(initialized).Contains(AutoformatPolicy.StartMarker);
-            await Assert.That(initialized).Contains(AutoformatPolicy.EndMarker);
+            string seeded = await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"));
+            await Assert.That(seeded.StartsWith("root = true\n\n[*.cs]\n", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(seeded).DoesNotContain("autoformat profile");
+            await Assert.That(seeded).Contains("indent_size = 4");
+            await Assert.That(seeded).Contains("csharp_style_var_elsewhere = false");
+            await Assert.That(seeded).Contains("csharp_style_expression_bodied_methods = true");
+            await Assert.That(seeded).Contains("dotnet_style_prefer_collection_expression = when_types_exactly_match");
+            await Assert.That(seeded).DoesNotContain("IDE0004");
+            await Assert.That(seeded).DoesNotContain("IDE0005");
         }
         finally { DeleteTree(root); }
     }
 
     [Test]
-    public async Task InitializationRejectsEffectiveNestedMechanicalConflict()
+    public async Task ExistingConfigurationIsPreservedByteForByteAndIsNotRewritten()
     {
         string root = await CreateRepositoryAsync();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, ".editorconfig"), "root = true\n[*.cs]\nindent_size = 4\n");
-            string nested = Path.Combine(root, "src");
-            Directory.CreateDirectory(nested);
-            await File.WriteAllTextAsync(Path.Combine(nested, ".editorconfig"), "[*.cs]\nindent_size = 2\n");
-            await File.WriteAllTextAsync(Path.Combine(nested, "Nested.cs"), "class Nested {}\n");
+            // An unrelated, historical-looking managed block, an arbitrary native glob and a conflicting value: all are the project's own content.
+            const string owned = "root = true\n# autoformat profile:begin\n[*.cs]\nindent_size = 2\n# autoformat profile:end\n[{a,b}/**.cs]\ncsharp_style_var_elsewhere = true:suggestion\n";
+            string config = Path.Combine(root, ".editorconfig");
+            await File.WriteAllBytesAsync(config, new System.Text.UTF8Encoding(false).GetBytes(owned));
 
-            ProductException? conflict = null;
-            try { _ = AutoformatPolicy.EnsureInitialized(root); }
-            catch (ProductException error) { conflict = error; }
-
-            await Assert.That(conflict).IsNotNull();
-            await Assert.That(conflict!.Message).Contains("Effective mechanical setting conflict");
-            await Assert.That(conflict.Message).Contains("indent_size");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"))).DoesNotContain(AutoformatPolicy.StartMarker);
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
+            await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(owned);
         }
         finally { DeleteTree(root); }
     }
 
     [Test]
-    public async Task InitializationPreservesConcurrentEditorConfigChange()
+    public async Task EmptyExistingConfigurationIsPreservedAsIs()
     {
         string root = await CreateRepositoryAsync();
         try
         {
             string config = Path.Combine(root, ".editorconfig");
-            const string original = "root = true\n# user-owned policy\n";
-            await File.WriteAllTextAsync(config, original);
-            const string concurrent = original + "# concurrent editor change\n";
+            await File.WriteAllBytesAsync(config, []);
+
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
+            await Assert.That((await File.ReadAllBytesAsync(config)).Length).IsEqualTo(0);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task InitializationNeverEvaluatesTheProjectSoAnUnevaluableSdkProjectStillSeeds()
+    {
+        string root = await CreateRepositoryAsync();
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Missing.Sdk.That.Does.Not.Exist\">");
+
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Created);
+            string first = await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"));
+            await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"))).IsEqualTo(first);
+        }
+        finally { DeleteTree(root); }
+    }
+
+    [Test]
+    public async Task ConcurrentlyCreatedConfigurationIsRefusedAndNeverReplaced()
+    {
+        string root = await CreateRepositoryAsync();
+        try
+        {
+            string config = Path.Combine(root, ".editorconfig");
+            const string concurrent = "root = true\n# concurrent editor change\n";
 
             ProductException? conflict = null;
             try
@@ -66,8 +89,9 @@ public sealed class AutoformatPolicyTests
             catch (ProductException error) { conflict = error; }
 
             await Assert.That(conflict).IsNotNull();
-            await Assert.That(conflict!.Message).Contains("changed concurrently");
+            await Assert.That(conflict!.Message).Contains("created concurrently");
             await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(concurrent);
+            await Assert.That(Directory.EnumerateFiles(root, ".editorconfig.autoformat-*.tmp").Any()).IsFalse();
         }
         finally { DeleteTree(root); }
     }

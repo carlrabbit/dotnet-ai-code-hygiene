@@ -1,3 +1,5 @@
+# Explicit development entrypoint for the dormant Hygiene self-host check (M0049 A3). It is not part of eng/validate.ps1.
+# The active repository diff whitespace check lives in eng/check-diff-whitespace.ps1.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 dotnet build .\src\DotNetAiCodeHygiene.Cli\DotNetAiCodeHygiene.Cli.csproj -c Release
@@ -13,7 +15,3 @@ $portfolioBatches = @($selfCheck.reviewBatches | Where-Object { $_.ruleId -in $p
 if ($portfolioRules.Count -ne 17 -or $germanRule.enabled -ne $false -or (@($portfolioBatches | ForEach-Object { $_.sampleCount } | Measure-Object -Sum).Sum -gt 10)) { throw 'Repository self-host check did not expose the 17-rule portfolio, disabled German policy, and shared ten-obligation ceiling.' }
 if (@($selfCheck.reviewBatches | Where-Object { $_.ruleId -in @('architecture.boringness.review','readability.type-responsibility.review','tests.quality.review') }).Count -ne 0) { throw 'Repository self-host check exposed retired semantic rule identities.' }
 Write-Output 'Workbench M0026 self-host behavior passed.'
-$diffBase = (& git merge-base HEAD origin/main | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $diffBase) { throw 'Could not identify origin/main merge base for the repository diff check.' }
-git diff --check $diffBase --
-if ($LASTEXITCODE -ne 0) { throw 'Repository diff whitespace check failed.' }

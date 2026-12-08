@@ -107,3 +107,7 @@ Source revision and deployment ID are build metadata, never a path or a runtime 
 ## How agents request metrics
 
 Pass `--metrics <new-path-outside-the-repository>` to the command. Read the JSON record and the stderr summary. Do not rely on the presence of metrics for product output; stdout and exit codes are the product contract.
+
+### Autoformat workload semantics (M0049)
+
+`selectedFiles` and `eligibleFiles` count known eligible C# and Razor sources only. `candidateFiles` counts submitted Biome candidates where native eligibility is unknown (also recorded per native phase). Neither is an assertion of Biome's processed count. `changedFiles` and ordinary changed paths come from actual byte comparisons. The standalone success report does not include selection counts, rules or phases.

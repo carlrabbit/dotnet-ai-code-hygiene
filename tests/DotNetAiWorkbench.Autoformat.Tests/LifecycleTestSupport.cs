@@ -44,7 +44,7 @@ internal static class LifecycleTestSupport
 
     /// <summary>Records each SDK phase call and returns success without touching sources.</summary>
     internal static CSharpSeams RecordingSdk(List<string> phases, Func<string, (int ExitCode, string Output)>? restore = null) =>
-        new((_, phase, _, _, _, _) => { phases.Add(phase); return (0, string.Empty); }, restore ?? (_ => (0, string.Empty)));
+        new((_, phase, _, _, _) => { phases.Add(phase); return (0, string.Empty); }, restore ?? (_ => (0, string.Empty)));
 
     /// <summary>A deterministic native stand-in: each selected file becomes a fixed form and the summary is native-shaped.</summary>
     internal static Func<string, IReadOnlyList<string>, (int ExitCode, string Output)> FakeNative(string root, List<string[]> calls) => (_, args) =>

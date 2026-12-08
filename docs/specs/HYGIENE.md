@@ -1,5 +1,7 @@
 # Hygiene Behavior
 
+Dormant since M0049. This retained contract is for explicitly authorized future Hygiene development; no routine validation, deployment or publication. See [PROFILE](PROFILE.md) for current project-owned EditorConfig behavior.
+
 ## Rule model
 
 A rule ID denotes one fixed semantic contract with no repository-supplied parameters. Optional-rule configuration means whole-rule enable/disable only. It cannot set language, thresholds, scope, severity, review questions, sampling, conventions, remediation, or modes. Independently applicable policies use separate rule IDs instead of parameter bags or bundled semantics. Rule-set membership never changes a rule's meaning.

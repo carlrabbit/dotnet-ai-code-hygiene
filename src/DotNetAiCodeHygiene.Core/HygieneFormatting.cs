@@ -16,7 +16,9 @@ internal static class HygieneFormatting
         try
         {
             DotNetAiWorkbench.Autoformat.Core.RewriteResult result = AutoformatCoordinator.RunCSharpForHygiene(cwd, command, paths, scope ?? ExecutionInvocation.Disabled.Root);
-            return new(result.Command, result.TargetCount, result.ChangedCount, result.UnchangedCount, result.ChangedPaths, result.SelectedRuleIds);
+            // The Hygiene C# delegation translates the C#-only outcome; the common changed paths are the same files.
+            DotNetAiWorkbench.Autoformat.Core.CSharpOutcome csharp = result.CSharpOutcome;
+            return new(result.Command, csharp.TargetCount, csharp.ChangedCount, csharp.UnchangedCount, result.ChangedPaths, csharp.RuleIds);
         }
         catch (DotNetAiWorkbench.Autoformat.Core.ProductException e) { throw new ProductException(e.Message); }
         catch (DotNetAiWorkbench.Autoformat.Core.EnvironmentException e) { throw new EnvironmentException(e.Message); }

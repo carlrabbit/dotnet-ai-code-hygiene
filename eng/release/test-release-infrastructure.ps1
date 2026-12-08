@@ -126,7 +126,7 @@ try {
 
     Write-Output "== Discovery and registry extension"
     $registry = Get-RegistryDefinition -Root $root
-    Assert-Check ($registry.Tools.Count -eq 3) 'the real registry registers exactly three tools'
+    Assert-Check ($registry.Tools.Count -eq 2 -and (@($registry.Tools | ForEach-Object Key) -join ',') -ceq 'autoformat,agenttrace') 'the real registry registers exactly the two active tools, autoformat and agenttrace'
     Assert-PackableToolDiscovery -Root $root -Registry $registry
     Assert-Check $true 'every PackAsTool project in the repository is registered exactly once'
 
@@ -167,7 +167,7 @@ try {
     Assert-Check ($script:pushCalls.Count -eq 0) 'mode mismatch refusal occurs before any push'
 
     $tamper = Copy-Candidate $prereleaseDir 'tampered-candidate'
-    $tamperedPackage = Get-ChildItem -LiteralPath (Join-Path $tamper 'packages') -Filter 'DotNetAiCodeHygiene.Tool.*.nupkg'
+    $tamperedPackage = Get-ChildItem -LiteralPath (Join-Path $tamper 'packages') -Filter 'DotNetAiWorkbench.Autoformat.Tool.*.nupkg'
     [IO.File]::AppendAllText($tamperedPackage.FullName, 'x')
     Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $tamper 'manifest.json') -Source $feedGuard } 'size differs|bytes differ' 'a modified artifact is refused'
 
@@ -241,8 +241,8 @@ try {
     $first = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedA
     $expectedNames = @(Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter '*.nupkg' | ForEach-Object Name) | Sort-Object
     $feedNames = @(Get-ChildItem -LiteralPath $feedA -Filter '*.nupkg' | ForEach-Object Name) | Sort-Object
-    Assert-Check ($first.status -eq 'complete' -and $script:pushCalls.Count -eq 3) 'a complete prerelease candidate publishes all three packages with real pushes'
-    Assert-Check ((Compare-Object $expectedNames $feedNames -CaseSensitive | Measure-Object).Count -eq 0 -and $feedNames.Count -eq 3) 'the feed contains exactly the registered package set and nothing else'
+    Assert-Check ($first.status -eq 'complete' -and $script:pushCalls.Count -eq 2) 'a complete prerelease candidate publishes both active packages with real pushes'
+    Assert-Check ((Compare-Object $expectedNames $feedNames -CaseSensitive | Measure-Object).Count -eq 0 -and $feedNames.Count -eq 2) 'the feed contains exactly the registered package set and nothing else'
     $script:pushCalls.Clear()
     $again = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedA
     Assert-Check ($again.status -eq 'complete' -and $script:pushCalls.Count -eq 0) 'rerunning a complete publication pushes nothing'
@@ -254,44 +254,44 @@ try {
     $sortedIds = @($partial.packages | ForEach-Object packageId)
     Assert-Check ($partial.status -eq 'incomplete') 'a controlled second-package failure is reported as incomplete'
     Assert-Check ((Get-PackageOutcome $partial 'DotNetAiWorkbench.AgentTrace.Tool') -eq 'failed') 'the failing package is recorded as failed'
-    Assert-Check (@($partial.packages | Where-Object { $_.status -eq 'not-attempted' }).Count -ge 1 -and @($partial.packages | Where-Object { $_.status -eq 'pushed' }).Count -ge 1) 'earlier packages stay pushed and later ones are not attempted'
+    Assert-Check (@($partial.packages | Where-Object { $_.status -eq 'pushed' }).Count -eq 1 -and @($partial.packages).Count -eq 2) 'the earlier package stays pushed when the last registered package fails'
     $record = Read-JsonFile -Path $partial.recordPath
     Assert-Check (@($record.packages | Where-Object status -eq 'pushed').Count -ge 1) 'the durable record preserves completed pushes'
-    Assert-Check (@(Get-ChildItem -LiteralPath $feedB -Filter '*.nupkg').Count -lt 3) 'the feed is partial after the failure'
+    Assert-Check (@(Get-ChildItem -LiteralPath $feedB -Filter '*.nupkg').Count -lt 2) 'the feed is partial after the failure'
 
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
     $resumed = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedB
     Assert-Check ($resumed.status -eq 'complete') 'resume against the same candidate and feed completes publication'
-    Assert-Check ($script:pushCalls.Count -eq (3 - @($record.packages | Where-Object status -eq 'pushed').Count)) 'resume pushes only the packages not previously confirmed'
+    Assert-Check ($script:pushCalls.Count -eq (2 - @($record.packages | Where-Object status -eq 'pushed').Count)) 'resume pushes only the packages not previously confirmed'
     Assert-Check ((Compare-Object $expectedNames @(Get-ChildItem -LiteralPath $feedB -Filter '*.nupkg' | ForEach-Object Name) -CaseSensitive | Measure-Object).Count -eq 0) 'the resumed feed holds the exact complete set'
 
     $feedC = New-Fixture 'feed-c'
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
     $separate = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedC
-    Assert-Check ($separate.status -eq 'complete' -and $script:pushCalls.Count -eq 3) 'a success in one feed is never reused as evidence for another feed'
+    Assert-Check ($separate.status -eq 'complete' -and $script:pushCalls.Count -eq 2) 'a success in one feed is never reused as evidence for another feed'
 
     Write-Output "== Conflicting and ambiguous package identities"
     $feedConflict = New-Fixture 'feed-conflict'
-    $conflictPackage = Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter 'DotNetAiCodeHygiene.Tool.*.nupkg' | Select-Object -First 1
+    $conflictPackage = Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter 'DotNetAiWorkbench.Autoformat.Tool.*.nupkg' | Select-Object -First 1
     $conflictTarget = Join-Path $feedConflict $conflictPackage.Name
     Copy-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $prereleaseDir 'packages') -Filter 'DotNetAiWorkbench.AgentTrace.Tool.*.nupkg').FullName -Destination $conflictTarget
     $conflictBefore = Get-FileSha256Hex -Path $conflictTarget
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam)
     $conflicted = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict
-    Assert-Check ($conflicted.status -eq 'incomplete' -and (Get-PackageOutcome $conflicted 'DotNetAiCodeHygiene.Tool') -eq 'conflict') 'an unrelated same-identity package is a conflict, not success'
+    Assert-Check ($conflicted.status -eq 'incomplete' -and (Get-PackageOutcome $conflicted 'DotNetAiWorkbench.Autoformat.Tool') -eq 'conflict') 'an unrelated same-identity package is a conflict, not success'
     Assert-Check ((Get-FileSha256Hex -Path $conflictTarget) -ceq $conflictBefore) 'the conflicting existing package is never overwritten'
     Assert-Check (-not ($script:pushCalls -contains $conflictPackage.Name)) 'the conflicting package is not pushed over the existing file'
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' } 'no ambiguous or conflicting outcome' 'reconciliation is refused for a package without a conflicting outcome'
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' } 'identical bytes' 'operator reconciliation cannot assert identity that the local feed does not hold'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiWorkbench.AgentTrace.Tool' } 'no ambiguous or conflicting outcome' 'reconciliation is refused for a package without a conflicting outcome'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedConflict -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' } 'identical bytes' 'operator reconciliation cannot assert identity that the local feed does not hold'
 
     $feedAmbiguous = New-Fixture 'feed-ambiguous'
     $script:pushCalls.Clear()
-    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiCodeHygiene.Tool' 'ambiguous-written')
+    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-PushSeam 'DotNetAiWorkbench.Autoformat.Tool' 'ambiguous-written')
     $lost = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $feedAmbiguous
-    Assert-Check ((Get-PackageOutcome $lost 'DotNetAiCodeHygiene.Tool') -eq 'already-present') 'a push that wrote identical bytes before reporting failure is confirmed by hash equivalence'
+    Assert-Check ((Get-PackageOutcome $lost 'DotNetAiWorkbench.Autoformat.Tool') -eq 'already-present') 'a push that wrote identical bytes before reporting failure is confirmed by hash equivalence'
     Assert-Check ($lost.status -eq 'complete') 'publication completes once the identical bytes are confirmed'
 
     $feedSilent = New-Fixture 'feed-silent'
@@ -303,22 +303,22 @@ try {
     $remoteSource = 'https://feed.invalid/v3/index.json'
     $remoteFeed = Get-FeedIdentity -Source $remoteSource
     $manifestSha = Get-FileSha256Hex -Path (Join-Path $prereleaseDir 'manifest.json')
-    $toolPackage = @((Read-JsonFile -Path (Join-Path $prereleaseDir 'manifest.json')).packages | Where-Object { $_.packageId -ceq 'DotNetAiCodeHygiene.Tool' })[0]
+    $toolPackage = @((Read-JsonFile -Path (Join-Path $prereleaseDir 'manifest.json')).packages | Where-Object { $_.packageId -ceq 'DotNetAiWorkbench.Autoformat.Tool' })[0]
     $script:pushCalls.Clear()
-    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam 'DotNetAiCodeHygiene.Tool')
+    Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam 'DotNetAiWorkbench.Autoformat.Tool')
     $remoteAmbiguous = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource
-    Assert-Check ($remoteAmbiguous.status -eq 'incomplete' -and (Get-PackageOutcome $remoteAmbiguous 'DotNetAiCodeHygiene.Tool') -eq 'ambiguous') 'an unacknowledged remote failure is ambiguous, not failed or confirmed'
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' } 'requires -ReconciliationEvidence' 'remote reconciliation without evidence is refused'
+    Assert-Check ($remoteAmbiguous.status -eq 'incomplete' -and (Get-PackageOutcome $remoteAmbiguous 'DotNetAiWorkbench.Autoformat.Tool') -eq 'ambiguous') 'an unacknowledged remote failure is ambiguous, not failed or confirmed'
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' } 'requires -ReconciliationEvidence' 'remote reconciliation without evidence is refused'
     $evidenceFile = Join-Path $workspace 'reconciliation-wrong.json'
-    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiCodeHygiene.Tool'; sha256 = ('f' * 64); feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness listing' })
-    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' -ReconciliationEvidence $evidenceFile } 'does not match' 'reconciliation evidence for other bytes is refused'
+    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiWorkbench.Autoformat.Tool'; sha256 = ('f' * 64); feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness listing' })
+    Assert-Throws { Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' -ReconciliationEvidence $evidenceFile } 'does not match' 'reconciliation evidence for other bytes is refused'
     $evidenceFile = Join-Path $workspace 'reconciliation.json'
-    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiCodeHygiene.Tool'; sha256 = $toolPackage.sha256; feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness-simulated feed listing for the exact package' })
+    Write-AtomicJson -Path $evidenceFile -Value ([ordered]@{ schemaVersion = 1; packageId = 'DotNetAiWorkbench.Autoformat.Tool'; sha256 = $toolPackage.sha256; feedIdentitySha256 = $remoteFeed.identitySha256; manifestSha256 = $manifestSha; reconciledBy = 'harness'; evidence = 'harness-simulated feed listing for the exact package' })
     $script:pushCalls.Clear()
     Set-WorkbenchPublicationPushOperation -ScriptBlock (New-RemoteSeam)
-    $remoteReconciled = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiCodeHygiene.Tool' -ReconciliationEvidence $evidenceFile
-    Assert-Check ((Get-PackageOutcome $remoteReconciled 'DotNetAiCodeHygiene.Tool') -eq 'operator-reconciled' -and $remoteReconciled.status -eq 'complete') 'evidence-backed reconciliation confirms the exact package and completes the remote candidate'
-    Assert-Check ($script:pushCalls.Count -eq 2 -and -not ($script:pushCalls -contains $toolPackage.fileName)) 'reconciliation never re-pushes the reconciled package; the other two are pushed'
+    $remoteReconciled = Invoke-WorkbenchPublication -Root $root -ManifestPath (Join-Path $prereleaseDir 'manifest.json') -Source $remoteSource -OperatorReconciledPackage 'DotNetAiWorkbench.Autoformat.Tool' -ReconciliationEvidence $evidenceFile
+    Assert-Check ((Get-PackageOutcome $remoteReconciled 'DotNetAiWorkbench.Autoformat.Tool') -eq 'operator-reconciled' -and $remoteReconciled.status -eq 'complete') 'evidence-backed reconciliation confirms the exact package and completes the remote candidate'
+    Assert-Check ($script:pushCalls.Count -eq 1 -and -not ($script:pushCalls -contains $toolPackage.fileName)) 'reconciliation never re-pushes the reconciled package; the other package is pushed'
 
     $interruptedSource = 'https://feed.invalid/interrupted/v3/index.json'
     Set-WorkbenchPublicationPushOperation -ScriptBlock { param([string] $PackagePath, [string] $Source, [string] $ApiKey) throw 'simulated process interruption during push' }

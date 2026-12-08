@@ -4,12 +4,13 @@ using System.Runtime.ExceptionServices;
 using DotNetAiWorkbench.ExecutionMetrics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace DotNetAiWorkbench.Autoformat.Core;
 
 /// <summary>Controlled seams for the C# pipeline. Production passes null; tests use them to observe or replace SDK and restore processes.</summary>
 internal sealed record CSharpSeams(
-    Func<string, string, string[], string[], bool, string, (int ExitCode, string Output)>? PhaseRunner,
+    Func<string, string, string[], string[], bool, (int ExitCode, string Output)>? PhaseRunner,
     Func<string, (int ExitCode, string Output)>? RestoreRunner,
     int? ComputeWorkers = null,
     Action<string, string>? ComputationFault = null);
@@ -47,10 +48,11 @@ internal sealed class CSharpPipeline
     }
 
     /// <summary>
-    /// Assignment and preparation: each target gets one effective owner (this evaluates the projects it needs), the standalone policy checks run
-    /// before any write, and the SDK batch plan is computed. Targets with no owner are not eligible and claim no work.
+    /// Assignment and preparation: each target gets one effective owner (this evaluates the projects it needs), the targeted compatibility preflight
+    /// runs for normalize before any write, and the SDK batch plan is computed. Targets with no owner are not eligible and claim no work. The
+    /// preflight is the same for standalone and Hygiene delegation, with or without a clean checkpoint; format never runs it.
     /// </summary>
-    public CSharpPreparation Prepare(ExecutionScope parent, RepositorySession session, ExecutionPlan plan, string[] targets, string[] inputs, bool requireCleanCheckpoint, bool standalone)
+    public CSharpPreparation Prepare(ExecutionScope parent, RepositorySession session, ExecutionPlan plan, string[] targets, string[] inputs)
     {
         Dictionary<string, (Project Project, Document Document)> assigned;
         using (ExecutionScope assignment = parent.Child("assignment"))
@@ -61,20 +63,10 @@ internal sealed class CSharpPipeline
         }
 
         string[] eligible = assigned.Keys.Order(StringComparer.Ordinal).ToArray();
-        if (eligible.Length > 0 && standalone)
+        if (eligible.Length > 0 && plan.Has(PhaseKind.CsharpCanonicalization))
         {
-            // Standalone C# commands never migrate the managed block; a historical block gets an explicit init instruction.
-            using ExecutionScope policy = parent.Child("policy.managedBlock", measureResources: false);
-            AutoformatPolicy.RequireCurrentManagedBlock(root);
-            policy.Finish(ExecutionOutcome.Complete);
-        }
-
-        if (eligible.Length > 0 && requireCleanCheckpoint)
-        {
-            // Standalone mutation validates the managed effective policy of the selected eligible sources only, before any restore or write.
-            using ExecutionScope policy = parent.Child("policy.validate");
-            AutoformatPolicy.ValidateSelectedMechanicalSettings(session, eligible);
-            policy.Finish(ExecutionOutcome.Complete);
+            // Pre-mutation: a recognized incompatible effective preference fails before restore or any language write.
+            RequireCompatiblePreferences(parent, session, assigned, eligible);
         }
 
         // Each eligible file uses its owning project's effective parse options for every custom syntax operation.
@@ -90,6 +82,39 @@ internal sealed class CSharpPipeline
         }
 
         return new CSharpPreparation(session, plan, eligible, parseOptions, batches);
+    }
+
+    /// <summary>
+    /// The targeted compatibility preflight: the native effective analyzer options of each eligible document (from its owning project, through the
+    /// public Roslyn provider, with no compilation and no extra project acquisition) are checked against the protected-preference inventory. A
+    /// recognized conflict throws one actionable error; an absent or unset preference is accepted, and an option that cannot be acquired fails.
+    /// </summary>
+    private static void RequireCompatiblePreferences(ExecutionScope parent, RepositorySession session, Dictionary<string, (Project Project, Document Document)> assigned, string[] eligible)
+    {
+        using ExecutionScope check = parent.Child("preferenceCompatibility", measureResources: false);
+        var sources = new List<(string Path, AnalyzerConfigOptions Options)>(eligible.Length);
+        foreach (string path in eligible)
+        {
+            (Project project, Document document) = assigned[path];
+            SyntaxTree? tree = document.GetSyntaxTreeAsync().GetAwaiter().GetResult();
+            if (tree is null)
+            {
+                check.Finish(ExecutionOutcome.Failed);
+                throw new ProductException($"Unable to read the effective C# preferences of '{session.Relative(path)}'; no changes were made.");
+            }
+
+            sources.Add((session.Relative(path), project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GetOptions(tree)));
+        }
+
+        string? message = CSharpCompatibility.Message(CSharpCompatibility.Find(sources));
+        check.AddCount("sources", sources.Count);
+        if (message is not null)
+        {
+            check.Finish(ExecutionOutcome.Failed);
+            throw new ProductException(message);
+        }
+
+        check.Finish(ExecutionOutcome.Complete);
     }
 
     /// <summary>Restores each distinct prepared workspace root once, before any custom or SDK mutation (unless noRestore or the plan needs no projects).</summary>
@@ -130,46 +155,35 @@ internal sealed class CSharpPipeline
     {
         var parseOptions = prep.ParseOptions;
         var retainedCommentIndentation = new Dictionary<string, IReadOnlyList<CSharpCanonicalizer.RetainedCommentIndentation>>(StringComparer.OrdinalIgnoreCase);
-        string reportDirectory = Path.Combine(Path.GetTempPath(), "autoformat-dotnet-format-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(reportDirectory);
-        int batchIndex = 0;
-        try
+        if (!prep.Plan.Has(PhaseKind.CsharpCanonicalization))
         {
-            if (!prep.Plan.Has(PhaseKind.CsharpCanonicalization))
-            {
-                // Without a canonicalization phase, retained comments are captured from the original snapshot before any SDK phase.
-                CaptureRetained(parent, prep.Eligible, bytes, parseOptions, retainedCommentIndentation);
-            }
-
-            foreach (PlannedPhase phase in prep.Plan.Phases)
-            {
-                switch (phase.Kind)
-                {
-                    case PhaseKind.CsharpCanonicalization:
-                        RunCanonicalization(parent, prep.Session, prep.Eligible, bytes, parseOptions, retainedCommentIndentation, notices);
-                        break;
-                    case PhaseKind.SdkCombined:
-                    case PhaseKind.SdkWhitespace:
-                        // One SDK formatter process per batch: normalize's combined root invocation, or format's whitespace subcommand.
-                        foreach ((string workspace, string[] files) in prep.Batches)
-                        {
-                            string phaseReport = CreatePhaseReportDirectory(reportDirectory, phase.Name, batchIndex++);
-                            (int exit, string output) = RunPhase(parent, workspace, phase, files, noRestore: true, phaseReport);
-                            if (exit != 0) { throw Failure(phase.Name, exit, output, prep.Eligible, bytes); }
-                        }
-                        break;
-                    case PhaseKind.FinalCsharpLayout:
-                        // Executed by the final pass below, which reads the fresh post-SDK bytes once.
-                        break;
-                }
-            }
-
-            RunFinalPass(parent, prep.Session, prep.Plan, prep.Eligible, parseOptions, retainedCommentIndentation, notices);
+            // Without a canonicalization phase, retained comments are captured from the original snapshot before any SDK phase.
+            CaptureRetained(parent, prep.Eligible, bytes, parseOptions, retainedCommentIndentation);
         }
-        finally
+
+        foreach (PlannedPhase phase in prep.Plan.Phases)
         {
-            try { Directory.Delete(reportDirectory, recursive: true); } catch (IOException) { }
+            switch (phase.Kind)
+            {
+                case PhaseKind.CsharpCanonicalization:
+                    RunCanonicalization(parent, prep.Session, prep.Eligible, bytes, parseOptions, retainedCommentIndentation, notices);
+                    break;
+                case PhaseKind.SdkCombined:
+                case PhaseKind.SdkWhitespace:
+                    // One SDK formatter process per batch: normalize's combined root invocation, or format's whitespace subcommand.
+                    foreach ((string workspace, string[] files) in prep.Batches)
+                    {
+                        (int exit, string output) = RunPhase(parent, workspace, phase, files, noRestore: true);
+                        if (exit != 0) { throw Failure(phase.Name, exit, output, prep.Eligible, bytes); }
+                    }
+                    break;
+                case PhaseKind.FinalCsharpLayout:
+                    // Executed by the final pass below, which reads the fresh post-SDK bytes once.
+                    break;
+            }
         }
+
+        RunFinalPass(parent, prep.Session, prep.Plan, prep.Eligible, parseOptions, retainedCommentIndentation, notices);
     }
 
     /// <summary>Retained-comment capture for a command without a canonicalization phase (one parse per file, computed in parallel).</summary>
@@ -353,13 +367,6 @@ internal sealed class CSharpPipeline
         }
     }
 
-    private static string CreatePhaseReportDirectory(string root, string phase, int index)
-    {
-        string directory = Path.Combine(root, $"{index:D3}-{phase}");
-        Directory.CreateDirectory(directory);
-        return directory;
-    }
-
     private ProductException Failure(string phase, int exitCode, string output, string[] eligible, IReadOnlyDictionary<string, byte[]> original)
     {
         string[] partial = eligible.Where(path => File.Exists(path) && !original[path].AsSpan().SequenceEqual(File.ReadAllBytes(path)))
@@ -367,7 +374,7 @@ internal sealed class CSharpPipeline
         return new ProductException($"dotnet format {phase} failed with exit code {exitCode}; formatting is incomplete and edits remain inspectable. Inspect/recover these paths explicitly: {string.Join(", ", partial)}. {output.Trim()}");
     }
 
-    private (int ExitCode, string Output) RunPhase(ExecutionScope parent, string workspace, PlannedPhase phase, string[] files, bool noRestore, string reportDirectory)
+    private (int ExitCode, string Output) RunPhase(ExecutionScope parent, string workspace, PlannedPhase phase, string[] files, bool noRestore)
     {
         string[] diagnostics = phase.Diagnostics.ToArray();
         // Metric names are ASCII letters, digits, '.' and '_'; phase identifiers use hyphens only in user-facing reports.
@@ -377,7 +384,7 @@ internal sealed class CSharpPipeline
         phaseSpan.AddCount("diagnosticIds", diagnostics.Length);
         if (seams.PhaseRunner is not null)
         {
-            (int exit, string text) = seams.PhaseRunner(workspace, phase.Name, files, diagnostics, noRestore, reportDirectory);
+            (int exit, string text) = seams.PhaseRunner(workspace, phase.Name, files, diagnostics, noRestore);
             phaseSpan.Finish(exit == 0 ? ExecutionOutcome.Complete : ExecutionOutcome.Failed, exit);
             return (exit, text);
         }
@@ -402,8 +409,7 @@ internal sealed class CSharpPipeline
             start.ArgumentList.Add("--include");
             start.ArgumentList.Add(Path.GetRelativePath(root, file).Replace('\\', '/'));
         }
-        start.ArgumentList.Add("--report");
-        start.ArgumentList.Add(reportDirectory);
+
         try
         {
             ObservedProcessResult result = ObservedProcess.Run(phaseSpan, "dotnet.format." + metricPhase, start);

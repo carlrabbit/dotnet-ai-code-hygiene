@@ -5,27 +5,24 @@ $engineeringText = Get-Content -LiteralPath (Join-Path $root 'docs/ENGINEERING.m
 $architectureText = Get-Content -LiteralPath (Join-Path $root 'docs/ARCHITECTURE.md') -Raw
 $extensionText = Get-Content -LiteralPath (Join-Path $root 'docs/planning-extension/EXTENSION.md') -Raw
 
-foreach ($heading in @('## Local workbench setup','## Planning for workbench usage','## First Bootstrap','## Run on Gates','## Manual Inspection and Debugging','## Exhaustive read-only audit')) {
+foreach ($heading in @('## Local workbench setup','## Planning for workbench usage','## Independent Autoformat','## Local AgentTrace','## Hygiene (dormant)')) {
     if (-not $readmeText.Contains($heading)) { throw "README is missing required section '$heading'." }
 }
 if ($readmeText.Contains('## Updating to a New Release')) { throw 'README still documents the removed executable self-update lifecycle.' }
 
 # Two fixed channels are the only documented selection model. Retired revision selection must not reappear as usage.
-foreach ($retired in @('eng/use.ps1', 'eng/activate.ps1', '-Activate', '-Revision', '-Clear', '$env:WORKBENCH_REVISION =')) {
+foreach ($retired in @('eng/use.ps1', 'eng/activate.ps1', '-Activate', '-Revision', '-Clear', '-UpgradeLauncher', '--workbench-dev', '$env:WORKBENCH_REVISION =')) {
     if ($readmeText.Contains($retired)) { throw "README documents retired revision selection '$retired'." }
 }
-# Migration guidance must tell operators to clear the obsolete selector; do not constrain how often it is mentioned.
-if (-not $readmeText.Contains('clear obsolete WORKBENCH_REVISION settings')) {
-    throw 'README must include guidance to clear obsolete WORKBENCH_REVISION settings during migration.'
-}
+# Old paths are replaced by the operator, not by runtime migration.
+if (-not $readmeText.Contains('\default') -or -not $readmeText.Contains('\dev\dotnet-autoformat.exe')) { throw 'README must describe the direct default and development paths.' }
 
-# Environment-independent setup (M0043): the saved root, explicit overrides, the protocol-2 upgrade and the per-invocation channel.
+# Direct installation (M0049 A3): the saved root, the fixed default and development directories and build identity of the two active products.
+# Dormant Hygiene and the retired launcher are not documented workflows and are not required examples.
 foreach ($example in @(
-    'dotnet autoformat --build-info','dotnet hygiene --build-info','agenttrace --build-info',
+    'dotnet autoformat --build-info','agenttrace --build-info',
     'eng\setup.ps1',"-InstallationRoot '<absolute path to installation root>'",
-    'eng\deploy.ps1',"eng\deploy.ps1' -Dev",'eng\status.ps1',"eng\deploy.ps1' -UpgradeLauncher",'agenttrace --workbench-dev --build-info',
-    'dotnet hygiene check --base origin/main','dotnet hygiene review handoff','dotnet hygiene baseline accept --approver',
-    '--report-sha256','--yolo-all --attest-explicit-task','dotnet hygiene audit next --run','dotnet hygiene audit record --run','dotnet hygiene audit finish --run')) {
+    'eng\deploy.ps1',"eng\deploy.ps1' -Dev",'eng\status.ps1')) {
     if (-not $readmeText.Contains($example)) { throw "README is missing required lifecycle example '$example'." }
 }
 
@@ -36,8 +33,8 @@ foreach ($retiredAssignment in @('$env:WORKBENCH_DEV =', '$env:WORKBENCH_HOME ='
 
 # Provider planning extension: discoverable from README, with the same ID and version as its registration example.
 if (-not $readmeText.Contains('docs/planning-extension/EXTENSION.md')) { throw 'README does not link the provider planning extension.' }
-if (-not $readmeText.Contains('{"id":"dotnet-ai-workbench","version":"0.3.0"}')) { throw 'README registration example does not match the extension ID and version.' }
-if (-not ($extensionText.Contains('ID: `dotnet-ai-workbench`') -and $extensionText.Contains('Version: `0.3.0`'))) { throw 'The planning extension ID or version does not match the README registration example.' }
+if (-not $readmeText.Contains('{"id":"dotnet-ai-workbench","version":"0.4.0"}')) { throw 'README registration example does not match the extension ID and version.' }
+if (-not ($extensionText.Contains('ID: `dotnet-ai-workbench`') -and $extensionText.Contains('Version: `0.4.0`'))) { throw 'The planning extension ID or version does not match the README registration example.' }
 
 # Anchors that the README and the skills link to must exist as headings.
 if (-not $engineeringText.Contains('## Local workbench deployment (M0039)')) { throw 'docs/ENGINEERING.md has no Local workbench deployment (M0039) heading that the README links.' }

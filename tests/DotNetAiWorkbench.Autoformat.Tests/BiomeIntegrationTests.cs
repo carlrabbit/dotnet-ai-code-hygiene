@@ -26,79 +26,9 @@ public sealed class BiomeIntegrationTests
         finally { DeleteTree(root); }
     }
 
-    [Test]
-    public async Task StructurallyEqualPolicyWithDifferentFormattingIsAdoptedAndPreserved()
-    {
-        string root = CreateRoot();
-        try
-        {
-            // Compacted with reversed root members: structurally identical, so adopted, and left byte-for-byte.
-            string reformatted = Reorder(BiomePolicy.CanonicalText);
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), reformatted);
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Adopted);
-            await Assert.That(BiomePolicy.Initialize(root)).IsFalse();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(reformatted);
-        }
-        finally { DeleteTree(root); }
-    }
 
-    [Test]
-    public async Task ReorderedArrayIsADifferentPolicyAndIsRefusedWithoutMutation()
-    {
-        string root = CreateRoot();
-        try
-        {
-            // Array order is significant: swapping the first two include globs is a different policy.
-            JsonNode document = JsonNode.Parse(BiomePolicy.CanonicalText)!;
-            JsonArray includes = document["files"]!["includes"]!.AsArray();
-            JsonNode first = includes[0]!, second = includes[1]!;
-            includes.RemoveAt(0);
-            includes.RemoveAt(0);
-            includes.Insert(0, second);
-            includes.Insert(1, first);
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            string before = await File.ReadAllTextAsync(Path.Combine(root, "biome.json"));
 
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-            ProductException? error = Capture(() => BiomePolicy.Initialize(root));
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("Reconcile it manually");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(before);
-        }
-        finally { DeleteTree(root); }
-    }
 
-    [Test]
-    public async Task JsoncOrBothRootConfigurationsAreConflictsWithoutInit()
-    {
-        string root = CreateRoot();
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.jsonc"), "{}\n");
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), BiomePolicy.CanonicalText);
-            await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
-            await Assert.That(Capture(() => BiomePolicy.Initialize(root))).IsNotNull();
-            await Assert.That(File.Exists(Path.Combine(root, ".editorconfig"))).IsFalse();
-        }
-        finally { DeleteTree(root); }
-    }
-
-    [Test]
-    public async Task NestedConfigurationOnASelectedTargetPathIsRejectedRegardlessOfContent()
-    {
-        string root = CreateRoot();
-        try
-        {
-            Directory.CreateDirectory(Path.Combine(root, "packages", "app"));
-            await File.WriteAllTextAsync(Path.Combine(root, "packages", "app", "biome.jsonc"), "{}\n");
-            ProductException? error = Capture(() => BiomePolicy.RequireNoNestedConfiguration(root, ["packages/app/index.ts"]));
-            await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("nested Biome configuration");
-            await Assert.That(Capture(() => BiomePolicy.RequireNoNestedConfiguration(root, ["src/index.ts"]))).IsNull();
-        }
-        finally { DeleteTree(root); }
-    }
 
     [Test]
     public async Task ToolchainResolvesTheExactLayoutAndRejectsDriftBeforeMutation()
@@ -142,63 +72,9 @@ public sealed class BiomeIntegrationTests
         await Assert.That(BiomeToolchain.IsSupported("1.9.4")).IsFalse();
     }
 
-    [Test]
-    public async Task SelectionRulesAreCaseInsensitiveAndApplyTheFixedExclusions()
-    {
-        await Assert.That(BiomePolicy.HasSupportedExtension("src/A.TSX")).IsTrue();
-        await Assert.That(BiomePolicy.HasSupportedExtension("README.markdown")).IsFalse();
-        await Assert.That(BiomePolicy.HasSupportedExtension("Program.cs")).IsFalse();
-        await Assert.That(BiomePolicy.IsExcluded("node_modules/pkg/index.js")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("Dist/app.js")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("src/app.min.js")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("src/site.min.css")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("src/api.generated.ts")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("src/client.g.ts")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("bun.lock")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("packages/app/biome.jsonc")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("docs/milestones/seeds/M0042/biome.json")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded(".execution/M0042-biome-integration.md")).IsTrue();
-        await Assert.That(BiomePolicy.IsExcluded("src/app.ts")).IsFalse();
-        await Assert.That(BiomePolicy.IsExcluded(".guide-profile.json")).IsFalse();
-    }
 
-    [Test]
-    public async Task BatchesAreOrderedBoundedAndEachFileIsSentOnce()
-    {
-        string[] targets = Enumerable.Range(0, 400).Select(index => $"src/{index:D4}/" + new string('n', 60) + ".ts").Order(StringComparer.Ordinal).ToArray();
-        var work = new BiomeWork("normalize", targets, new BiomeTool("C:/root/node_modules/@biomejs/cli-win32-x64/biome.exe", "2.6.10"), []);
-        IReadOnlyList<string[]> batches = BiomePipeline.Batches(work, "C:/root/biome.json");
-        await Assert.That(batches.Count > 1).IsTrue();
-        string[] sent = batches.SelectMany(batch => batch.Where(argument => argument.StartsWith("./", StringComparison.Ordinal))).Select(argument => argument[2..]).ToArray();
-        await Assert.That(string.Join("|", sent)).IsEqualTo(string.Join("|", targets));
-        foreach (string[] batch in batches)
-        {
-            int cost = batch.Sum(argument => 2 * argument.Length + 3);
-            await Assert.That(cost <= BiomePipeline.CommandLineBound).IsTrue();
-            await Assert.That(batch[0]).IsEqualTo("check");
-            await Assert.That(batch[2]).IsEqualTo("--config-path=C:/root/biome.json");
-        }
-    }
 
-    [Test]
-    public async Task AnOversizedSinglePathIsRejectedBeforeAnyNativeInvocation()
-    {
-        var work = new BiomeWork("format", ["src/" + new string('x', 30000) + ".ts"], new BiomeTool("biome.exe", "2.6.10"), []);
-        ProductException? error = Capture(() => BiomePipeline.Batches(work, "C:/root/biome.json"));
-        await Assert.That(error).IsNotNull();
-        await Assert.That(error!.Message).Contains("too long");
-    }
 
-    [Test]
-    public async Task NativeSuccessRequiresZeroExitAndTheExactProcessedCount()
-    {
-        await Assert.That(BiomePipeline.Verify(0, "Checked 2 files in 1ms. No fixes applied.", 2)).IsNull();
-        await Assert.That(BiomePipeline.Verify(0, "Formatted 1 file in 4ms. Fixed 1 file.", 1)).IsNull();
-        await Assert.That(BiomePipeline.Verify(1, "Formatted 1 file in 4ms.", 1)!).Contains("exited with code 1");
-        await Assert.That(BiomePipeline.Verify(0, "Formatted 1 file in 4ms.", 2)!).Contains("processed 1 of 2");
-        await Assert.That(BiomePipeline.Verify(0, "Formatted 1 file in 4ms.\n  i These paths were provided but ignored:\n  - ./notes.txt", 1)!).Contains("ignored");
-        await Assert.That(BiomePipeline.Verify(0, "no summary here", 1)!).Contains("did not report");
-    }
 
     [Test]
     public async Task ImplicitRunOnAnUnadoptedRepositorySkipsBiomeCandidatesWithANotice()
@@ -209,7 +85,7 @@ public sealed class BiomeIntegrationTests
             File.WriteAllText(Path.Combine(root, "app.ts"), "let x = 1;\n");
             CommitAll(root, "source");
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(Ok));
-            await Assert.That(result.TargetCount).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
             await Assert.That(result.ExecutedPhases.Count).IsEqualTo(0);
             await Assert.That(string.Join("|", result.Notices)).Contains("Skipped 1 Biome candidate(s)");
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("let x = 1;\n");
@@ -230,11 +106,10 @@ public sealed class BiomeIntegrationTests
             CommitAll(root, "sources");
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
-            await Assert.That(result.TargetCount).IsEqualTo(2);
-            await Assert.That(string.Join("|", result.SelectedPaths)).IsEqualTo("app.ts|style.CSS");
+            await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(0);
+            await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("app.ts|style.CSS");
             await Assert.That(string.Join("|", result.ChangedPaths)).IsEqualTo("app.ts|style.CSS");
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
-            await Assert.That(result.SelectedRuleIds.Contains("biome.assist.organizeImports")).IsTrue();
             await Assert.That(calls.Count).IsEqualTo(1);
             await Assert.That(calls[0][0]).IsEqualTo("check");
             await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "node_modules", "pkg", "index.js"))).IsEqualTo("var y = 2;\n");
@@ -254,7 +129,7 @@ public sealed class BiomeIntegrationTests
             var calls = new List<string[]>();
             RewriteResult result = AutoformatCoordinator.Run(root, "format", ["app.ts", "data.json"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-format");
-            await Assert.That(result.SelectedRuleIds.Count).IsEqualTo(0);
+            await Assert.That(result.CSharpOutcome.RuleIds.Count).IsEqualTo(0);
             await Assert.That(calls[0][0]).IsEqualTo("format");
         }
         finally { DeleteTree(root); }
@@ -330,7 +205,7 @@ public sealed class BiomeIntegrationTests
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "format", ["app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root,
                 Seams((_, _) => (1, "app.ts:1:1 parse error"))));
             await Assert.That(error).IsNotNull();
-            await Assert.That(error!.Message).Contains("exited with code 1");
+            await Assert.That(error!.Message).Contains("failed with exit code 1");
             await Assert.That(error.Message).Contains("parse error");
         }
         finally { DeleteTree(root); }

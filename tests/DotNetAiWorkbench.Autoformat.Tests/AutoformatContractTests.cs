@@ -94,7 +94,7 @@ public class AutoformatContractTests
         try
         {
             var calls = new List<(string Phase, bool NoRestore, string Diagnostics)>();
-            var seams = new CSharpSeams((_, phase, files, diagnostics, noRestore, _) =>
+            var seams = new CSharpSeams((_, phase, files, diagnostics, noRestore) =>
             {
                 calls.Add((phase, noRestore, string.Join(",", diagnostics)));
                 if (phase == "sdk-combined") { File.WriteAllText(files[0], "class Sample { int Value; }\n"); }
@@ -104,7 +104,7 @@ public class AutoformatContractTests
             // Orchestration follows the derived plan: one combined SDK invocation per necessary workspace, carrying the plan's allowlist.
             ExecutionPlan plan = ExecutionPlan.For("normalize");
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-combined", true, string.Join(",", plan.SdkDiagnostics)) });
-            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
+            await Assert.That(string.Join(",", result.CSharpOutcome.RuleIds)).IsEqualTo(string.Join(",", plan.ReportedRuleIds));
             await Assert.That(result.ChangedPaths).IsEquivalentTo(new[] { "Sample.cs" });
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("Value");
         }
@@ -123,14 +123,14 @@ public class AutoformatContractTests
             await File.WriteAllTextAsync(source, "class Sample { }\n");
             await RestoreProjectAsync(root, project);
             var calls = new List<(string Phase, string Diagnostics)>();
-            var seams = new CSharpSeams((_, phase, _, diagnostics, _, _) =>
+            var seams = new CSharpSeams((_, phase, _, diagnostics, _) =>
             {
                 calls.Add((phase, string.Join(",", diagnostics)));
                 return (0, string.Empty);
             }, null);
             RewriteResult result = AutoformatCoordinator.RunCSharp(root, "format", [source], true, ExecutionInvocation.Disabled.Root, false, seams);
             await Assert.That(calls).IsEquivalentTo(new[] { ("sdk-whitespace", "") });
-            await Assert.That(string.Join(",", result.SelectedRuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
+            await Assert.That(string.Join(",", result.CSharpOutcome.RuleIds)).IsEqualTo("format.csharp.sdk.whitespace");
         }
         finally { Directory.Delete(root, true); }
     }
@@ -147,7 +147,7 @@ public class AutoformatContractTests
         try
         {
             string? styleInput = null;
-            var seams = new CSharpSeams((_, phase, files, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, files, _, _) =>
             {
                 if (phase == "sdk-combined") { styleInput = File.ReadAllText(files[0]); }
                 return (0, string.Empty);
@@ -159,7 +159,7 @@ public class AutoformatContractTests
             // Phase 4 (single readability layout): the custom layout's own blank-line ownership is applied once after
             // SDK whitespace. Brace expansion is SDK-owned and this stubbed run has no SDK, so the braces stay compact.
             await Assert.That(await File.ReadAllTextAsync(source)).Contains("int count = 0;\n\nif (count > 1)");
-            await Assert.That(result.ChangedCount).IsEqualTo(1);
+            await Assert.That(result.CSharpOutcome.ChangedCount).IsEqualTo(1);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -174,7 +174,7 @@ public class AutoformatContractTests
         await RestoreProjectAsync(root, project);
         try
         {
-            var seams = new CSharpSeams((_, phase, files, _, _, _) =>
+            var seams = new CSharpSeams((_, phase, files, _, _) =>
             {
                 if (phase == "sdk-combined") { File.WriteAllText(files[0], "public class Sample { public int Value = 1; }\n"); return (17, "forced SDK failure"); }
                 return (0, string.Empty);
@@ -207,7 +207,7 @@ public class AutoformatContractTests
             await RestoreProjectAsync(root, project);
             try
             {
-                var seams = new CSharpSeams((_, _, _, _, _, _) =>
+                var seams = new CSharpSeams((_, _, _, _, _) =>
                 {
                     if (mutation == "head") { RunGit(root, "commit", "--allow-empty", "-qm", "concurrent"); }
                     else { File.WriteAllText(Path.Combine(root, "Other.cs"), "class Other {}\n"); RunGit(root, "add", "Other.cs"); }
