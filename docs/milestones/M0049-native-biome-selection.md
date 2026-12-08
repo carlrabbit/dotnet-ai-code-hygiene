@@ -1,7 +1,7 @@
 # Milestone — Project-owned native configuration and minimal Autoformat reporting
 
 **ID:** M0049-native-biome-selection
-**State:** READY — A2 targeted C# compatibility, 2026-12-07
+**State:** CORRECTIONS REQUIRED — A2 implementation reviewed 2026-12-08; C1
 **Amendment:** A2 — owner accepts rejection of known incompatible C# settings, superseding A1's unrestricted C# normalization; A1 native ownership and Hygiene decoupling otherwise retained.
 **Type:** corrective simplification
 **Mode:** AI-executed; ordinary independent PR review
@@ -116,6 +116,10 @@ Focused native integration one committed disposable fixture (reuse existing nati
 - Hygiene focused tests: existing customized .editorconfig and nested override unchanged by bootstrap/update; no missing marker or mechanical mismatch findings from profile analysis/check, including absent config. Positive contrast: actual Hygiene-owned props/import or independent SDK property drift still yields finding and update repairs owned state. New-seed failure rollback and pre-existing/concurrently modified config preserved. Remove obsolete tests enforcing mandatory mechanical settings; replace with native ownership tests, preserve meaningful unrelated assertions. Existing controlled project dependencies for Unit; one representative real SDK C# fixture sufficient. Check actual production call sites, not just AutoformatPolicy.
 - CLI JSON actual changedPaths (empty vs one changed vs mixed) and meaningful notice/error; no old fields. Check init no-op exact bytes, failure output. Optional metrics report counts as candidates, not native processed; real native zero selected not mistaken for failure. Inspect in-repository result consumers and migrate as necessary.
 - Final one complete Autoformat aggregate with real native fixture and one Hygiene Unit selection only if internal translation/shared coordinator modified (expected here). No repeated successful aggregate, no consumer/release. Record actual test counts/skips, elapsed, fixture/version and any failures. Use owned process-tree deadlines 120 s native/Roslyn probes combined, 330 s focused group combined, 420 s Autoformat aggregate, 240 s Hygiene Unit, 1,250 s overall validation/build/cleanup. On timeout preserve evidence and reopen affected obligations; no repeated aggregate or extension without owner authority. Do not kill unrelated processes or modify host/PATH. A prior M0047 aggregate 173 s and Hygiene Unit 92 s support feasibility; no timing acceptance gate.
+
+## Active correction (C1)
+
+Review of `1c05046b828a587541b04acc8ee48d0cf7cc6393` requires [C1 focused completion](M0049-native-biome-selection-C1.md). A2 product contract and existing acceptance IDs remain effective; C1 governs correction and final validation ordering/budget. Do not treat implementation as complete or repeat broad validation until the focused defects are resolved.
 
 ## Documentation and completion
 
