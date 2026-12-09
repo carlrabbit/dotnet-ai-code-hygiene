@@ -35,7 +35,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("var directory = new DirectoryInfo(path);");
         await Assert.That(result).Contains("var widget = new Widget();");
@@ -55,10 +55,10 @@ public sealed class CorrectionContractTests
     public async Task SameLineExpressionBodiedMembersBecomeSeparatedByExactlyOneBlankLine()
     {
         const string source = "class Sample {\n    int A() => 1; int B() => 2;\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("    int A() => 1;\n\n    int B() => 2;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-03): declaration groups separate from action groups; grouped registrations stay adjacent.
@@ -79,7 +79,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         const string expected = "        Option<bool> attest = new(\"--attest\");\n        Option<bool> deny = new(\"--deny\");\n\n        root.Options.Add(attest);\n        root.Options.Add(deny);\n\n        Command audit = new(\"audit\");\n        Option<string> run = new(\"--run\");\n\n        audit.Options.Add(run);\n        audit.SetAction(HandleAudit);";
         await Assert.That(Lf(result)).Contains(Lf(expected));
@@ -90,7 +90,7 @@ public sealed class CorrectionContractTests
     public async Task NestedCallLambdaAndConditionalUseExactContinuationAndClosingIndentation()
     {
         const string source = "class Sample {\n    public void Run() {\n        root.SetAction(parse => Run(() => parse.GetValue(yoloAll) ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? \"text\") : RunAutonomous(parse.GetValue(output) ?? \"text\")));\n        Console.WriteLine(\"done\");\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
         string expected = """
             class Sample {
                 public void Run() {
@@ -113,7 +113,7 @@ public sealed class CorrectionContractTests
             """;
 
         await Assert.That(Lf(result)).IsEqualTo(Lf(expected));
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): a block lambda's braces align with the lambda's anchor and its body is one level deeper.
@@ -121,10 +121,10 @@ public sealed class CorrectionContractTests
     public async Task BlockLambdaBracesAlignWithTheLambdaAndBodyIsOneLevelDeeper()
     {
         const string source = "class Sample {\n    void Run() {\n        Action act = () => { Work(); };\n    }\n    static void Work() { }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("        Action act = () =>\n        {\n            Work();\n        };");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): catch and finally clauses start their own line and expand their compact blocks.
@@ -132,10 +132,10 @@ public sealed class CorrectionContractTests
     public async Task CatchAndFinallyClausesStartTheirOwnLinesAndExpandBlocks()
     {
         const string source = "class Sample {\n    void Run() {\n        try { Work(); } catch (Exception) { Work(); } finally { Work(); }\n    }\n    static void Work() { }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("\n        catch (Exception)\n        {\n            Work();\n        }\n        finally\n        {\n            Work();\n        }");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): a long conditional puts ? and : one continuation level below the owning expression.
@@ -143,7 +143,7 @@ public sealed class CorrectionContractTests
     public async Task NestedConditionalsAddOneContinuationLevelPerNesting()
     {
         const string source = "class Sample {\n    void Run(bool isValid, bool isNative) {\n        string status = isValid ? isNative ? \"native\" : \"custom\" : \"invalid\";\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("        string status = isValid\n            ? isNative\n                ? \"native\"\n                : \"custom\"\n            : \"invalid\";");
     }
@@ -153,10 +153,10 @@ public sealed class CorrectionContractTests
     public async Task LongLogicalChainUsesLeadingOperatorsAtOneContinuationLevel()
     {
         const string source = "class Sample {\n    bool Check(Candidate candidate) => candidate.Subject.Identity == alphaValue && candidate.RuleIdentity == betaValue && candidate.GateIdentity == gammaValue && candidate.Final;\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue\n            && candidate.RuleIdentity == betaValue\n            && candidate.GateIdentity == gammaValue\n            && candidate.Final;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     [Test]
@@ -183,7 +183,7 @@ public sealed class CorrectionContractTests
                 void Work() { }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("    const int A = 1;\n    const int B = 2;");
         await Assert.That(Lf(result)).Contains("int P { get; }\n\n    int Q => 2;");
@@ -192,7 +192,7 @@ public sealed class CorrectionContractTests
         await Assert.That(Lf(result)).Contains("        );\n\n        int second = 2;");
         await Assert.That(Lf(result)).Contains("if (ready) Work();\n\n        if (!ready) Work();");
         await Assert.That(Lf(result)).Contains("        int Local() => 3;\n\n        Work();");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -216,7 +216,7 @@ public sealed class CorrectionContractTests
                 bool Expr(bool a, bool b, bool c) => a && b && c;
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("bool shortPair = a && b;");
         await Assert.That(Lf(result)).Contains("bool same = a\n            && b\n            && c;");
@@ -227,7 +227,7 @@ public sealed class CorrectionContractTests
         await Assert.That(Lf(result)).DoesNotContain("||\n");
         await Assert.That(Lf(result)).Contains("bool Expr(\n");
         await Assert.That(Lf(result)).Contains(") =>\n        a\n            && b\n            && c;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         string layoutOnly = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _);
         string[] sourceTokens = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
         string[] layoutTokens = CSharpSyntaxTree.ParseText(layoutOnly).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
@@ -239,11 +239,10 @@ public sealed class CorrectionContractTests
         string crlf = lf.ReplaceLineEndings("\r\n");
         string fromLf = CSharpCanonicalizer.ApplyReadabilityLayout(lf, out _);
         string fromCrlf = CSharpCanonicalizer.ApplyReadabilityLayout(crlf, out _);
-        await Assert.That(fromCrlf).IsEqualTo(fromLf.ReplaceLineEndings("\r\n"));
-        await Assert.That(fromLf.Contains('\n')).IsTrue();
-        await Assert.That(fromLf.Contains('\r')).IsFalse();
-        await Assert.That(fromCrlf.Contains("\r\n", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\n')).IsFalse();
+        // Every generated break is the platform newline, whatever the input endings; the content is the same either way.
+        await Assert.That(Lf(fromCrlf)).IsEqualTo(Lf(fromLf));
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(Lf(fromCrlf)));
+        await Assert.That(fromLf).IsEqualTo(NativeText.Convert(Lf(fromLf)));
         await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\r')).IsFalse();
         await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromLf, out _)).IsEqualTo(fromLf);
         await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromCrlf, out _)).IsEqualTo(fromCrlf);
@@ -263,12 +262,12 @@ public sealed class CorrectionContractTests
                 bool IsIo(Exception error) => error is IOException or JsonException or UnauthorizedAccessException;
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("if (error is IOException\n            or JsonException\n            or UnauthorizedAccessException) Work();");
         await Assert.That(Lf(result)).Contains("when (\n            ex is IOException\n                || ex is JsonException\n                || ex is UnauthorizedAccessException\n        )");
         await Assert.That(Lf(result)).Contains("bool IsIo(Exception error) =>\n        error is IOException\n            or JsonException\n            or UnauthorizedAccessException;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -281,7 +280,7 @@ public sealed class CorrectionContractTests
         await Assert.That(result).Contains("int first = 1;\nusing System.IO.MemoryStream stream = new System.IO.MemoryStream();\nint second = 2;");
         await Assert.That(result).Contains("int second = 2;\n\nConsole.WriteLine(first + second);");
         await Assert.That(result).Contains("Console.WriteLine(first + second);\n\nif (args.Length > 0)");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -290,7 +289,7 @@ public sealed class CorrectionContractTests
     public async Task CommentsInsideAnArgumentListKeepTheConstructUnchanged()
     {
         const string source = "class Sample {\n    void Run() {\n        Call(first, /* keep this note */ second, third);\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("Call(first, /* keep this note */ second, third);");
     }
@@ -1196,7 +1195,7 @@ public sealed class CorrectionContractTests
             var stable = new Widget();
             Use(stable);
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("var directory = new DirectoryInfo(path);");
         await Assert.That(result).Contains("Widget stable = new Widget();");
@@ -1217,7 +1216,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("new(\"--yolo-all\")");
         await Assert.That(result).DoesNotContain("new(\n");
@@ -1234,7 +1233,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("Console.WriteLine(\n");
         await Assert.That(Lf(result)).Contains("        \"first argument with enough words");

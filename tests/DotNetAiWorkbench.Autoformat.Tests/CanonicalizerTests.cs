@@ -406,8 +406,8 @@ public class CanonicalizerTests
     public async Task FormatsTheWholeParameterListVerticallyAndConverges()
     {
         const string source = "class Sample {\n    public void Process(Customer customer, ProcessingOptions options, CancellationToken cancellationToken) { }\n}";
-        string first = CSharpCanonicalizer.Normalize(source, null, out _);
-        string second = CSharpCanonicalizer.Normalize(first, null, out _);
+        string first = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
+        string second = Lf(CSharpCanonicalizer.Normalize(first, null, out _));
         await Assert.That(first).Contains("Process(\n        Customer customer,\n        ProcessingOptions options,\n        CancellationToken cancellationToken\n    )");
         await Assert.That(second).IsEqualTo(first);
     }
@@ -455,8 +455,8 @@ public class CanonicalizerTests
     public async Task ResolvesRetainsFromOwningConstructAcrossModernizationAndLayoutRules()
     {
         const string source = "class Sample {\n// autoformat:retain modernization.collection-expression -- keep chosen list construction\nIReadOnlyList<int> Values = new List<int> { 1, 2, 3 };\n// autoformat:retain readability.parameters -- preserve compact declaration\nvoid Keep(int one, int two, int three) { }\nvoid Wrap(int one, int two, int three) { }\nvoid Run() { int answer = 1;\n// autoformat:retain readability.visual-block -- keep adjacent statements\nif (answer > 0) { answer++; }\n// autoformat:retain modernization.inline-declaration -- retain explicit local\nint result;\nTry(out result);\n} }";
-        string first = CSharpCanonicalizer.Normalize(source, null, out _);
-        string second = CSharpCanonicalizer.Normalize(first, null, out _);
+        string first = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
+        string second = Lf(CSharpCanonicalizer.Normalize(first, null, out _));
         await Assert.That(first).Contains("Values = new List<int> { 1, 2, 3 }");
         await Assert.That(first).Contains("Keep(int one, int two, int three)");
         await Assert.That(first).Contains("Wrap(\n");
@@ -470,7 +470,7 @@ public class CanonicalizerTests
     {
         string longArgument = new string('x', 130);
         string source = "class Sample {\nvoid Run() {\n// autoformat:retain readability.long-line -- keep this diagnostic invocation intact\nCall(\"" + longArgument + "\");\n}\n// autoformat:retain readability.comments -- preserve authored spacing\nvoid Keep() {\n\n\nCall();\nCallAgain();\n}\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
         await Assert.That(result).Contains("Call(\"" + longArgument + "\")");
         await Assert.That(result).Contains("void Keep() {\n\n\nCall();");
         await Assert.That(result).Contains("Call();");
@@ -563,7 +563,7 @@ public class CanonicalizerTests
     public async Task ReportsMalformedRetainAndKeepsCommentsWhileWrappingParameters()
     {
         string source = "class Sample { // keep explanatory comment\nvoid Call(int first, int second, int third) { Work(first, second, third); } }";
-        string result = CSharpCanonicalizer.Normalize(source, null, out IReadOnlyList<string> notices);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out IReadOnlyList<string> notices));
         await Assert.That(result).Contains("// keep explanatory comment");
         await Assert.That(result).Contains("int first,\n");
         await Assert.That(notices.Count).IsEqualTo(0);
@@ -611,6 +611,9 @@ public class CanonicalizerTests
         await Assert.That(CSharpCanonicalizer.RemainingLongLineNotice(quiet)).IsNull();
     }
 
+    /// <summary>Layout output read with LF line breaks, so content assertions compare semantics; the native bytes are asserted separately.</summary>
+    private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
     [Test]
     public async Task CrlfInputIsCanonicalizedToTheSameLayoutAndKeepsItsLineEndings()
     {
@@ -621,8 +624,9 @@ public class CanonicalizerTests
         string fromCrlf = CSharpCanonicalizer.Normalize(crlf, null, out _);
 
         // The same canonical layout for either input; CRLF input keeps CRLF endings and LF input keeps none.
-        await Assert.That(fromCrlf).IsEqualTo(fromLf.Replace("\n", "\r\n", StringComparison.Ordinal));
-        await Assert.That(fromLf.Contains('\r')).IsFalse();
+        await Assert.That(Lf(fromCrlf)).IsEqualTo(Lf(fromLf));
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(Lf(fromCrlf)));
+        await Assert.That(fromLf).IsEqualTo(NativeText.Convert(Lf(fromLf)));
     }
 
     [Test]
@@ -634,8 +638,8 @@ public class CanonicalizerTests
         string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
         string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
 
-        await Assert.That(fromLf).IsEqualTo(expected);
-        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await Assert.That(Lf(fromLf)).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(expected));
     }
 
     [Test]
@@ -647,7 +651,7 @@ public class CanonicalizerTests
         string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
         string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
 
-        await Assert.That(fromLf).IsEqualTo(expected);
-        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await Assert.That(Lf(fromLf)).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(expected));
     }
 }

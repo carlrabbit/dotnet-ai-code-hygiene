@@ -233,6 +233,99 @@ public sealed class LineEndingPolicyTests
         await Assert.That(template.Contains("\"lineEnding\": \"lf\"")).IsFalse();
     }
 
+    [Test]
+    public async Task CSharpLayoutGeneratesPlatformNewlinesWithoutLineBreakInput()
+    {
+        // A single physical line has no input break to copy, so every break the layout introduces must be the platform newline.
+        string singleLine = "class Single { void Method() { Combine(valueNumberOne, valueNumberTwo, valueNumberThree, valueNumberFour, valueNumberFive, valueNumberSix); } }";
+        string fromSingleLine = CSharpCanonicalizer.ApplyReadabilityLayout(singleLine, out _);
+        await Assert.That(fromSingleLine.Contains(Environment.NewLine, StringComparison.Ordinal)).IsTrue();
+        await Assert.That(fromSingleLine.Replace(Environment.NewLine, string.Empty).Contains('\n')).IsFalse();
+
+        // Line-feed input is laid out with the platform newline as well; the input style does not decide the output.
+        string fromLineFeed = CSharpCanonicalizer.ApplyReadabilityLayout("class Lf\n{\n    void Method() { Combine(valueNumberOne, valueNumberTwo, valueNumberThree, valueNumberFour, valueNumberFive, valueNumberSix); }\n}\n", out _);
+        await Assert.That(fromLineFeed.Replace(Environment.NewLine, string.Empty).Contains('\n')).IsFalse();
+    }
+
+    [Test]
+    public async Task CSharpLayoutPreservesMultiLineLiteralContent()
+    {
+        // Only trivia line breaks are normalized; a verbatim literal's own line break is token text and is kept exactly.
+        string source = "class Literal\n{\n    string text = @\"first\nsecond\"; void Method() { Combine(valueNumberOne, valueNumberTwo, valueNumberThree, valueNumberFour, valueNumberFive, valueNumberSix); }\n}\n";
+        string laidOut = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _);
+        await Assert.That(laidOut.Contains("@\"first\nsecond\"", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [Test]
+    public async Task EffectiveAutocrlfUsesGitBooleanInterpretationOnWindows()
+    {
+        if (!OperatingSystem.IsWindows()) { return; }
+        string root = CreateGitRoot();
+        try
+        {
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            // Git's boolean spellings are accepted exactly as Git reads them.
+            foreach (string accepted in new[] { "true", "yes", "On", "1" })
+            {
+                LifecycleTestSupport.Git(root, "config", "core.autocrlf", accepted);
+                LineEndingPolicy.Require(invocation.Root, root);
+            }
+
+            // The special value input and the false spellings are refused; the message shows Git's normalized state.
+            foreach ((string value, string shown) in new[] { ("input", "input"), ("false", "false"), ("0", "false") })
+            {
+                LifecycleTestSupport.Git(root, "config", "core.autocrlf", value);
+                string message = RefusalMessage(() => LineEndingPolicy.Require(invocation.Root, root));
+                await Assert.That(message).Contains("core.autocrlf is '" + shown + "'");
+            }
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    [Test]
+    public async Task ZeroEligibleInvocationStillRefusesAViolatingRepositoryBeforeAnyPhase()
+    {
+        if (!OperatingSystem.IsWindows()) { return; }
+        string root = LifecycleTestSupport.CreateRepository(adopt: false);
+        try
+        {
+            // An unsupported explicit file leaves zero eligible sources; the tracked LF text is still refused before any phase or write.
+            File.WriteAllText(Path.Combine(root, "notes.txt"), "first\nsecond\n");
+            LifecycleTestSupport.Git(root, "add", "notes.txt");
+            LifecycleTestSupport.Git(root, "commit", "-q", "-m", "notes");
+            Dictionary<string, string> before = Snapshot(root);
+            var phases = new List<string>();
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
+            string message = RefusalMessage(() => AutoformatCoordinator.Run(root, "normalize", ["notes.txt"], noRestore: true, invocation.Root, null, LifecycleTestSupport.RecordingSdk(phases)));
+            await Assert.That(message).Contains("'notes.txt' (working lf)");
+            await Assert.That(phases.Count).IsEqualTo(0);
+            await Assert.That(Snapshot(root)).IsEquivalentTo(before);
+        }
+        finally { DeleteRoot(root); }
+    }
+
+    [Test]
+    public async Task RealSdkFormatGeneratesPlatformNewlinesForSingleLineSource()
+    {
+        if (!OperatingSystem.IsWindows()) { return; }
+        string root = LifecycleTestSupport.CreateRepository(adopt: false);
+        try
+        {
+            // A single physical line gives the SDK whitespace phase no line break to copy; any break it introduces must be the platform newline.
+            // The fixture's own committed source is replaced, so project discovery (tracked files) still includes it.
+            string path = Path.Combine(root, "Modern.cs");
+            File.WriteAllText(path, "class Modern { public int[] Values() { if (Ready) { return new int[] { 1, 2 }; } return null; } }");
+            LifecycleTestSupport.Git(root, "add", "Modern.cs");
+            LifecycleTestSupport.Git(root, "commit", "-q", "-m", "single line");
+            ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "format", "test", null, null, ResourceProbe.Unavailable);
+            AutoformatCoordinator.Run(root, "format", ["Modern.cs"], noRestore: false, invocation.Root);
+            string text = File.ReadAllText(path);
+            await Assert.That(text.Contains(Environment.NewLine, StringComparison.Ordinal)).IsTrue();
+            await Assert.That(text.Replace(Environment.NewLine, string.Empty).Contains('\n')).IsFalse();
+        }
+        finally { DeleteRoot(root); }
+    }
+
     private static string Record(string index, string working, string attributes, string path) => $"i/{index}    w/{working}  attr/{attributes}\t{path}";
 
     private static string RefusalMessage(Action action)

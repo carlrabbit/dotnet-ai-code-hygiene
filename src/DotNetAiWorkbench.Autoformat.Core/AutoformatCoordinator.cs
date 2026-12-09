@@ -257,6 +257,9 @@ public static class AutoformatCoordinator
         // entries are submitted candidates; native eligibility and ignore decisions are unknown here, so they only ever use candidateFiles.
         int knownEligible = csharpRelative.Length + razorRelative.Length;
         int candidateCount = biomeRelative.Length;
+        // The Git line-ending preflight precedes the eligibility shortcut, so a zero-eligible invocation is checked too. It precedes every
+        // snapshot, checkpoint, restore and write. A non-Git root is not checked.
+        LineEndingPolicy.Require(span, root);
         span.AddCount("eligibleFiles", knownEligible);
         if (knownEligible + candidateCount == 0)
         {
@@ -264,8 +267,6 @@ public static class AutoformatCoordinator
             return new RewriteResult(run.Command, [], notices, [], new CSharpOutcome(0, 0, 0, []));
         }
 
-        // The Git line-ending preflight runs before any snapshot, checkpoint, restore or write; a non-Git root is not checked.
-        LineEndingPolicy.Require(span, root);
         span.AddWorkload("selectedFiles", knownEligible);
         if (candidateCount > 0) { span.AddWorkload("candidateFiles", candidateCount); }
 

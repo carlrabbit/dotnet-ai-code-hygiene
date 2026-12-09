@@ -31,7 +31,7 @@ public static class LineEndingPolicy
             return;
         }
 
-        string autocrlf = AutoformatGit.TryGit(span, root, "config", "--get", "core.autocrlf").Trim();
+        string autocrlf = EffectiveAutocrlf(span, root);
         string listing = AutoformatGit.Git(span, root, "ls-files", "--eol", "-z");
         IReadOnlyList<string> problems = Evaluate(OperatingSystem.IsWindows(), autocrlf, listing.Split('\0', StringSplitOptions.RemoveEmptyEntries));
         if (problems.Count > 0)
@@ -42,6 +42,18 @@ public static class LineEndingPolicy
         }
 
         span.Finish(ExecutionOutcome.Complete);
+    }
+
+    /// <summary>
+    /// The effective <c>core.autocrlf</c> in Git's own terms. <c>git config --bool</c> normalizes Git's boolean spellings (true, yes, on, 1 and
+    /// false, no, off, 0, empty) exactly as Git does. Any other value, including Git's special value <c>input</c>, is returned as written; a value
+    /// Git cannot parse as a boolean never satisfies the Windows requirement. An unset key returns an empty string.
+    /// </summary>
+    private static string EffectiveAutocrlf(ExecutionScope span, string root)
+    {
+        string boolean = AutoformatGit.TryGit(span, root, "config", "--bool", "--get", "core.autocrlf").Trim();
+        if (boolean.Length > 0) { return boolean; }
+        return AutoformatGit.TryGit(span, root, "config", "--get", "core.autocrlf").Trim();
     }
 
     /// <summary>
