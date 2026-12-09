@@ -89,7 +89,7 @@ foreach (string edge in new[] { "start", "end" })
     var session = Session(); var actor = Actor(); var repo = Repo();
     var kind = Required("--kind", "Nonempty operation kind, such as external or mcp."); var name = Required("--name", "Caller-supplied operation name."); var label = Optional("--label", "Optional safe FIFO disambiguating label.");
     command.Options.Add(session); command.Options.Add(actor); command.Options.Add(repo); command.Options.Add(kind); command.Options.Add(name); command.Options.Add(label);
-    Option<string?> status = Optional("--status", "Agent-reported operation outcome.");
+    Option<string?> status = Optional("--status", "Required on operation end: the agent-reported outcome, such as complete or failed.");
     if (edge == "end")
     {
         command.Options.Add(status);
