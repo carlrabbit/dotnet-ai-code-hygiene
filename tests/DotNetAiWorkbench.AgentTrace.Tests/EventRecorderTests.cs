@@ -60,11 +60,11 @@ public sealed class EventRecorderTests
         using JsonDocument export = JsonDocument.Parse((await repo.Cli("export", "--session", "shared")).Stdout);
         await Assert.That(export.RootElement.GetProperty("events").GetArrayLength()).IsEqualTo(14);
         await Assert.That(export.RootElement.GetProperty("derived").GetProperty("commands").GetArrayLength()).IsEqualTo(1);
-        string report = (await repo.Cli("report", "--session", "shared")).Stdout;
-        await Assert.That(report).Contains("actor=a");
-        await Assert.That(report).Contains("actor=b");
+        var actorRows = ReportTables.Rows((await repo.Cli("report", "--session", "shared", "--format", "json")).Stdout, "actors");
+        await Assert.That(actorRows.Any(row => row["actor"] == "a")).IsTrue();
+        await Assert.That(actorRows.Any(row => row["actor"] == "b")).IsTrue();
         string markdown = (await repo.Cli("report", "--session", "shared", "--format", "markdown")).Stdout;
-        await Assert.That(markdown).Contains("# AgentTrace — `shared`");
+        await Assert.That(markdown).Contains("# AgentTrace summary report");
     }
 
     [Test]
@@ -92,8 +92,8 @@ public sealed class EventRecorderTests
         using JsonDocument withLabels = JsonDocument.Parse((await repo.Cli("export", "--session", "fifo")).Stdout);
         JsonElement labeledPairs = withLabels.RootElement.GetProperty("derived").GetProperty("commands");
         await Assert.That(labeledPairs.EnumerateArray().Skip(2).All(pair => !pair.GetProperty("ambiguous").GetBoolean())).IsTrue();
-        string repeatedReport = (await repo.Cli("report", "--session", "fifo")).Stdout;
-        await Assert.That(repeatedReport).Contains("2 recorded executions");
+        var fifoCommands = ReportTables.Rows((await repo.Cli("report", "commands", "--session", "fifo", "--format", "json")).Stdout, "commands");
+        await Assert.That(fifoCommands.Sum(row => int.Parse(row["executions"]!, System.Globalization.CultureInfo.InvariantCulture))).IsEqualTo(4);
 
         await repo.Cli("operation", "start", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call");
         await repo.Cli("operation", "start", "--session", "fifo", "--actor", "agent", "--kind", "mcp", "--name", "tool.call");
@@ -203,11 +203,13 @@ public sealed class EventRecorderTests
         string sqliteReport = (await sqlite.Cli("report", "--session", "PR-45")).Stdout;
         await Assert.That(sensitiveReport).DoesNotContain("labeled-secret-xyz");
         await Assert.That(sensitiveReport).DoesNotContain("unlabeled-secret-xyz");
-        await Assert.That(sensitiveReport).Contains("label=release");
+        var sensitiveTimeline = ReportTables.Rows((await jsonl.Cli("report", "timeline", "--session", "PR-45", "--format", "json")).Stdout, "timeline");
+        await Assert.That(sensitiveTimeline.Any(row => row["label"] == "release")).IsTrue();
         await Assert.That(sensitiveReport).Contains(unlabeledHash);
         await Assert.That(sqliteReport).DoesNotContain("labeled-secret-xyz");
         await Assert.That(sqliteReport).DoesNotContain("unlabeled-secret-xyz");
-        await Assert.That(sqliteReport).Contains("2 paired commands");
+        var sqliteSessions = ReportTables.Rows((await sqlite.Cli("report", "sessions", "--session", "PR-45", "--format", "json")).Stdout, "sessions");
+        await Assert.That(sqliteSessions.Single()["command_pairs"]).IsEqualTo("2");
         ProcessResult rejectedName = await jsonl.Cli("command", "start", "--session", "reject-name", "--command", labeledSecret, "--sensitive", "--name", "publish");
         await Assert.That(rejectedName.ExitCode).IsNotEqualTo(0);
         ProcessResult rejectedEndName = await jsonl.Cli("command", "end", "--session", "reject-name", "--command", labeledSecret, "--exit-code", "0", "--name", "publish");
@@ -266,10 +268,11 @@ public sealed class EventRecorderTests
         await repo.Cli("operation", "end", "--session", "actors", "--kind", "mcp", "--name", "tool.call", "--status", "complete");
 
         string report = (await repo.Cli("report", "--session", "actors")).Stdout;
-        await Assert.That(report).Contains("- b: 1 paired commands");
-        await Assert.That(report).DoesNotContain("- b: 1 paired commands; command coverage 00:00:00.000");
+        var actorRows = ReportTables.Rows((await repo.Cli("report", "--session", "actors", "--format", "json")).Stdout, "actors");
+        await Assert.That(actorRows.Any(row => row["actor"] == "b" && row["command_pairs"] == "1")).IsTrue();
         await Assert.That(report).Contains("AMBIGUOUS pause/resume FIFO interpretation");
-        await Assert.That(report).Contains("unmatched declared mcp end");
+        var timelineRows = ReportTables.Rows((await repo.Cli("report", "timeline", "--session", "actors", "--format", "json")).Stdout, "timeline");
+        await Assert.That(timelineRows.Any(row => row["family"] == "operation" && row["entry"] == "unmatched-end")).IsTrue();
         await Assert.That(report).Contains("Unattributed gaps are not model thinking time");
     }
 

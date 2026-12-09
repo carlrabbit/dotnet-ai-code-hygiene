@@ -282,7 +282,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     static SqliteTraceStore()
     {
-        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
+        AnalyticalSqlite.EnsureProvider();
     }
 
     public SqliteTraceStore(string path)
