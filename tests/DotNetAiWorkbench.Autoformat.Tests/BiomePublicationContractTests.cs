@@ -18,13 +18,13 @@ public sealed class BiomePublicationContractTests
             Exception? error = null;
             try
             {
-                BiomePolicy.InitializeWithOutcome(root, beforePublish: () => File.WriteAllText(json, "{\"concurrent\":true}\n"));
+                BiomePolicy.InitializeWithOutcome(root, beforePublish: () => NativeText.WriteAllText(json, "{\"concurrent\":true}\n"));
             }
             catch (Exception observed) { error = observed; }
 
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("created concurrently");
-            await Assert.That(await File.ReadAllTextAsync(json)).IsEqualTo("{\"concurrent\":true}\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(json)).IsEqualTo("{\"concurrent\":true}\n");
             await Assert.That(Directory.EnumerateFiles(root, "biome.json.autoformat-*").Any()).IsFalse();
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
@@ -40,14 +40,14 @@ public sealed class BiomePublicationContractTests
             Exception? error = null;
             try
             {
-                BiomePolicy.InitializeWithOutcome(root, beforePublish: () => File.WriteAllText(jsonc, "// owned\n{}\n"));
+                BiomePolicy.InitializeWithOutcome(root, beforePublish: () => NativeText.WriteAllText(jsonc, "// owned\n{}\n"));
             }
             catch (Exception observed) { error = observed; }
 
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("created concurrently");
             await Assert.That(File.Exists(Path.Combine(root, "biome.json"))).IsFalse();
-            await Assert.That(await File.ReadAllTextAsync(jsonc)).IsEqualTo("// owned\n{}\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(jsonc)).IsEqualTo("// owned\n{}\n");
             await Assert.That(Directory.EnumerateFiles(root, "*.autoformat-*").Any()).IsFalse();
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
@@ -61,14 +61,14 @@ public sealed class BiomePublicationContractTests
         {
             string directory = Path.Combine(root, "biome.json");
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "keep.txt"), "owned\n");
+            NativeText.WriteAllText(Path.Combine(directory, "keep.txt"), "owned\n");
             ProductException? error = null;
             try { BiomePolicy.InitializeWithOutcome(root); }
             catch (ProductException observed) { error = observed; }
 
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("is a directory");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "keep.txt"))).IsEqualTo("owned\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(directory, "keep.txt"))).IsEqualTo("owned\n");
             await Assert.That(Directory.EnumerateFiles(root, "*.autoformat-*").Any()).IsFalse();
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
@@ -78,10 +78,10 @@ public sealed class BiomePublicationContractTests
     public async Task ImplicitRunWithBothRootConfigurationsFailsBeforeAnyFormatterAndChangesNoBytes()
     {
         string root = LifecycleTestSupport.CreateRepository(adopt: false);
-        File.WriteAllText(Path.Combine(root, "biome.json"), "{}\n");
-        File.WriteAllText(Path.Combine(root, "biome.jsonc"), "{}\n");
-        File.WriteAllText(Path.Combine(root, "Orphan.cs"), "class Orphan { void Run() { var   x = 1; } }\n");
-        File.WriteAllText(Path.Combine(root, "web.ts"), "let   value = 1;\n");
+        NativeText.WriteAllText(Path.Combine(root, "biome.json"), "{}\n");
+        NativeText.WriteAllText(Path.Combine(root, "biome.jsonc"), "{}\n");
+        NativeText.WriteAllText(Path.Combine(root, "Orphan.cs"), "class Orphan { void Run() { var   x = 1; } }\n");
+        NativeText.WriteAllText(Path.Combine(root, "web.ts"), "let   value = 1;\n");
         LifecycleTestSupport.CommitAll(root, "both roots");
         byte[] before = File.ReadAllBytes(Path.Combine(root, "web.ts"));
         byte[] csBefore = File.ReadAllBytes(Path.Combine(root, "Orphan.cs"));
@@ -112,8 +112,8 @@ public sealed class BiomePublicationContractTests
     public async Task ImplicitRunWithoutAnyRootConfigurationSkipsBiomeCandidatesWithANoticeAndStillFormatsCSharp()
     {
         string root = LifecycleTestSupport.CreateRepository(adopt: false);
-        File.WriteAllText(Path.Combine(root, "web.ts"), "let   value = 1;\n");
-        File.WriteAllText(Path.Combine(root, "Orphan.cs"), "class Orphan { void Run() { var   x = 1; } }\n");
+        NativeText.WriteAllText(Path.Combine(root, "web.ts"), "let   value = 1;\n");
+        NativeText.WriteAllText(Path.Combine(root, "Orphan.cs"), "class Orphan { void Run() { var   x = 1; } }\n");
         LifecycleTestSupport.CommitAll(root, "absent root");
         var phases = new List<string>();
         var calls = new List<string[]>();
@@ -125,7 +125,7 @@ public sealed class BiomePublicationContractTests
 
             await Assert.That(calls.Count).IsEqualTo(0);
             await Assert.That(result.Notices.Any(notice => notice.Contains("Skipped 1 Biome candidate(s)", StringComparison.Ordinal))).IsTrue();
-            await Assert.That(File.ReadAllText(Path.Combine(root, "web.ts"))).IsEqualTo("let   value = 1;\n");
+            await Assert.That(NativeText.ReadAllTextLf(Path.Combine(root, "web.ts"))).IsEqualTo("let   value = 1;\n");
         }
         finally { LifecycleTestSupport.DeleteTree(root); }
     }

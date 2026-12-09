@@ -386,3 +386,12 @@ Planner-seeded ledger: `.execution/M0049-native-biome-selection.md`.
 Correction: `docs/milestones/M0049-native-biome-selection-C1.md`.
 Amendment A3: `docs/milestones/M0049-native-biome-selection-A3.md` (Hygiene dormant; direct installation of active tools).
 Final correction C2: `docs/milestones/M0049-native-biome-selection-C2.md`.
+
+## M0050 — Platform-native line endings
+**State:** COMPLETE — accepted correction review 2026-12-09, PR #78, reviewed implementation `9b079b0cba1fae48dead349fa58a9a42b14d96fe`.
+**Mode:** AI-executed; ordinary independent PR review
+
+Platform-native ordinary text generation, Git LF storage, native Autoformat seeds and narrow Git preflight across existing CLI entrypoints. Existing project configuration preserved; no automatic migration or extra check command. Windows validation accepted; Unix integration and deployment not performed at milestone acceptance.
+
+Primary milestone: `docs/milestones/M0050-platform-native-line-endings.md`.
+Planner-seeded ledger: `.execution/M0050-platform-native-line-endings.md`.

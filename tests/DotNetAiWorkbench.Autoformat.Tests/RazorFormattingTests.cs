@@ -442,7 +442,7 @@ public sealed class RazorFormattingTests
     public async Task M0045F2RawStringFixtureParsesCleanlyAndKeepsItsLiteralBytesWithTheDirectiveRemoved()
     {
         // A2 item 6: the accepted M0045 F2 fixture, with the strict directive removed so the parser/layout check is not masked by policy.
-        string fixture = File.ReadAllText(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
+        string fixture = NativeText.ReadAllTextLf(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
         string withoutDirective = fixture.Replace("@preservewhitespace true\n", string.Empty, StringComparison.Ordinal);
         RazorLayoutPlan plan = RazorTestSupport.Plan(withoutDirective);
         await Assert.That(plan.Skip).IsNull();
@@ -456,7 +456,7 @@ public sealed class RazorFormattingTests
     public async Task M0045F2RawStringFixtureWithTheDirectivePresentIsNotMisclassifiedByTheParser()
     {
         // The directive is a policy concern for the workflow; the parser must still accept the fixture, so the plan is not a parser skip.
-        string fixture = File.ReadAllText(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
+        string fixture = NativeText.ReadAllTextLf(RepositoryFile("docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor"));
         RazorLayoutPlan plan = RazorTestSupport.Plan(fixture);
         await Assert.That(plan.Skip).IsNull();
     }
@@ -484,7 +484,7 @@ public sealed class RazorFormattingTests
         {
             string full = Path.Combine(directory, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, string.Empty);
+            NativeText.WriteAllText(full, string.Empty);
         }
 
         _ = version;

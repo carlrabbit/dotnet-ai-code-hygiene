@@ -13,15 +13,15 @@ internal static class LifecycleTestSupport
     {
         string root = CreateRoot();
         Git(root, "init", "-q");
-        Git(root, "config", "core.autocrlf", "false");
+        Git(root, "config", "core.autocrlf", NativeText.GitAutocrlf);
         Git(root, "config", "user.email", "fixture@example.invalid");
         Git(root, "config", "user.name", "fixture");
-        File.WriteAllText(Path.Combine(root, ".gitignore"), "**/obj/\n**/bin/\n");
-        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), ProjectFile);
+        NativeText.WriteAllText(Path.Combine(root, ".gitignore"), "**/obj/\n**/bin/\n");
+        NativeText.WriteAllText(Path.Combine(root, "Fixture.csproj"), ProjectFile);
         AutoformatPolicy.Initialize(root);
-        File.WriteAllText(Path.Combine(root, "Modern.cs"), "class Modern\n{\n    public int[] Values() { return new int[] { 1, 2 }; }\n}\n");
-        File.WriteAllText(Path.Combine(root, "Second.cs"), "class Second\n{\n    public int[] Values() { return new int[] { 3, 4 }; }\n}\n");
-        File.WriteAllText(Path.Combine(root, "notes.txt"), "notes\n");
+        NativeText.WriteAllText(Path.Combine(root, "Modern.cs"), "class Modern\n{\n    public int[] Values() { return new int[] { 1, 2 }; }\n}\n");
+        NativeText.WriteAllText(Path.Combine(root, "Second.cs"), "class Second\n{\n    public int[] Values() { return new int[] { 3, 4 }; }\n}\n");
+        NativeText.WriteAllText(Path.Combine(root, "notes.txt"), "notes\n");
         if (adopt) { BiomePolicy.Initialize(root); }
         CommitAll(root, "baseline");
         return root;
@@ -33,7 +33,7 @@ internal static class LifecycleTestSupport
         {
             string full = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, "let value = 1;\n");
+            NativeText.WriteAllText(full, "let value = 1;\n");
         }
 
         CommitAll(root, "biome sources");
@@ -53,7 +53,7 @@ internal static class LifecycleTestSupport
         string[] files = args.Where(argument => argument.StartsWith("./", StringComparison.Ordinal)).ToArray();
         foreach (string argument in files)
         {
-            File.WriteAllText(Path.Combine(root, argument[2..].Replace('/', Path.DirectorySeparatorChar)), "const formatted = 1;\n");
+            NativeText.WriteAllText(Path.Combine(root, argument[2..].Replace('/', Path.DirectorySeparatorChar)), "const formatted = 1;\n");
         }
 
         string verb = args[0] == "format" ? "Formatted" : "Checked";

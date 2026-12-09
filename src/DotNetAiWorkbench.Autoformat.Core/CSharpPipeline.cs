@@ -297,9 +297,6 @@ internal sealed class CSharpPipeline
         return hadBom ? encoding.GetPreamble().Concat(body).ToArray() : body;
     }
 
-    /// <summary>The line ending a file's layout uses: CRLF when the source contains one, otherwise LF.</summary>
-    private static string LayoutNewline(string source) => source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-
     /// <summary>
     /// Phase csharp-canonicalization for one file: one parse shared by retained-comment capture and modernization. Pure; it never
     /// writes and never touches shared metrics.
@@ -329,7 +326,7 @@ internal sealed class CSharpPipeline
             if (layout)
             {
                 // Phase final-csharp-layout: the single custom readability layout, after the combined SDK phase.
-                root = CSharpCanonicalizer.LayoutTree(root, LayoutNewline(source));
+                root = CSharpCanonicalizer.LayoutTree(root, Environment.NewLine);
             }
 
             root = CSharpCanonicalizer.RestoreRetainedCommentIndentation(root, retained, options);

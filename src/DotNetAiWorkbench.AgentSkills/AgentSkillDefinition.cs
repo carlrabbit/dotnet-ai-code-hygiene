@@ -39,7 +39,9 @@ public sealed class AgentSkillDefinition
             ?? throw new InvalidOperationException($"Embedded Agent Skill resource '{resourceName}' is missing.");
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
-        return Create(ownerId, name, buffer.ToArray());
+        // SKILL.md is ordinary text: the canonical bytes use the platform-native line ending, so the installed file and its fingerprint agree.
+        string text = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        return Create(ownerId, name, System.Text.Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", Environment.NewLine, StringComparison.Ordinal)));
     }
 
     /// <summary>Creates a definition from canonical bytes after validating the portable Agent Skills subset.</summary>

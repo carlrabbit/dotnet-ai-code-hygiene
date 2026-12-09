@@ -11,8 +11,11 @@ public sealed class AutoformatPolicyTests
         try
         {
             await Assert.That(AutoformatPolicy.EnsureInitialized(root)).IsTrue();
-            string seeded = await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"));
-            await Assert.That(seeded.StartsWith("root = true\n\n[*.cs]\n", StringComparison.Ordinal)).IsTrue();
+            string seeded = await NativeText.ReadAllTextLfAsync(Path.Combine(root, ".editorconfig"));
+            // The seed bytes are native: every line break is the platform newline, with no bare LF.
+            string raw = await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"));
+            await Assert.That(raw.StartsWith(NativeText.Convert("root = true\n\n[*.cs]\n"), StringComparison.Ordinal)).IsTrue();
+            await Assert.That(raw.Contains('\n') && !raw.Replace(Environment.NewLine, string.Empty).Contains('\n')).IsTrue();
             await Assert.That(seeded).DoesNotContain("autoformat profile");
             await Assert.That(seeded).Contains("indent_size = 4");
             await Assert.That(seeded).Contains("csharp_style_var_elsewhere = false");
@@ -36,7 +39,7 @@ public sealed class AutoformatPolicyTests
             await File.WriteAllBytesAsync(config, new System.Text.UTF8Encoding(false).GetBytes(owned));
 
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
-            await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(owned);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(config)).IsEqualTo(owned);
         }
         finally { DeleteTree(root); }
     }
@@ -62,12 +65,12 @@ public sealed class AutoformatPolicyTests
         string root = await CreateRepositoryAsync();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Missing.Sdk.That.Does.Not.Exist\">");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Missing.Sdk.That.Does.Not.Exist\">");
 
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Created);
-            string first = await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"));
+            string first = await NativeText.ReadAllTextLfAsync(Path.Combine(root, ".editorconfig"));
             await Assert.That(AutoformatPolicy.Initialize(root)).IsEqualTo(AutoformatPolicy.PolicyInitialization.Ready);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, ".editorconfig"))).IsEqualTo(first);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, ".editorconfig"))).IsEqualTo(first);
         }
         finally { DeleteTree(root); }
     }
@@ -84,13 +87,13 @@ public sealed class AutoformatPolicyTests
             ProductException? conflict = null;
             try
             {
-                _ = AutoformatPolicy.EnsureInitialized(root, () => File.WriteAllText(config, concurrent));
+                _ = AutoformatPolicy.EnsureInitialized(root, () => NativeText.WriteAllText(config, concurrent));
             }
             catch (ProductException error) { conflict = error; }
 
             await Assert.That(conflict).IsNotNull();
             await Assert.That(conflict!.Message).Contains("created concurrently");
-            await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(concurrent);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(config)).IsEqualTo(concurrent);
             await Assert.That(Directory.EnumerateFiles(root, ".editorconfig.autoformat-*.tmp").Any()).IsFalse();
         }
         finally { DeleteTree(root); }
@@ -100,8 +103,8 @@ public sealed class AutoformatPolicyTests
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-policy-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, ".git"));
-        await File.WriteAllTextAsync(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        await File.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
+        await NativeText.WriteAllTextAsync(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        await NativeText.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
         return root;
     }
 

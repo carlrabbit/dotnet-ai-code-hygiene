@@ -35,7 +35,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("var directory = new DirectoryInfo(path);");
         await Assert.That(result).Contains("var widget = new Widget();");
@@ -55,10 +55,10 @@ public sealed class CorrectionContractTests
     public async Task SameLineExpressionBodiedMembersBecomeSeparatedByExactlyOneBlankLine()
     {
         const string source = "class Sample {\n    int A() => 1; int B() => 2;\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("    int A() => 1;\n\n    int B() => 2;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-03): declaration groups separate from action groups; grouped registrations stay adjacent.
@@ -79,7 +79,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         const string expected = "        Option<bool> attest = new(\"--attest\");\n        Option<bool> deny = new(\"--deny\");\n\n        root.Options.Add(attest);\n        root.Options.Add(deny);\n\n        Command audit = new(\"audit\");\n        Option<string> run = new(\"--run\");\n\n        audit.Options.Add(run);\n        audit.SetAction(HandleAudit);";
         await Assert.That(Lf(result)).Contains(Lf(expected));
@@ -90,7 +90,7 @@ public sealed class CorrectionContractTests
     public async Task NestedCallLambdaAndConditionalUseExactContinuationAndClosingIndentation()
     {
         const string source = "class Sample {\n    public void Run() {\n        root.SetAction(parse => Run(() => parse.GetValue(yoloAll) ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? \"text\") : RunAutonomous(parse.GetValue(output) ?? \"text\")));\n        Console.WriteLine(\"done\");\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
         string expected = """
             class Sample {
                 public void Run() {
@@ -113,7 +113,7 @@ public sealed class CorrectionContractTests
             """;
 
         await Assert.That(Lf(result)).IsEqualTo(Lf(expected));
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): a block lambda's braces align with the lambda's anchor and its body is one level deeper.
@@ -121,10 +121,10 @@ public sealed class CorrectionContractTests
     public async Task BlockLambdaBracesAlignWithTheLambdaAndBodyIsOneLevelDeeper()
     {
         const string source = "class Sample {\n    void Run() {\n        Action act = () => { Work(); };\n    }\n    static void Work() { }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("        Action act = () =>\n        {\n            Work();\n        };");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): catch and finally clauses start their own line and expand their compact blocks.
@@ -132,10 +132,10 @@ public sealed class CorrectionContractTests
     public async Task CatchAndFinallyClausesStartTheirOwnLinesAndExpandBlocks()
     {
         const string source = "class Sample {\n    void Run() {\n        try { Work(); } catch (Exception) { Work(); } finally { Work(); }\n    }\n    static void Work() { }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("\n        catch (Exception)\n        {\n            Work();\n        }\n        finally\n        {\n            Work();\n        }");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     // Layout (CORR-04): a long conditional puts ? and : one continuation level below the owning expression.
@@ -143,7 +143,7 @@ public sealed class CorrectionContractTests
     public async Task NestedConditionalsAddOneContinuationLevelPerNesting()
     {
         const string source = "class Sample {\n    void Run(bool isValid, bool isNative) {\n        string status = isValid ? isNative ? \"native\" : \"custom\" : \"invalid\";\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("        string status = isValid\n            ? isNative\n                ? \"native\"\n                : \"custom\"\n            : \"invalid\";");
     }
@@ -153,10 +153,10 @@ public sealed class CorrectionContractTests
     public async Task LongLogicalChainUsesLeadingOperatorsAtOneContinuationLevel()
     {
         const string source = "class Sample {\n    bool Check(Candidate candidate) => candidate.Subject.Identity == alphaValue && candidate.RuleIdentity == betaValue && candidate.GateIdentity == gammaValue && candidate.Final;\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("    bool Check(Candidate candidate) =>\n        candidate.Subject.Identity == alphaValue\n            && candidate.RuleIdentity == betaValue\n            && candidate.GateIdentity == gammaValue\n            && candidate.Final;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
     }
 
     [Test]
@@ -183,7 +183,7 @@ public sealed class CorrectionContractTests
                 void Work() { }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("    const int A = 1;\n    const int B = 2;");
         await Assert.That(Lf(result)).Contains("int P { get; }\n\n    int Q => 2;");
@@ -192,7 +192,7 @@ public sealed class CorrectionContractTests
         await Assert.That(Lf(result)).Contains("        );\n\n        int second = 2;");
         await Assert.That(Lf(result)).Contains("if (ready) Work();\n\n        if (!ready) Work();");
         await Assert.That(Lf(result)).Contains("        int Local() => 3;\n\n        Work();");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -216,7 +216,7 @@ public sealed class CorrectionContractTests
                 bool Expr(bool a, bool b, bool c) => a && b && c;
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("bool shortPair = a && b;");
         await Assert.That(Lf(result)).Contains("bool same = a\n            && b\n            && c;");
@@ -227,7 +227,7 @@ public sealed class CorrectionContractTests
         await Assert.That(Lf(result)).DoesNotContain("||\n");
         await Assert.That(Lf(result)).Contains("bool Expr(\n");
         await Assert.That(Lf(result)).Contains(") =>\n        a\n            && b\n            && c;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         string layoutOnly = CSharpCanonicalizer.ApplyReadabilityLayout(source, out _);
         string[] sourceTokens = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
         string[] layoutTokens = CSharpSyntaxTree.ParseText(layoutOnly).GetRoot().DescendantTokens().Select(token => token.Text).ToArray();
@@ -239,11 +239,10 @@ public sealed class CorrectionContractTests
         string crlf = lf.ReplaceLineEndings("\r\n");
         string fromLf = CSharpCanonicalizer.ApplyReadabilityLayout(lf, out _);
         string fromCrlf = CSharpCanonicalizer.ApplyReadabilityLayout(crlf, out _);
-        await Assert.That(fromCrlf).IsEqualTo(fromLf.ReplaceLineEndings("\r\n"));
-        await Assert.That(fromLf.Contains('\n')).IsTrue();
-        await Assert.That(fromLf.Contains('\r')).IsFalse();
-        await Assert.That(fromCrlf.Contains("\r\n", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\n')).IsFalse();
+        // Every generated break is the platform newline, whatever the input endings; the content is the same either way.
+        await Assert.That(Lf(fromCrlf)).IsEqualTo(Lf(fromLf));
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(Lf(fromCrlf)));
+        await Assert.That(fromLf).IsEqualTo(NativeText.Convert(Lf(fromLf)));
         await Assert.That(fromCrlf.Replace("\r\n", "", StringComparison.Ordinal).Contains('\r')).IsFalse();
         await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromLf, out _)).IsEqualTo(fromLf);
         await Assert.That(CSharpCanonicalizer.ApplyReadabilityLayout(fromCrlf, out _)).IsEqualTo(fromCrlf);
@@ -263,12 +262,12 @@ public sealed class CorrectionContractTests
                 bool IsIo(Exception error) => error is IOException or JsonException or UnauthorizedAccessException;
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("if (error is IOException\n            or JsonException\n            or UnauthorizedAccessException) Work();");
         await Assert.That(Lf(result)).Contains("when (\n            ex is IOException\n                || ex is JsonException\n                || ex is UnauthorizedAccessException\n        )");
         await Assert.That(Lf(result)).Contains("bool IsIo(Exception error) =>\n        error is IOException\n            or JsonException\n            or UnauthorizedAccessException;");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -281,7 +280,7 @@ public sealed class CorrectionContractTests
         await Assert.That(result).Contains("int first = 1;\nusing System.IO.MemoryStream stream = new System.IO.MemoryStream();\nint second = 2;");
         await Assert.That(result).Contains("int second = 2;\n\nConsole.WriteLine(first + second);");
         await Assert.That(result).Contains("Console.WriteLine(first + second);\n\nif (args.Length > 0)");
-        await Assert.That(CSharpCanonicalizer.Normalize(result, null, out _)).IsEqualTo(result);
+        await Assert.That(Lf(CSharpCanonicalizer.Normalize(result, null, out _))).IsEqualTo(Lf(result));
         await Assert.That(CSharpSyntaxTree.ParseText(result).GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)).IsFalse();
     }
 
@@ -290,7 +289,7 @@ public sealed class CorrectionContractTests
     public async Task CommentsInsideAnArgumentListKeepTheConstructUnchanged()
     {
         const string source = "class Sample {\n    void Run() {\n        Call(first, /* keep this note */ second, third);\n    }\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("Call(first, /* keep this note */ second, third);");
     }
@@ -327,8 +326,8 @@ public sealed class CorrectionContractTests
         {
             string nested = Path.Combine(root, "Second");
             Directory.CreateDirectory(nested);
-            File.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            File.WriteAllText(Path.Combine(nested, "Second.cs"), "class Second {}\n");
+            NativeText.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            NativeText.WriteAllText(Path.Combine(nested, "Second.cs"), "class Second {}\n");
 
             using var session = new RepositorySession(root);
             string file = Path.Combine(root, "Fixture.cs");
@@ -351,7 +350,7 @@ public sealed class CorrectionContractTests
             for (int i = 7; i >= 0; i--)
             {
                 string file = Path.Combine(root, $"Long{i:D2}.cs");
-                await File.WriteAllTextAsync(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+                await NativeText.WriteAllTextAsync(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
                 files.Add(file);
             }
 
@@ -443,7 +442,7 @@ public sealed class CorrectionContractTests
             {
                 foreach (string file in phaseFiles)
                 {
-                    File.AppendAllText(file, "// sdk-marker\n");
+                    NativeText.AppendAllText(file, "// sdk-marker\n");
                     afterSdk[file] = File.ReadAllBytes(file);
                 }
 
@@ -465,8 +464,8 @@ public sealed class CorrectionContractTests
             }
 
             // The canonicalization phase was published before the SDK phase: its expression-body rewrite is still on disk.
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Canon00.cs"))).Contains("=>");
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Canon00.cs"))).Contains("// sdk-marker");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Canon00.cs"))).Contains("=>");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Canon00.cs"))).Contains("// sdk-marker");
         }
         finally { DeleteTree(root); }
     }
@@ -481,14 +480,14 @@ public sealed class CorrectionContractTests
         for (int i = 3; i >= 0; i--)
         {
             string file = Path.Combine(root, "Canon" + i.ToString("D2") + ".cs");
-            File.WriteAllText(file, "class Canon" + i + "\n{\n    int A() { return " + i + "; }\n}\n");
+            NativeText.WriteAllText(file, "class Canon" + i + "\n{\n    int A() { return " + i + "; }\n}\n");
             files.Add(file);
         }
 
         for (int i = 7; i >= 0; i--)
         {
             string file = Path.Combine(root, "Long" + i.ToString("D2") + ".cs");
-            File.WriteAllText(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+            NativeText.WriteAllText(file, "class Long" + i + " { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
             files.Add(file);
         }
 
@@ -577,13 +576,13 @@ public sealed class CorrectionContractTests
         try
         {
             string project = Path.Combine(root, "Fixture.csproj"), source = Path.Combine(root, "Probe.cs");
-            File.WriteAllText(source, fixture);
+            NativeText.WriteAllText(source, fixture);
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "fixture input");
             _ = AutoformatPolicy.Initialize(root);
             // Retired severities and an unrelated enabled SDK diagnostic live outside the managed block. IDE0049 is enabled with an explicit
             // preference for predefined language keywords, so `System.Int32` in Scale is an eligible, unselected candidate.
-            File.AppendAllText(Path.Combine(root, ".editorconfig"), "dotnet_diagnostic.IDE0049.severity = warning\ndotnet_style_predefined_type_for_locals_parameters_members = true\ndotnet_diagnostic.IDE0004.severity = warning\ndotnet_diagnostic.IDE0005.severity = warning\n");
+            NativeText.AppendAllText(Path.Combine(root, ".editorconfig"), "dotnet_diagnostic.IDE0049.severity = warning\ndotnet_style_predefined_type_for_locals_parameters_members = true\ndotnet_diagnostic.IDE0004.severity = warning\ndotnet_diagnostic.IDE0005.severity = warning\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-qm", "policy checkpoint");
             using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
@@ -594,7 +593,7 @@ public sealed class CorrectionContractTests
 
             // format: SDK whitespace only. It must leave compact catch clauses and block lambdas alone.
             RewriteResult formatted = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, true, null);
-            string formattedText = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+            string formattedText = NativeText.ReadAllTextLf(source).Replace("\r\n", "\n", StringComparison.Ordinal);
             await Assert.That(formatted.Notices.Count).IsEqualTo(0);
             await Assert.That(formattedText).Contains("catch (Exception) { Work(); }");
             await Assert.That(formattedText).Contains("Action act = () => { Work(); };");
@@ -603,7 +602,7 @@ public sealed class CorrectionContractTests
             // Restore the committed input so normalize starts from exactly the same bytes.
             await GitAsync(root, "checkout", "--", "Probe.cs");
             RewriteResult normalized = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, true, null);
-            string text = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal);
+            string text = NativeText.ReadAllTextLf(source).Replace("\r\n", "\n", StringComparison.Ordinal);
             await Assert.That(normalized.CSharpOutcome.ChangedCount).IsEqualTo(1);
             await Assert.That(text).Contains("private static void Configure(\n        int first,\n        string second,\n        bool third\n    )");
             await Assert.That(text).Contains("catch (Exception)\n        {\n            Work();\n        }");
@@ -687,7 +686,7 @@ public sealed class CorrectionContractTests
         {
             string file = Path.Combine(root, "Long.cs");
             string literal = new string('x', 150);
-            await File.WriteAllTextAsync(file, "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
+            await NativeText.WriteAllTextAsync(file, "class Long { void Run() { Console.WriteLine(\"" + literal + "\"); } }\n");
             var seams = new CSharpSeams((_, _, _, _, _) => (0, string.Empty), null);
 
             RewriteResult result = AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams);
@@ -706,10 +705,10 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
-                workspace => { File.WriteAllText(file, "class Changed { }\n"); return (0, string.Empty); });
+                workspace => { NativeText.WriteAllText(file, "class Changed { }\n"); return (0, string.Empty); });
 
             Exception? error = null;
             try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
@@ -717,7 +716,7 @@ public sealed class CorrectionContractTests
 
             await Assert.That(error).IsNotNull();
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Changed { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(file)).IsEqualTo("class Changed { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -730,13 +729,13 @@ public sealed class CorrectionContractTests
         try
         {
             string editorConfig = Path.Combine(root, ".editorconfig"), file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(editorConfig, "root = true\n");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(editorConfig, "root = true\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
-                _ => { File.WriteAllText(editorConfig, "root = false\n"); return (0, string.Empty); });
+                _ => { NativeText.WriteAllText(editorConfig, "root = false\n"); return (0, string.Empty); });
 
             Exception? error = null;
             try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
@@ -745,7 +744,7 @@ public sealed class CorrectionContractTests
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains(".editorconfig");
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(editorConfig)).IsEqualTo("root = false\n");
+            await Assert.That(NativeText.ReadAllTextLf(editorConfig)).IsEqualTo("root = false\n");
         }
         finally { DeleteTree(root); }
     }
@@ -758,13 +757,13 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs"), other = Path.Combine(root, "Other.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
-            await File.WriteAllTextAsync(other, "class Other { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(other, "class Other { }\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
-                _ => { File.WriteAllText(other, "class OtherChanged { }\n"); return (0, string.Empty); });
+                _ => { NativeText.WriteAllText(other, "class OtherChanged { }\n"); return (0, string.Empty); });
 
             Exception? error = null;
             try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
@@ -772,7 +771,7 @@ public sealed class CorrectionContractTests
 
             await Assert.That(error).IsNotNull();
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(other)).IsEqualTo("class OtherChanged { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(other)).IsEqualTo("class OtherChanged { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -785,10 +784,10 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
-            await File.WriteAllTextAsync(file, "class Sample { int authorized; }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { int authorized; }\n");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => (0, string.Empty));
@@ -808,7 +807,7 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             var events = new List<string>();
             var seams = new CSharpSeams((_, phase, _, _, noRestore) => { events.Add($"phase:{phase}:noRestore={noRestore}"); return (0, string.Empty); },
                 workspace => { events.Add("restore"); return (0, string.Empty); });
@@ -829,7 +828,7 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
                 _ => (1, "restore failed"));
@@ -840,7 +839,7 @@ public sealed class CorrectionContractTests
 
             await Assert.That(error).IsNotNull();
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(file)).IsEqualTo("class Sample { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -853,10 +852,10 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Fixture.cs");
-            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            await NativeText.WriteAllTextAsync(file, "class Fixture {}\n");
             var seams = new CSharpSeams((_, phase, _, _, _) =>
             {
-                if (phase == "sdk-combined") { File.WriteAllText(file, "class StyleMutated { }\n"); return (1, "combined failed"); }
+                if (phase == "sdk-combined") { NativeText.WriteAllText(file, "class StyleMutated { }\n"); return (1, "combined failed"); }
                 return (0, string.Empty);
             }, null);
 
@@ -867,7 +866,7 @@ public sealed class CorrectionContractTests
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("sdk-combined");
             await Assert.That(error.Message).Contains("Fixture.cs");
-            await Assert.That(File.ReadAllText(file)).IsEqualTo("class StyleMutated { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(file)).IsEqualTo("class StyleMutated { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -881,9 +880,9 @@ public sealed class CorrectionContractTests
         {
             string nested = Path.Combine(root, "Second");
             Directory.CreateDirectory(nested);
-            File.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            NativeText.WriteAllText(Path.Combine(nested, "Second.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             string second = Path.Combine(nested, "Second.cs");
-            File.WriteAllText(second, "class Second {}\n");
+            NativeText.WriteAllText(second, "class Second {}\n");
             string first = Path.Combine(root, "Fixture.cs");
             var calls = new List<(string Phase, string[] Files)>();
             var seams = new CSharpSeams((_, phase, files, _, _) => { calls.Add((phase, files)); return (0, string.Empty); }, null);
@@ -907,10 +906,10 @@ public sealed class CorrectionContractTests
         string root = await CreateGitRepositoryAsync();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "Sample.cs"), "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "Sample.cs"), "class Sample { }\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
-            await File.WriteAllTextAsync(Path.Combine(root, ".git", "index"), "corrupt index");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, ".git", "index"), "corrupt index");
 
             Exception? error = null;
             try { AutoformatGit.TrackedChangeFingerprints(ExecutionInvocation.Disabled.Root, root, requiresCheckpoint: true); }
@@ -932,12 +931,12 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Sample.cs");
-            await File.WriteAllTextAsync(file, "class Sample { }\n");
+            await NativeText.WriteAllTextAsync(file, "class Sample { }\n");
             await GitAsync(root, "add", "-A");
             await GitAsync(root, "commit", "-q", "-m", "init");
             int phaseCalls = 0;
             var seams = new CSharpSeams((_, _, _, _, _) => { phaseCalls++; return (0, string.Empty); },
-                _ => { File.WriteAllText(Path.Combine(root, ".git", "index"), "corrupt index"); return (0, string.Empty); });
+                _ => { NativeText.WriteAllText(Path.Combine(root, ".git", "index"), "corrupt index"); return (0, string.Empty); });
 
             Exception? error = null;
             try { AutoformatCoordinator.RunCSharp(root, "normalize", [file], false, ExecutionInvocation.Disabled.Root, false, seams); }
@@ -945,7 +944,7 @@ public sealed class CorrectionContractTests
 
             await Assert.That(error).IsNotNull();
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(file)).IsEqualTo("class Sample { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(file)).IsEqualTo("class Sample { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -960,8 +959,8 @@ public sealed class CorrectionContractTests
         try
         {
             Directory.CreateDirectory(outside);
-            await File.WriteAllTextAsync(Path.Combine(outside, "Escaped.cs"), "class Escaped { }\n");
-            await File.WriteAllTextAsync(Path.Combine(root, "Inside.cs"), "class Inside { }\n");
+            await NativeText.WriteAllTextAsync(Path.Combine(outside, "Escaped.cs"), "class Escaped { }\n");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "Inside.cs"), "class Inside { }\n");
             using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
             {
                 await mklink.WaitForExitAsync();
@@ -992,8 +991,8 @@ public sealed class CorrectionContractTests
         try
         {
             Directory.CreateDirectory(nested);
-            File.WriteAllText(Path.Combine(nested, "Nested.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            File.WriteAllText(Path.Combine(nested, "Probe.cs"), "class Probe { }\n");
+            NativeText.WriteAllText(Path.Combine(nested, "Nested.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            NativeText.WriteAllText(Path.Combine(nested, "Probe.cs"), "class Probe { }\n");
             // The ownership oracle is the root-relative path with two competing projects (root and nested). The process working directory is
             // deliberately not changed: Environment.CurrentDirectory is process-global and would leak into concurrently running child processes.
             string relative = "src/Nested/Probe.cs";
@@ -1014,7 +1013,7 @@ public sealed class CorrectionContractTests
         string root = CreateRepository();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             using var session = new RepositorySession(root, invocation.Root);
 
@@ -1041,7 +1040,7 @@ public sealed class CorrectionContractTests
         {
             Directory.CreateDirectory(outside);
             string outsideFile = Path.Combine(outside, "Escaped.cs");
-            await File.WriteAllTextAsync(outsideFile, "class Escaped { }\n");
+            await NativeText.WriteAllTextAsync(outsideFile, "class Escaped { }\n");
             using (Process mklink = Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", link, outside]) { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!)
             {
                 await mklink.WaitForExitAsync();
@@ -1057,7 +1056,7 @@ public sealed class CorrectionContractTests
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("symbolic link or junction");
             await Assert.That(phaseCalls).IsEqualTo(0);
-            await Assert.That(File.ReadAllText(outsideFile)).IsEqualTo("class Escaped { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(outsideFile)).IsEqualTo("class Escaped { }\n");
         }
         finally
         {
@@ -1074,9 +1073,9 @@ public sealed class CorrectionContractTests
         string root = CreateRepository();
         try
         {
-            File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"Skip.cs\" /></ItemGroup></Project>");
+            NativeText.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><Compile Remove=\"Skip.cs\" /></ItemGroup></Project>");
             string skipped = Path.Combine(root, "Skip.cs");
-            await File.WriteAllTextAsync(skipped, "class Skip { }\n");
+            await NativeText.WriteAllTextAsync(skipped, "class Skip { }\n");
             var phaseFiles = new List<string>();
             var seams = new CSharpSeams((_, _, files, _, _) => { phaseFiles.AddRange(files); return (0, string.Empty); }, null);
 
@@ -1084,7 +1083,7 @@ public sealed class CorrectionContractTests
             catch (ProductException) { }
 
             await Assert.That(phaseFiles.Any(path => Path.GetFileName(path).Equals("Skip.cs", StringComparison.OrdinalIgnoreCase))).IsFalse();
-            await Assert.That(File.ReadAllText(skipped)).IsEqualTo("class Skip { }\n");
+            await Assert.That(NativeText.ReadAllTextLf(skipped)).IsEqualTo("class Skip { }\n");
         }
         finally { DeleteTree(root); }
     }
@@ -1117,7 +1116,7 @@ public sealed class CorrectionContractTests
         try
         {
             string file = Path.Combine(root, "Fixture.cs");
-            await File.WriteAllTextAsync(file, "class Fixture {}\n");
+            await NativeText.WriteAllTextAsync(file, "class Fixture {}\n");
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             var seams = new CSharpSeams((_, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty));
 
@@ -1143,7 +1142,7 @@ public sealed class CorrectionContractTests
         try
         {
             Directory.CreateDirectory(Path.Combine(empty, ".git"));
-            File.WriteAllText(Path.Combine(empty, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+            NativeText.WriteAllText(Path.Combine(empty, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
             ExecutionInvocation zero = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             AutoformatCoordinator.RunCSharp(empty, "normalize", [], false, zero.Root, false, new CSharpSeams((_, _, _, _, _) => (0, string.Empty), _ => (0, string.Empty)));
             ExecutionRecord zeroRecord = zero.Complete(ExecutionOutcome.Complete, 0);
@@ -1170,8 +1169,8 @@ public sealed class CorrectionContractTests
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-sdk-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        File.WriteAllText(Path.Combine(root, ".gitignore"), "obj/\nbin/\n");
+        NativeText.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        NativeText.WriteAllText(Path.Combine(root, ".gitignore"), "obj/\nbin/\n");
         await GitAsync(root, "init", "-q", "-b", "main");
         await GitAsync(root, "config", "user.email", "test@example.invalid");
         await GitAsync(root, "config", "user.name", "Test");
@@ -1196,7 +1195,7 @@ public sealed class CorrectionContractTests
             var stable = new Widget();
             Use(stable);
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("var directory = new DirectoryInfo(path);");
         await Assert.That(result).Contains("Widget stable = new Widget();");
@@ -1217,7 +1216,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(result).Contains("new(\"--yolo-all\")");
         await Assert.That(result).DoesNotContain("new(\n");
@@ -1234,7 +1233,7 @@ public sealed class CorrectionContractTests
                 }
             }
             """;
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
 
         await Assert.That(Lf(result)).Contains("Console.WriteLine(\n");
         await Assert.That(Lf(result)).Contains("        \"first argument with enough words");
@@ -1244,8 +1243,8 @@ public sealed class CorrectionContractTests
     {
         string root = Path.Combine(Path.GetTempPath(), "autoformat-correction-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, ".git"));
-        File.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-        File.WriteAllText(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
+        NativeText.WriteAllText(Path.Combine(root, "Fixture.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
+        NativeText.WriteAllText(Path.Combine(root, "Fixture.cs"), "class Fixture {}\n");
         return root;
     }
 

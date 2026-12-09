@@ -20,7 +20,10 @@ public static class BiomePolicy
 
     private static readonly Lazy<string> canonical = new(LoadCanonical);
 
-    /// <summary>The exact embedded template text that explicit init writes when no root configuration exists (the embedded resource, byte for byte).</summary>
+    /// <summary>
+    /// The embedded template text that explicit init writes when no root configuration exists: the embedded resource with every line break
+    /// converted to the platform-native newline (CRLF on Windows, LF elsewhere). The template's own formatter lineEnding is auto.
+    /// </summary>
     public static string CanonicalText => canonical.Value;
 
     /// <summary>The supported source extensions. Matching is case-insensitive; no other extension is inferred from a language name.</summary>
@@ -190,6 +193,7 @@ public static class BiomePolicy
         using Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("biome.json")
             ?? throw new InvalidOperationException("The canonical Biome policy resource is missing from the Autoformat core assembly.");
         using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
-        return reader.ReadToEnd();
+        // The resource is normalized to LF in source; ordinary generated text uses the platform-native newline.
+        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", Environment.NewLine, StringComparison.Ordinal);
     }
 }

@@ -31,7 +31,7 @@
         "indentStyle": "space",
         "indentWidth": 4,
         "lineWidth": 120,
-        "lineEnding": "lf",
+        "lineEnding": "auto",
         "expand": "always",
         "bracketSpacing": true,
         "attributePosition": "multiline",
@@ -103,7 +103,7 @@
             "enabled": true,
             "indentWidth": 4,
             "lineWidth": 120,
-            "lineEnding": "lf",
+            "lineEnding": "auto",
             "quoteStyle": "double"
         },
         "linter": {

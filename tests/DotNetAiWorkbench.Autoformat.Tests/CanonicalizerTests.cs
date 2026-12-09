@@ -15,11 +15,11 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string sourcePath = Path.Combine(root, "Sample.cs");
-        await File.WriteAllTextAsync(project, """
+        await NativeText.WriteAllTextAsync(project, """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         string fixtureSource = "using System.Collections.Generic;\nclass Sample { int _value; public Sample(int value) { _value = value; } int Value() { return 1; } IReadOnlyList<int> Items() { return new List<int> { 1, 2, 3 }; } void Process(int first, string second, bool third) { }\n // autoformat:retain readability.comments -- keep the annotated member's layout\n void KeepComments() {\n // keep this comment's indentation\n Call();\n CallAgain();\n }\n}";
-        await File.WriteAllTextAsync(sourcePath, fixtureSource);
+        await NativeText.WriteAllTextAsync(sourcePath, fixtureSource);
         _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
@@ -28,7 +28,7 @@ public class CanonicalizerTests
         }
 
         RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
-        string normalized = await File.ReadAllTextAsync(sourcePath);
+        string normalized = await NativeText.ReadAllTextLfAsync(sourcePath);
         await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
         await Assert.That(normalized).Contains("class Sample(int value)");
         await Assert.That(normalized).Contains("IReadOnlyList<int> Items() => [1,");
@@ -39,7 +39,7 @@ public class CanonicalizerTests
         await Assert.That(normalizedLines).Contains("void KeepComments()");
         await Assert.That(normalizedLines).Contains("\n // keep this comment's indentation\n");
         RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [sourcePath], false, ExecutionInvocation.Disabled.Root, false, null);
-        string normalizedSecond = await File.ReadAllTextAsync(sourcePath);
+        string normalizedSecond = await NativeText.ReadAllTextLfAsync(sourcePath);
         await Assert.That(normalizedSecond).IsEqualTo(normalized);
         await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
 
@@ -53,11 +53,11 @@ public class CanonicalizerTests
         Directory.CreateDirectory(Path.Combine(root, ".git"));
         string project = Path.Combine(root, "Fixture.csproj");
         string source = Path.Combine(root, "Flow.cs");
-        await File.WriteAllTextAsync(project, """
+        await NativeText.WriteAllTextAsync(project, """
             <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>
             """);
         const string fixture = "class Sample { static void Run(string[] args) { var count = 0; for (int i = 0; i < args.Length; i++) { if (args[i].Length == 0) { continue; } count++; } if (count > 1) { count--; } } }\n";
-        await File.WriteAllTextAsync(source, fixture);
+        await NativeText.WriteAllTextAsync(source, fixture);
         _ = AutoformatPolicy.Initialize(root);
         using (Process restore = Process.Start(new ProcessStartInfo("dotnet", ["restore", project, "--ignore-failed-sources"]) { WorkingDirectory = root, UseShellExecute = false })!)
         {
@@ -68,14 +68,14 @@ public class CanonicalizerTests
         try
         {
             RewriteResult first = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
-            string canonical = await File.ReadAllTextAsync(source);
+            string canonical = await NativeText.ReadAllTextLfAsync(source);
             RewriteResult second = AutoformatCoordinator.RunCSharp(root, "normalize", [source], false, ExecutionInvocation.Disabled.Root, false, null);
             RewriteResult formatStable = AutoformatCoordinator.RunCSharp(root, "format", [source], false, ExecutionInvocation.Disabled.Root, false, null);
 
             await Assert.That(first.CSharpOutcome.ChangedCount).IsEqualTo(1);
             await Assert.That(second.CSharpOutcome.ChangedCount).IsEqualTo(0);
             await Assert.That(formatStable.CSharpOutcome.ChangedCount).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(source)).IsEqualTo(canonical);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(source)).IsEqualTo(canonical);
         }
         finally
         {
@@ -406,8 +406,8 @@ public class CanonicalizerTests
     public async Task FormatsTheWholeParameterListVerticallyAndConverges()
     {
         const string source = "class Sample {\n    public void Process(Customer customer, ProcessingOptions options, CancellationToken cancellationToken) { }\n}";
-        string first = CSharpCanonicalizer.Normalize(source, null, out _);
-        string second = CSharpCanonicalizer.Normalize(first, null, out _);
+        string first = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
+        string second = Lf(CSharpCanonicalizer.Normalize(first, null, out _));
         await Assert.That(first).Contains("Process(\n        Customer customer,\n        ProcessingOptions options,\n        CancellationToken cancellationToken\n    )");
         await Assert.That(second).IsEqualTo(first);
     }
@@ -455,8 +455,8 @@ public class CanonicalizerTests
     public async Task ResolvesRetainsFromOwningConstructAcrossModernizationAndLayoutRules()
     {
         const string source = "class Sample {\n// autoformat:retain modernization.collection-expression -- keep chosen list construction\nIReadOnlyList<int> Values = new List<int> { 1, 2, 3 };\n// autoformat:retain readability.parameters -- preserve compact declaration\nvoid Keep(int one, int two, int three) { }\nvoid Wrap(int one, int two, int three) { }\nvoid Run() { int answer = 1;\n// autoformat:retain readability.visual-block -- keep adjacent statements\nif (answer > 0) { answer++; }\n// autoformat:retain modernization.inline-declaration -- retain explicit local\nint result;\nTry(out result);\n} }";
-        string first = CSharpCanonicalizer.Normalize(source, null, out _);
-        string second = CSharpCanonicalizer.Normalize(first, null, out _);
+        string first = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
+        string second = Lf(CSharpCanonicalizer.Normalize(first, null, out _));
         await Assert.That(first).Contains("Values = new List<int> { 1, 2, 3 }");
         await Assert.That(first).Contains("Keep(int one, int two, int three)");
         await Assert.That(first).Contains("Wrap(\n");
@@ -470,7 +470,7 @@ public class CanonicalizerTests
     {
         string longArgument = new string('x', 130);
         string source = "class Sample {\nvoid Run() {\n// autoformat:retain readability.long-line -- keep this diagnostic invocation intact\nCall(\"" + longArgument + "\");\n}\n// autoformat:retain readability.comments -- preserve authored spacing\nvoid Keep() {\n\n\nCall();\nCallAgain();\n}\n}";
-        string result = CSharpCanonicalizer.Normalize(source, null, out _);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out _));
         await Assert.That(result).Contains("Call(\"" + longArgument + "\")");
         await Assert.That(result).Contains("void Keep() {\n\n\nCall();");
         await Assert.That(result).Contains("Call();");
@@ -563,7 +563,7 @@ public class CanonicalizerTests
     public async Task ReportsMalformedRetainAndKeepsCommentsWhileWrappingParameters()
     {
         string source = "class Sample { // keep explanatory comment\nvoid Call(int first, int second, int third) { Work(first, second, third); } }";
-        string result = CSharpCanonicalizer.Normalize(source, null, out IReadOnlyList<string> notices);
+        string result = Lf(CSharpCanonicalizer.Normalize(source, null, out IReadOnlyList<string> notices));
         await Assert.That(result).Contains("// keep explanatory comment");
         await Assert.That(result).Contains("int first,\n");
         await Assert.That(notices.Count).IsEqualTo(0);
@@ -611,6 +611,9 @@ public class CanonicalizerTests
         await Assert.That(CSharpCanonicalizer.RemainingLongLineNotice(quiet)).IsNull();
     }
 
+    /// <summary>Layout output read with LF line breaks, so content assertions compare semantics; the native bytes are asserted separately.</summary>
+    private static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+
     [Test]
     public async Task CrlfInputIsCanonicalizedToTheSameLayoutAndKeepsItsLineEndings()
     {
@@ -621,8 +624,9 @@ public class CanonicalizerTests
         string fromCrlf = CSharpCanonicalizer.Normalize(crlf, null, out _);
 
         // The same canonical layout for either input; CRLF input keeps CRLF endings and LF input keeps none.
-        await Assert.That(fromCrlf).IsEqualTo(fromLf.Replace("\n", "\r\n", StringComparison.Ordinal));
-        await Assert.That(fromLf.Contains('\r')).IsFalse();
+        await Assert.That(Lf(fromCrlf)).IsEqualTo(Lf(fromLf));
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(Lf(fromCrlf)));
+        await Assert.That(fromLf).IsEqualTo(NativeText.Convert(Lf(fromLf)));
     }
 
     [Test]
@@ -634,8 +638,8 @@ public class CanonicalizerTests
         string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
         string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
 
-        await Assert.That(fromLf).IsEqualTo(expected);
-        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await Assert.That(Lf(fromLf)).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(expected));
     }
 
     [Test]
@@ -647,7 +651,7 @@ public class CanonicalizerTests
         string fromLf = CSharpCanonicalizer.Normalize(lf, null, out _);
         string fromCrlf = CSharpCanonicalizer.Normalize(lf.Replace("\n", "\r\n", StringComparison.Ordinal), null, out _);
 
-        await Assert.That(fromLf).IsEqualTo(expected);
-        await Assert.That(fromCrlf).IsEqualTo(expected.Replace("\n", "\r\n", StringComparison.Ordinal));
+        await Assert.That(Lf(fromLf)).IsEqualTo(expected);
+        await Assert.That(fromCrlf).IsEqualTo(NativeText.Convert(expected));
     }
 }

@@ -20,14 +20,14 @@ public sealed class AutoformatLifecycleTests
         try
         {
             AddBiomeSources(root, "app.ts");
-            string original = await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"));
+            string original = await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"));
             string seenByBiome = "";
             var calls = new List<string[]>();
             var sdk = new List<string>();
             var native = FakeNative(root, calls);
             (int, string) Runner(string exe, IReadOnlyList<string> args)
             {
-                seenByBiome = File.ReadAllText(Path.Combine(root, "Modern.cs"));
+                seenByBiome = NativeText.ReadAllTextLf(Path.Combine(root, "Modern.cs"));
                 return native(exe, args);
             }
 
@@ -106,7 +106,7 @@ public sealed class AutoformatLifecycleTests
         {
             // Orphan.cs is beneath the folder but no project compiles it, so it is discovered and then excluded from every owner.
             Directory.CreateDirectory(Path.Combine(root, "loose"));
-            File.WriteAllText(Path.Combine(root, "loose", "Orphan.cs"), "class Orphan\n{\n    public int[] Values() { return new int[] { 9 }; }\n}\n");
+            NativeText.WriteAllText(Path.Combine(root, "loose", "Orphan.cs"), "class Orphan\n{\n    public int[] Values() { return new int[] { 9 }; }\n}\n");
             AddBiomeSources(root, "loose/a.ts");
             var calls = new List<string[]>();
             var sdk = new List<string>();
@@ -114,7 +114,7 @@ public sealed class AutoformatLifecycleTests
 
             await Assert.That(string.Join("|", result.ExecutedPhases)).IsEqualTo("biome-check");
             await Assert.That(sdk.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "loose", "Orphan.cs"))).Contains("new int[] { 9 }");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "loose", "Orphan.cs"))).Contains("new int[] { 9 }");
         }
         finally { DeleteTree(root); }
     }
@@ -128,7 +128,7 @@ public sealed class AutoformatLifecycleTests
             AddBiomeSources(root, "app.ts");
             var calls = new List<string[]>();
             var sdk = new List<string>();
-            var csharp = new CSharpSeams((_, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); return (0, string.Empty); }, _ => (0, string.Empty));
+            var csharp = new CSharpSeams((_, _, _, _, _) => { NativeText.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); return (0, string.Empty); }, _ => (0, string.Empty));
 
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
 
@@ -137,7 +137,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(error.Message).Contains("app.ts");
             await Assert.That(calls.Count).IsEqualTo(0);
             // Partial output stays inspectable: the tampered bytes are not reset.
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("tampered\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "app.ts"))).IsEqualTo("tampered\n");
         }
         finally { DeleteTree(root); }
     }
@@ -150,7 +150,7 @@ public sealed class AutoformatLifecycleTests
         {
             AddBiomeSources(root, "app.ts");
             var calls = new List<string[]>();
-            var csharp = new CSharpSeams((_, _, _, _, _) => { File.WriteAllText(Path.Combine(root, "notes.txt"), "changed\n"); return (0, string.Empty); }, _ => (0, string.Empty));
+            var csharp = new CSharpSeams((_, _, _, _, _) => { NativeText.WriteAllText(Path.Combine(root, "notes.txt"), "changed\n"); return (0, string.Empty); }, _ => (0, string.Empty));
 
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
 
@@ -171,7 +171,7 @@ public sealed class AutoformatLifecycleTests
             var sdk = new List<string>();
             (int, string) Rogue(string exe, IReadOnlyList<string> args)
             {
-                File.WriteAllText(Path.Combine(root, "Modern.cs"), "class Rogue {}\n");
+                NativeText.WriteAllText(Path.Combine(root, "Modern.cs"), "class Rogue {}\n");
                 return (0, "Checked 1 file in 1ms. Fixed 1 file.");
             }
 
@@ -180,7 +180,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("Biome changed the C# source 'Modern.cs'");
             // The C# output is retained and inspectable after the failure.
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo("class Rogue {}\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo("class Rogue {}\n");
         }
         finally { DeleteTree(root); }
     }
@@ -194,7 +194,7 @@ public sealed class AutoformatLifecycleTests
             AddBiomeSources(root, "app.ts");
             var calls = new List<string[]>();
             var sdk = new List<string>();
-            var csharp = RecordingSdk(sdk, _ => { File.WriteAllText(Path.Combine(root, "app.ts"), "restored\n"); return (0, string.Empty); });
+            var csharp = RecordingSdk(sdk, _ => { NativeText.WriteAllText(Path.Combine(root, "app.ts"), "restored\n"); return (0, string.Empty); });
 
             ProductException? error = Capture(() => AutoformatCoordinator.Run(root, "normalize", ["Modern.cs", "app.ts"], noRestore: false, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)), csharp));
 
@@ -213,7 +213,7 @@ public sealed class AutoformatLifecycleTests
         try
         {
             AddBiomeSources(root, "app.ts");
-            string original = await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"));
+            string original = await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"));
             var restoreCalls = new List<string>();
             var sdk = new List<string>();
             var biome = new BiomeSeams(_ => throw new ProductException("native package missing"), (_, _) => (0, string.Empty));
@@ -225,7 +225,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(error!.Message).Contains("native package missing");
             await Assert.That(restoreCalls.Count).IsEqualTo(0);
             await Assert.That(sdk.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
         }
         finally { DeleteTree(root); }
     }
@@ -237,7 +237,7 @@ public sealed class AutoformatLifecycleTests
         try
         {
             AddBiomeSources(root, "app.ts");
-            string original = await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"));
+            string original = await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"));
             var sdk = new List<string>();
             var restoreCalls = new List<string>();
             var calls = new List<string[]>();
@@ -250,7 +250,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(sdk.Count).IsEqualTo(0);
             await Assert.That(restoreCalls.Count).IsEqualTo(0);
             await Assert.That(calls.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
         }
         finally { DeleteTree(root); }
     }
@@ -279,8 +279,8 @@ public sealed class AutoformatLifecycleTests
         try
         {
             AddBiomeSources(root, "app.ts");
-            File.WriteAllText(Path.Combine(root, "notes.txt"), "uncommitted\n");
-            string original = await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"));
+            NativeText.WriteAllText(Path.Combine(root, "notes.txt"), "uncommitted\n");
+            string original = await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"));
             var calls = new List<string[]>();
             var sdk = new List<string>();
 
@@ -290,7 +290,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(error!.Message).Contains("clean Git worktree");
             await Assert.That(calls.Count).IsEqualTo(0);
             await Assert.That(sdk.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"))).IsEqualTo(original);
         }
         finally { DeleteTree(root); }
     }
@@ -308,7 +308,7 @@ public sealed class AutoformatLifecycleTests
             AddBiomeSources(root, "web/linked/x.ts", "app.ts");
             const string original = "let value = 1;\n";
             Directory.CreateDirectory(Path.Combine(outside, "linked"));
-            File.WriteAllText(Path.Combine(outside, "linked", "x.ts"), original);
+            NativeText.WriteAllText(Path.Combine(outside, "linked", "x.ts"), original);
             Directory.Delete(Path.Combine(root, "web", "linked"), true);
             Process.Start(new ProcessStartInfo("cmd", ["/c", "mklink", "/J", junction, Path.Combine(outside, "linked")]) { WorkingDirectory = root, UseShellExecute = false })!.WaitForExit();
             if (!Directory.Exists(junction)) { Skip.Test("Windows did not create a junction for this run."); }
@@ -322,7 +322,7 @@ public sealed class AutoformatLifecycleTests
             RewriteResult implicitResult = AutoformatCoordinator.Run(root, "normalize", [], noRestore: true, ExecutionInvocation.Disabled.Root, Seams(FakeNative(root, calls)));
             await Assert.That(string.Join("|", implicitResult.Notices)).Contains("Skipped Biome source below a symbolic link or junction: web/linked/x.ts");
             await Assert.That(implicitResult.ChangedPaths.Contains("web/linked/x.ts")).IsFalse();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(outside, "linked", "x.ts"))).IsEqualTo(original);
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(outside, "linked", "x.ts"))).IsEqualTo(original);
         }
         finally
         {
@@ -414,7 +414,7 @@ public sealed class AutoformatLifecycleTests
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "node_modules", "pkg"));
-            File.WriteAllText(Path.Combine(root, "node_modules", "pkg", "Dep.cs"), "class Dep {}\n");
+            NativeText.WriteAllText(Path.Combine(root, "node_modules", "pkg", "Dep.cs"), "class Dep {}\n");
             ExecutionInvocation invocation = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             using var session = new RepositorySession(root, invocation.Root);
             await Assert.That(session.ResolveTargets([]).Any(path => path.Contains("node_modules", StringComparison.Ordinal))).IsFalse();
@@ -436,9 +436,9 @@ public sealed class AutoformatLifecycleTests
         {
             Directory.CreateDirectory(Path.Combine(root, "src", "Backend"));
             Directory.CreateDirectory(Path.Combine(root, "src", "Backend2"));
-            File.WriteAllText(Path.Combine(root, "src", "Program.cs"), "class Program {}\n");
-            File.WriteAllText(Path.Combine(root, "src", "Backend", "A.cs"), "class A {}\n");
-            File.WriteAllText(Path.Combine(root, "src", "Backend2", "B.cs"), "class B {}\n");
+            NativeText.WriteAllText(Path.Combine(root, "src", "Program.cs"), "class Program {}\n");
+            NativeText.WriteAllText(Path.Combine(root, "src", "Backend", "A.cs"), "class A {}\n");
+            NativeText.WriteAllText(Path.Combine(root, "src", "Backend2", "B.cs"), "class B {}\n");
 
             ExecutionInvocation alone = ExecutionInvocation.Begin("autoformat", "normalize", "test", null, null, ResourceProbe.Unavailable);
             using var single = new RepositorySession(root, alone.Root);
@@ -492,7 +492,7 @@ public sealed class AutoformatLifecycleTests
         string root = CreateRepository(adopt: false);
         try
         {
-            File.WriteAllText(Path.Combine(root, "Modern.cs"), "class Modern { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
+            NativeText.WriteAllText(Path.Combine(root, "Modern.cs"), "class Modern { static void Run(string[] args) { var count = 0; if (count > 1) { count--; } } }\n");
             CommitAll(root, "sample");
             var sdk = new List<string>();
 
@@ -500,7 +500,7 @@ public sealed class AutoformatLifecycleTests
 
             await Assert.That(result.CSharpOutcome.TargetCount).IsEqualTo(1);
             await Assert.That(result.ChangedPaths.Any(path => path.Equals("modern.cs", StringComparison.OrdinalIgnoreCase))).IsTrue();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "Modern.cs"))).Contains("int count = 0;");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "Modern.cs"))).Contains("int count = 0;");
         }
         finally { DeleteTree(root); }
     }
@@ -518,7 +518,7 @@ public sealed class AutoformatLifecycleTests
             var calls = new List<string[]>();
             var seams = new CSharpSeams((_, phase, _, _, _) =>
             {
-                if (phase == "sdk-combined") { File.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); }
+                if (phase == "sdk-combined") { NativeText.WriteAllText(Path.Combine(root, "app.ts"), "tampered\n"); }
                 return (0, string.Empty);
             }, null);
 
@@ -527,7 +527,7 @@ public sealed class AutoformatLifecycleTests
             await Assert.That(error).IsNotNull();
             await Assert.That(error!.Message).Contains("C# formatting changed pending Biome source file 'app.ts'");
             await Assert.That(calls.Count).IsEqualTo(0);
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "app.ts"))).IsEqualTo("tampered\n");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "app.ts"))).IsEqualTo("tampered\n");
         }
         finally { DeleteTree(root); }
     }

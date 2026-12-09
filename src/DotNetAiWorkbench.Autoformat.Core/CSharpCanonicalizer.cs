@@ -58,7 +58,7 @@ internal static class CSharpCanonicalizer
     internal static string ApplyReadabilityLayout(string source, CSharpParseOptions? parseOptions, out IReadOnlyList<string> notices)
     {
         parseOptions ??= new CSharpParseOptions(LanguageVersion.Default);
-        string newline = source.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        string newline = Environment.NewLine;
         // Long-line reporting is produced once per file from the final output (RemainingLongLineNotice), not per phase.
         notices = [];
         return LayoutRoot(CSharpSyntaxTree.ParseText(source, parseOptions).GetRoot(), newline);
@@ -74,7 +74,17 @@ internal static class CSharpCanonicalizer
     internal static SyntaxNode LayoutTree(SyntaxNode root, string newline)
     {
         SyntaxNode rewritten = new BlankLineRewriter().Visit(root)!;
-        return CSharpLayoutEngine.Apply(rewritten, newline);
+        return NormalizeLineBreaks(CSharpLayoutEngine.Apply(rewritten, newline), newline);
+    }
+
+    /// <summary>
+    /// Replaces each line-break trivia with the platform newline. Only trivia changes: token text, including a verbatim or raw literal that spans
+    /// lines, is kept byte for byte, so semantic literal content is never rewritten.
+    /// </summary>
+    private static SyntaxNode NormalizeLineBreaks(SyntaxNode root, string newline)
+    {
+        List<SyntaxTrivia> breaks = root.DescendantTrivia().Where(trivia => trivia.IsKind(SyntaxKind.EndOfLineTrivia) && trivia.ToFullString() != newline).ToList();
+        return breaks.Count == 0 ? root : root.ReplaceTrivia(breaks, (_, _) => SyntaxFactory.EndOfLine(newline));
     }
 
     /// <summary>Reports the overlong-line count of a file's final text, or null when none remain.</summary>

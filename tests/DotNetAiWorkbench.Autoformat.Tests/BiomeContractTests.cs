@@ -20,7 +20,7 @@ public sealed class BiomeContractTests
         string root = CreateRoot();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.jsonc"), "{ not even json");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "biome.jsonc"), "{ not even json");
             await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Adopted);
         }
         finally { DeleteTree(root); }
@@ -32,14 +32,14 @@ public sealed class BiomeContractTests
         string root = CreateRoot();
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), "{}");
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.jsonc"), "{}");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "biome.json"), "{}");
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "biome.jsonc"), "{}");
             await Assert.That(BiomePolicy.Classify(root)).IsEqualTo(BiomePolicy.AdoptionState.Conflict);
             Exception? error = null;
             try { BiomePolicy.InitializeWithOutcome(root); }
             catch (Exception caught) { error = caught; }
             await Assert.That(error).IsNotNull();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo("{}");
+            await Assert.That(await NativeText.ReadAllTextLfAsync(Path.Combine(root, "biome.json"))).IsEqualTo("{}");
         }
         finally { DeleteTree(root); }
     }
@@ -51,11 +51,12 @@ public sealed class BiomeContractTests
         try
         {
             const string custom = "{\n  \"linter\": { \"enabled\": false }\n}\r\n";
-            await File.WriteAllTextAsync(Path.Combine(root, "biome.json"), custom);
+            await NativeText.WriteAllTextAsync(Path.Combine(root, "biome.json"), custom);
             BiomePolicy.BiomeInitOutcome outcome = BiomePolicy.InitializeWithOutcome(root);
             await Assert.That(outcome.State).IsEqualTo(BiomePolicy.BiomeInitState.Ready);
             await Assert.That(outcome.Changed).IsFalse();
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(custom);
+            // Byte preservation: the existing file's raw bytes are unchanged (the fixture wrote them with native line endings).
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, "biome.json"))).IsEqualTo(NativeText.Convert(custom));
             await Assert.That(File.Exists(Path.Combine(root, ".editorconfig"))).IsFalse();
         }
         finally { DeleteTree(root); }
