@@ -395,3 +395,13 @@ Platform-native ordinary text generation, Git LF storage, native Autoformat seed
 
 Primary milestone: `docs/milestones/M0050-platform-native-line-endings.md`.
 Planner-seeded ledger: `.execution/M0050-platform-native-line-endings.md`.
+
+## M0051 — AgentTrace analytical reporting and SQL querying
+**State:** CORRECTIONS REQUIRED — A1 common SQLite query engine and focused reporting corrections (2026-12-09; PR #79)
+**Mode:** AI-executed; ordinary independent PR review
+
+Compact predefined reports and composable filters, provider-independent transient SQLite analytical model shared by built-in reports and ad hoc SQL, existing recording and export preserved. No persistent analytics, security framework or deployment.
+
+Primary milestone: `docs/milestones/M0051-agenttrace-analytical-reporting.md`.
+Planner-seeded ledger: `.execution/M0051-agenttrace-analytical-reporting.md`.
+Amendment A1: `docs/milestones/M0051-agenttrace-analytical-reporting-A1.md`.

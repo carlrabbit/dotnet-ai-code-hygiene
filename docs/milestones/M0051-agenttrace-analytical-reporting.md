@@ -1,9 +1,11 @@
 # Milestone — AgentTrace analytical reporting and SQL querying
 
 **ID:** M0051-agenttrace-analytical-reporting
-**State:** ready
+**State:** implementing — A1 correction ready (2026-12-09)
 **Type:** feature
 **Planning baseline:** main `ada0460c7057c4d2da5f0d4dc669212a870f81e4`; pinned Guide 1.3.0, base + cli-tool; Windows 11 executor.
+
+**Effective amendment:** [A1 — Common SQLite analytical execution and focused corrections](M0051-agenttrace-analytical-reporting-A1.md). A1 supersedes the optional SQL-report architecture wording and Autoformat completion operation; read it with this milestone.
 
 ## Implementation responsibility
 
@@ -71,6 +73,7 @@ In scope: report redesign, session/time/activity selection, transient analytical
 - **AC-06:** Ad hoc SQL, SQL file execution and schema discovery.
 - **AC-07:** Common output formats, CLI help, output and metrics integration.
 - **DOC-01:** Reconcile README, embedded skill and directly affected architecture/engineering documentation.
+- **AC-08 (A1):** Every predefined report executes its analytical relational query on the same invocation-local SQLite model as ad hoc SQL; no parallel custom LINQ report query engine remains.
 
 The detailed observable semantics and boundaries above define these outcomes, not optional stretch features. Concrete architecture is a recommendation where not an actual product constraint; improvements consistent with the accepted behavior are welcome.
 
