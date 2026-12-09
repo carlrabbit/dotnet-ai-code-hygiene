@@ -1,6 +1,6 @@
 ---
 name: dotnet-agenttrace
-description: Record agent session events with the agenttrace CLI, a local append-only log that never runs the commands it records. Use when a task needs a local trace of exact command text, outcomes, operations or lifecycle notes. Native Claude Code and Codex hooks record shell and tool activity automatically when installed; manual recording covers every other runtime.
+description: Record and analyze agent session events with the agenttrace CLI, a local append-only log that never runs the commands it records. Use for command and operation timing, failures, activity coverage, session comparisons, filtered reports or custom SQLite queries, as well as recording outcomes and lifecycle notes. Native Claude Code and Codex hooks record shell and tool activity automatically when installed; manual recording covers every other runtime.
 ---
 
 # agenttrace
@@ -49,11 +49,29 @@ Hook recording is fingerprint-only with the sensitivity flag by default. It stor
 Before final reporting, inspect the available report for the actual session in either mode. In hook-first mode no session key was supplied: find the recorded native session with `agenttrace sessions` in the adopted repository and use it only if you can identify it as your own from the recorded activity. If concurrent sessions make your own session uncertain, use `agenttrace report --all` and disclose the uncertainty rather than choosing an arbitrary session. Do not assume the milestone ID is the recorded session. Disclose meaningful gaps; do not reconstruct missing events or manufacture a runtime stop. Continue authorized work if tracing fails.
 
 - `agenttrace sessions [--format text|json]` lists the session keys in the store.
-- `agenttrace report [summary|commands|operations|timeline|failures|sessions|gaps|raw] --session <key> [--format text|markdown|json|csv] [--out <file>]` renders an analytical report. Without a selection it uses the most recently active session; `--last`, `--all`, `--today`, `--since`, `--until`, `--actor`, `--detailed` and the other selection options are listed by `agenttrace report --help`. Reports state which sources (claude, codex, manual) the selected records and executions come from, and which activity is agent-reported. Every report is a SQL query over the same transient database that `sql` uses. In `sessions` and `actors`, `events` counts the records that pass the `--command`, `--kind` and `--status` listing predicates, while `context_events` counts the records in the session, time, actor and source scope. `--min-duration` applies only to executions, so `command_pairs`, `operation_pairs`, `failures` and `anomalies` honor it while the record counts do not. Coverage follows the contextual scope only.
-- `agenttrace sql "<SQL>"`, `agenttrace sql --file <file.sql>` or `agenttrace sql --schema` runs SQLite SQL over a transient copy of the events. The store is never changed, and `--schema` lists the tables and columns you can query.
+- `agenttrace report [summary|commands|operations|timeline|failures|sessions|gaps|raw] [--session <key>] [--format text|markdown|json|csv] [--out <file>]` renders an analytical report. Without a selection it uses the most recently active session; `--last`, `--all`, `--today`, `--since`, `--until`, `--actor`, `--detailed` and the other selection options are listed by `agenttrace report --help`. Reports state which sources (claude, codex, manual) the selected records and executions come from, and which activity is agent-reported. Every report is a SQL query over the same transient database that `sql` uses. In `sessions` and `actors`, `events` counts the records that pass the `--command`, `--kind` and `--status` listing predicates, while `context_events` counts the records in the session, time, actor and source scope. `--min-duration` applies only to executions, so `command_pairs`, `operation_pairs`, `failures` and `anomalies` honor it while the record counts do not. Coverage follows the contextual scope only.
+- `agenttrace sql "<SQL>"`, `agenttrace sql --file <file.sql>` or `agenttrace sql --schema` runs SQLite SQL over a transient copy of the events. AgentTrace does not attach or write back to the persistent store. This is trusted local SQL, not a sandbox: explicit SQLite operations such as `ATTACH` may access external files. `--schema` lists queryable tables, columns, meanings and types even on an empty store.
 - `agenttrace export --session <key> [--format json|jsonl] [--out <file>]` exports raw events (JSON includes derived pairs). Hook events carry `source`; absent source means manual.
 
 Durations are differences between separate UTC timestamps. Manual durations include the gap between your start and end calls; hook-observed durations are differences between hook callback timestamps. Neither is an exact process runtime. Reports show observed windows and unattributed gaps. A gap does not prove that no work happened, and it can come from missing hooks, untrusted hooks, or unwrapped commands.
+
+## Analytical workflow
+
+Start with `agenttrace report --help` for report-specific valid options and `agenttrace sql --help` for SQL invocation. The default report is the most recently active session; an explicit time window without a session selector searches all sessions. For attribution-sensitive work, identify your actual session with `agenttrace sessions --format json` and use `--session` instead of assuming that the latest session is yours.
+
+Examples (use the actual session key when necessary):
+
+```powershell
+agenttrace report
+agenttrace report commands --today --top 10 --format json
+agenttrace report failures --last 3 --format json
+agenttrace report operations --since 7d
+agenttrace report timeline --session PR-45
+agenttrace sql --schema --format json
+agenttrace sql "SELECT source, COUNT(*) AS executions, SUM(duration_ms) AS total_ms FROM commands WHERE pairing_status = 'matched' GROUP BY source" --format json
+```
+
+Prefer predefined reports for common questions: summary for overview, commands/operations for rankings, sessions for comparison, failures for failures and pairing anomalies, timeline for correlated executions, gaps for unattributed intervals and raw for recorded endpoints. Use JSON for structured analysis (named sections with columns and rows); CSV is useful for tabular export, with named sections when necessary. Use custom SQL for cross-session grouping, joins and questions not answered by predefined reports. SQL sees the entire configured store; add your own WHERE predicates. `contains_text(text, pattern)` provides Unicode-aware case-insensitive substring matching on captured text, not fingerprints. In session reports `sources` counts records and `execution_sources` names the contextual execution sources, including overlapping executions with no endpoint inside the time window. A duration threshold changes execution counts only; unknown durations remain unknown. Do not equate summed execution durations with coverage or infer model thinking time from gaps.
 
 ## Storage
 

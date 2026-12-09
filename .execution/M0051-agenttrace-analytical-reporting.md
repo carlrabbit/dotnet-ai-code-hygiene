@@ -47,3 +47,7 @@ Combined actor/source scope is covered by `ActorAndSourceFilteringBoundsObserved
 - Independent PR review and `eng/agentskills/validate.ps1` have not been run.
 - Live field use of native hooks was not part of this milestone's gate.
 - Autoformat is waived for M0051 by A1; the historical Razor probe `docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor` was not modified and its formatter blocker was not investigated.
+
+## Planner follow-up — agent-facing discovery (2026-12-09)
+
+C1 source review accepted at `2133008e935de661dcfbb358b441c1a92455cc4a`; implementer reported 57/57 passing, including 12 focused cases. Owner authorized direct improvements to README, embedded AgentTrace skill and CLI help. Help now derives report-specific option applicability from the existing ReportPlanner validation matrix; no change to accepted options or report execution. Documentation explains agent discovery, JSON output, SQL schema, full-store scope, trusted local SQL external-file access and representative queries. This follow-up has been source-reviewed only; built CLI help/embedded skill output have not been independently executed on the Windows executor. AC-07 and DOC-01 retain prior evidence for unaffected behavior; the new help text needs a focused build and smoke check before final acceptance.

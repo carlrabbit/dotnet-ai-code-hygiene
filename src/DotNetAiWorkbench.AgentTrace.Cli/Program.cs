@@ -106,7 +106,7 @@ sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
 Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
-var reportCommand = new Command("report", "Analytical report over selected sessions: summary (default), commands, operations, timeline, failures, sessions, gaps or raw. Each report accepts only the selection options listed in its help text.");
+var reportCommand = new Command("report", "Analytical report over selected sessions: summary (default), commands, operations, timeline, failures, sessions, gaps or raw. Default: most recently active session; a time window without an explicit session selector searches all sessions. Use --format json for structured analysis." + Environment.NewLine + ReportPlanner.DescribeOptions());
 {
     var reportName = new Argument<string?>("report") { Arity = ArgumentArity.ZeroOrOne, Description = "summary (default), commands, operations, timeline, failures, sessions, gaps or raw." };
     var repo = Repo();
@@ -122,7 +122,7 @@ var reportCommand = new Command("report", "Analytical report over selected sessi
     var command = Optional("--command", "Case-insensitive substring of captured command text. Fingerprint-only and sensitive commands never match.");
     var kind = Optional("--kind", "Exact operation kind, such as external, mcp or file-read.");
     var status = Optional("--status", "Exact effective status: the recorded status, or reported success or reported failure from the exit code when no status was recorded.");
-    var minDuration = Optional("--min-duration", "Known matched duration threshold, such as 10s or 500ms. Unmatched and invalid-clock rows never satisfy it.");
+    var minDuration = Optional("--min-duration", "Known matched execution duration threshold, such as 10s or 500ms. Unmatched and invalid-clock rows never satisfy it. Does not filter raw event counts or contextual coverage.");
     var top = Optional("--top", "Positive limit on ranked rows. Applies to summary, commands and operations; the timeline is never truncated.");
     var detailed = new Option<bool>("--detailed") { Description = "Summary only: add the timeline, repeated identities, anomalies and gaps." };
     var format = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text, markdown, json or csv." };
@@ -162,7 +162,7 @@ var reportCommand = new Command("report", "Analytical report over selected sessi
     root.Subcommands.Add(reportCommand);
 }
 
-var sqlCommand = new Command("sql", "Run native SQLite SQL over a transient in-memory copy of every configured event. Use one SQL argument, --file, or --schema. The store is never attached or changed.");
+var sqlCommand = new Command("sql", "Run native SQLite SQL over a transient in-memory copy of every configured event. Use one SQL argument, --file, or --schema. Discover tables with --schema --format json. SQL sees all sessions; add your own predicates. AgentTrace does not attach or write back to the persistent store. Trusted SQL is not sandboxed and explicit SQLite operations may access external files. contains_text(text, pattern) performs Unicode-aware case-insensitive substring matching.");
 {
     var query = new Argument<string?>("sql") { Arity = ArgumentArity.ZeroOrOne, Description = "SQL text to execute (quote it). One or more statements." };
     var file = Optional("--file", "SQL file to execute, resolved from the working directory.");

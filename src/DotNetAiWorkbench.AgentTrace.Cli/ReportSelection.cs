@@ -109,6 +109,24 @@ internal static class ReportPlanner
         ["raw"] = [.. SessionSet, .. TimeSet, .. Shared, CommandOpt, KindOpt, StatusOpt],
     };
 
+    /// <summary>Report-specific help derived from the same option matrix used for validation.</summary>
+    public static string DescribeOptions()
+    {
+        string[] shared = [.. SessionSet, .. TimeSet, .. Shared, .. Common];
+        var lines = new List<string>
+        {
+            "All reports accept: " + string.Join(", ", shared) + ".",
+            "Additional options by report:"
+        };
+        foreach (string report in ReportNames)
+        {
+            string[] additional = Accepted[report].Except(shared, StringComparer.Ordinal).ToArray();
+            lines.Add($"  {report}: {(additional.Length == 0 ? "none" : string.Join(", ", additional))}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
     public static ReportSelection Plan(ReportRequest request, DateTimeOffset now, TimeZoneInfo zone)
     {
         string report = request.Report ?? Summary;
