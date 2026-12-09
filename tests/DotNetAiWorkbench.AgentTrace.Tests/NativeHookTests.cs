@@ -314,8 +314,7 @@ public sealed class NativeHookTests
 
         ProcessResult report = await fx.Cli(repo, "report", "--session", session, "--repo", repo);
         await Assert.That(report.ExitCode).IsEqualTo(0);
-        await Assert.That(report.Stdout.Contains("Event sources: claude=2; manual=2", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(report.Stdout.Contains("hook-observed claude", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(report.Stdout.Contains("claude=2;manual=2", StringComparison.Ordinal)).IsTrue();
         await Assert.That(report.Stdout.Contains("Manual command activity and outcomes are agent-reported", StringComparison.Ordinal)).IsTrue();
     }
 
@@ -568,30 +567,27 @@ public sealed class NativeHookTests
 
         ProcessResult report = await fx.Cli(repo, "report", "--session", session, "--repo", repo);
         await Assert.That(report.ExitCode).IsEqualTo(0);
-        string[] lines = report.Stdout.Split('\n');
+        await Assert.That(report.Stdout.Contains("claude=4;manual=3", StringComparison.Ordinal)).IsTrue();
 
-        string[] unmatchedStarts = lines.Where(line => line.StartsWith("- unmatched start:", StringComparison.Ordinal)).ToArray();
-        await Assert.That(unmatchedStarts.Length).IsEqualTo(2);
-        await Assert.That(unmatchedStarts.Single(line => line.Contains("hook-only-step", StringComparison.Ordinal)).Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(unmatchedStarts.Single(line => line.Contains("dotnet build", StringComparison.Ordinal)).Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
+        ProcessResult timelineJson = await fx.Cli(repo, "report", "timeline", "--session", session, "--format", "json", "--repo", repo);
+        await Assert.That(timelineJson.ExitCode).IsEqualTo(0);
+        var rows = ReportTables.Rows(timelineJson.Stdout, "timeline");
 
-        string[] unmatchedEnds = lines.Where(line => line.StartsWith("- unmatched end:", StringComparison.Ordinal)).ToArray();
-        await Assert.That(unmatchedEnds.Length).IsEqualTo(2);
-        await Assert.That(unmatchedEnds.Count(line => line.Contains("; hook-observed claude;", StringComparison.Ordinal))).IsEqualTo(1);
+        var unmatchedCommandStarts = rows.Where(row => row["family"] == "command" && row["entry"] == "unmatched-start").ToArray();
+        await Assert.That(unmatchedCommandStarts.Length).IsEqualTo(2);
+        await Assert.That(unmatchedCommandStarts.Single(row => row["identity"] == "hook-only-step")["source"]).IsEqualTo("claude");
+        await Assert.That(unmatchedCommandStarts.Single(row => row["identity"] == "dotnet build")["source"]).IsEqualTo("manual");
 
-        string read = lines.Single(line => line.StartsWith("- unmatched declared file-read start:", StringComparison.Ordinal));
-        await Assert.That(read.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
-        string external = lines.Single(line => line.StartsWith("- unmatched declared external start:", StringComparison.Ordinal));
-        await Assert.That(external.Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
+        var unmatchedCommandEnds = rows.Where(row => row["family"] == "command" && row["entry"] == "unmatched-end").ToArray();
+        await Assert.That(unmatchedCommandEnds.Length).IsEqualTo(2);
+        await Assert.That(unmatchedCommandEnds.Count(row => row["source"] == "claude")).IsEqualTo(1);
 
-        string hookCommand = lines.Single(line => line.Contains("command start: hook-only-step", StringComparison.Ordinal));
-        await Assert.That(hookCommand.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
-        string manualCommand = lines.Single(line => line.Contains("command start: dotnet build", StringComparison.Ordinal));
-        await Assert.That(manualCommand.Contains("hook-observed", StringComparison.Ordinal)).IsFalse();
-        string lifecycle = lines.Single(line => line.Contains("start annotation", StringComparison.Ordinal));
-        await Assert.That(lifecycle.Contains("; hook-observed claude", StringComparison.Ordinal)).IsTrue();
+        var unmatchedOperationStarts = rows.Where(row => row["family"] == "operation" && row["entry"] == "unmatched-start").ToArray();
+        await Assert.That(unmatchedOperationStarts.Length).IsEqualTo(2);
+        await Assert.That(unmatchedOperationStarts.Count(row => row["source"] == "claude")).IsEqualTo(1);
+        await Assert.That(unmatchedOperationStarts.Count(row => row["source"] == "manual")).IsEqualTo(1);
 
-        await Assert.That(report.Stdout.Contains("(manual=3, hook-observed=4)", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(rows.Any(row => row["family"] == "lifecycle" && row["identity"] == "start" && row["source"] == "claude")).IsTrue();
     }
 
     /// <summary>The automatic native session key the fixture payloads produce for each provider.</summary>

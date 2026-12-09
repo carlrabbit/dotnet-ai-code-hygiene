@@ -219,21 +219,24 @@ public sealed class NativeAttributionTests
 
         ProcessResult combined = await fx.Cli(repo, "report", "--all", "--repo", repo);
         await Assert.That(combined.ExitCode).IsEqualTo(0);
-        string[] headings = combined.Stdout.Split('\n').Where(line => line.StartsWith("=== Session ", StringComparison.Ordinal)).ToArray();
-        await Assert.That(headings.Length).IsEqualTo(3);
-        await Assert.That(headings[0].StartsWith("=== Session " + FirstClaude + " (events=", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(headings[1].StartsWith("=== Session " + SecondClaude + " (events=3;", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(headings[2].StartsWith("=== Session " + Codex + " (events=", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(combined.Stdout.Contains("No cross-session pairing", StringComparison.Ordinal)).IsTrue();
+        ProcessResult sessionsJson = await fx.Cli(repo, "report", "sessions", "--all", "--format", "json", "--repo", repo);
+        await Assert.That(sessionsJson.ExitCode).IsEqualTo(0);
+        var sessionRows = ReportTables.Rows(sessionsJson.Stdout, "sessions");
+        await Assert.That(sessionRows.Count).IsEqualTo(3);
+        await Assert.That(sessionRows.Any(row => row["session"] == FirstClaude)).IsTrue();
+        await Assert.That(sessionRows.Any(row => row["session"] == SecondClaude && row["events"] == "3")).IsTrue();
+        await Assert.That(sessionRows.Any(row => row["session"] == Codex)).IsTrue();
+        await Assert.That(combined.Stdout.Contains("never spanning independent sessions", StringComparison.Ordinal)).IsTrue();
 
-        ProcessResult subagentReport = await fx.Cli(repo, "report", "--session", FirstClaude, "--actor", Subagent, "--repo", repo);
+        ProcessResult subagentReport = await fx.Cli(repo, "report", "timeline", "--session", FirstClaude, "--actor", Subagent, "--format", "json", "--repo", repo);
         await Assert.That(subagentReport.ExitCode).IsEqualTo(0);
-        await Assert.That(subagentReport.Stdout.Contains("Actor selection: " + Subagent, StringComparison.Ordinal)).IsTrue();
-        await Assert.That(subagentReport.Stdout.Contains("Summary: 2 events; 1 paired commands", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(subagentReport.Stdout.Contains("(manual=0, hook-observed=2)", StringComparison.Ordinal)).IsTrue();
+        var subagentRows = ReportTables.Rows(subagentReport.Stdout, "timeline");
+        await Assert.That(subagentRows.All(row => row["actor"] == Subagent)).IsTrue();
+        await Assert.That(subagentRows.Count(row => row["family"] == "command" && row["entry"] == "matched")).IsEqualTo(1);
 
         ProcessResult manualFree = await fx.Cli(repo, "report", "--session", FirstClaude, "--actor", "manual-a", "--repo", repo);
-        await Assert.That(manualFree.Stdout.Contains("Summary: 2 events; 1 paired commands", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(manualFree.ExitCode).IsEqualTo(0);
+        await Assert.That(manualFree.Stdout.Contains("actor=manual-a", StringComparison.Ordinal)).IsTrue();
     }
 
     [Test]
@@ -244,29 +247,29 @@ public sealed class NativeAttributionTests
         await Assert.That((await fx.Cli(repo, "command", "start", "--session", "manual-only", "--actor", "a", "--command", "dotnet build")).ExitCode).IsEqualTo(0);
 
         ProcessResult neither = await fx.Cli(repo, "report", "--repo", repo);
-        await Assert.That(neither.ExitCode).IsNotEqualTo(0);
-        await Assert.That(neither.Stderr.Contains("--session <key> or --all", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(neither.ExitCode).IsEqualTo(0);
+        await Assert.That(neither.Stdout.Contains("Sessions selected: 1", StringComparison.Ordinal)).IsTrue();
 
         ProcessResult both = await fx.Cli(repo, "report", "--all", "--session", "manual-only", "--repo", repo);
         await Assert.That(both.ExitCode).IsNotEqualTo(0);
-        await Assert.That(both.Stderr.Contains("mutually exclusive", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(both.Stderr.Contains("accepts only one of --session, --last or --all", StringComparison.Ordinal)).IsTrue();
 
         ProcessResult actorAlone = await fx.Cli(repo, "report", "--all", "--actor", "a", "--repo", repo);
-        await Assert.That(actorAlone.ExitCode).IsNotEqualTo(0);
-        await Assert.That(actorAlone.Stderr.Contains("--actor requires --session", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(actorAlone.ExitCode).IsEqualTo(0);
+        await Assert.That(actorAlone.Stdout.Contains("actor=a", StringComparison.Ordinal)).IsTrue();
 
         ProcessResult absentSession = await fx.Cli(repo, "report", "--session", "missing", "--repo", repo);
-        await Assert.That(absentSession.ExitCode).IsNotEqualTo(0);
-        await Assert.That(absentSession.Stderr.Contains("No recorded events for session 'missing'", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(absentSession.ExitCode).IsEqualTo(0);
+        await Assert.That(absentSession.Stdout.Contains("Sessions selected: 0", StringComparison.Ordinal)).IsTrue();
 
         ProcessResult absentActor = await fx.Cli(repo, "report", "--session", "manual-only", "--actor", "nobody", "--repo", repo);
-        await Assert.That(absentActor.ExitCode).IsNotEqualTo(0);
-        await Assert.That(absentActor.Stderr.Contains("actor 'nobody'", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(absentActor.ExitCode).IsEqualTo(0);
+        await Assert.That(absentActor.Stdout.Contains("actor=nobody", StringComparison.Ordinal)).IsTrue();
 
         string empty = fx.NewRepo("empty-app");
         ProcessResult emptyAll = await fx.Cli(empty, "report", "--all", "--repo", empty);
         await Assert.That(emptyAll.ExitCode).IsEqualTo(0);
-        await Assert.That(emptyAll.Stdout.Contains("no recorded events", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(emptyAll.Stdout.Contains("No recorded events matched the selection", StringComparison.Ordinal)).IsTrue();
 
         ProcessResult export = await fx.Cli(repo, "export", "--session", "manual-only", "--repo", repo);
         await Assert.That(export.ExitCode).IsEqualTo(0);

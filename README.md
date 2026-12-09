@@ -100,6 +100,21 @@ With no config, events append to JSONL under ignored `.agenttrace/sessions/`. Op
 
 Command durations are differences between separate UTC event timestamps; they include the interval between the agent's start and end logging calls and are not precise process-runtime measurements. Actor pauses are annotations that affect only that actor's interpreted coverage. Reports show observed event windows, pairing anomalies and unattributed gaps; these gaps are not model thinking time and do not prove no work occurred.
 
+**Analytical reporting (M0051).** `agenttrace report [summary|commands|operations|timeline|failures|sessions|gaps|raw]` reads one transient in-memory snapshot of the configured store and renders text, markdown, json or csv. Without a selection it reports the most recently active session. Select with `--session <key>`, `--last [N]`, `--all`, `--today`, `--yesterday`, `--since`, `--until`, `--actor`, `--source`, `--command`, `--kind`, `--status`, `--min-duration`, `--top` or `--detailed`; `agenttrace report --help` lists which options each report accepts.
+
+```powershell
+agenttrace report --session PR-45 --detailed
+agenttrace report commands --all --since 7d --top 10 --format csv --out commands.csv
+agenttrace report --last 2 --format json
+agenttrace sql "SELECT command_fingerprint, COUNT(*) AS runs FROM commands GROUP BY command_fingerprint ORDER BY runs DESC"
+agenttrace sql --file analysis.sql --format csv
+agenttrace sql --schema
+```
+
+`agenttrace sql` runs SQLite SQL over a transient in-memory copy of every configured event. Use one SQL argument, `--file`, or `--schema`, which lists each analytical table and column with its meaning and type; `--schema` also works on an empty store. The configured store is never attached, written or changed, so a `DELETE` or `DROP` affects only that disposable copy. Sensitive commands expose only their fingerprint, sensitivity flag and optional label.
+
+Timestamps are UTC ISO 8601 with fractional seconds. `--today` and `--yesterday` use the local calendar day in the machine's timezone; offsetless `--since` and `--until` values are local, while an explicit offset or `Z` is honored. Windows are half-open. Durations are differences between UTC endpoints and are not process runtimes. Coverage is an interval union per session after that actor's own pauses are removed, and cross-session totals are sums of per-session figures, so overlapping sessions are not wall-clock time.
+
 ### Hook-first recording
 
 For Claude Code and Codex, an operator can register AgentTrace as a native hook so that shell commands and tool operations are recorded at the documented hook callbacks, without per-command calls. Runtime lifecycle is observed automatically too; do not duplicate it with manual start/stop calls. Optional marks describe milestone outcomes independently of runtime termination. Straightforward direct AgentTrace CLI invocations are excluded from hook observation; compound shell commands remain outside that exclusion contract. Manual recording stays available for any other runtime and for repositories where hooks are not installed. Hook observations carry `source` `claude` or `codex` in exports; reports say which activity is hook-observed and which is agent-reported.

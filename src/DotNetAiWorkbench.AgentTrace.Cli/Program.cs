@@ -106,18 +106,79 @@ sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
 Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
-var reportCommand = new Command("report", "Render a human chronological report for one session (optionally one exact actor), or the combined store with --all.");
+var reportCommand = new Command("report", "Analytical report over selected sessions: summary (default), commands, operations, timeline, failures, sessions, gaps or raw. Each report accepts only the selection options listed in its help text.");
 {
+    var reportName = new Argument<string?>("report") { Arity = ArgumentArity.ZeroOrOne, Description = "summary (default), commands, operations, timeline, failures, sessions, gaps or raw." };
     var repo = Repo();
-    var session = Optional("--session", "Session key to report, as listed by 'sessions'. Mutually exclusive with --all.");
-    var actor = Optional("--actor", "Exact actor key within --session; only that actor's records are projected.");
-    var all = new Option<bool>("--all") { Description = "Combined report of every session in the store, grouped in stable session-key order. Mutually exclusive with --session." };
-    var format = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text or markdown." };
+    var session = Optional("--session", "Exact session key, as listed by 'sessions'. Mutually exclusive with --last and --all.");
+    var last = new Option<string?>("--last") { Arity = ArgumentArity.ZeroOrOne, Description = "The N most recently active sessions (positive integer; default 1 when no value is given). Mutually exclusive with --session and --all." };
+    var all = new Option<bool>("--all") { Description = "Every session in the store. Mutually exclusive with --session and --last." };
+    var today = new Option<bool>("--today") { Description = "Local calendar day today (local timezone rules). Half-open window; excludes --since and --until." };
+    var yesterday = new Option<bool>("--yesterday") { Description = "Local calendar day yesterday. Excludes --today, --since and --until." };
+    var since = Optional("--since", "Window start, inclusive: ISO date or time (offsetless times are local; an explicit offset or Z is honored), or a duration such as 7d, 12h, 30m, 10s or 500ms before now.");
+    var until = Optional("--until", "Window end, exclusive: ISO date or time, with the same interpretation as --since.");
+    var actor = Optional("--actor", "Exact actor key. Selects that actor's activity and its own pauses; it does not change which session is latest.");
+    var source = Optional("--source", "claude, codex or manual. A missing stored source is manual.");
+    var command = Optional("--command", "Case-insensitive substring of captured command text. Fingerprint-only and sensitive commands never match.");
+    var kind = Optional("--kind", "Exact operation kind, such as external, mcp or file-read.");
+    var status = Optional("--status", "Exact effective status: the recorded status, or reported success or reported failure from the exit code when no status was recorded.");
+    var minDuration = Optional("--min-duration", "Known matched duration threshold, such as 10s or 500ms. Unmatched and invalid-clock rows never satisfy it.");
+    var top = Optional("--top", "Positive limit on ranked rows. Applies to summary, commands and operations; the timeline is never truncated.");
+    var detailed = new Option<bool>("--detailed") { Description = "Summary only: add the timeline, repeated identities, anomalies and gaps." };
+    var format = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text, markdown, json or csv." };
     var output = Optional("--out", "Write to a file instead of stdout.");
     ProtectedOptions.Outputs[reportCommand.Name] = output;
-    reportCommand.Options.Add(repo); reportCommand.Options.Add(session); reportCommand.Options.Add(actor); reportCommand.Options.Add(all); reportCommand.Options.Add(format); reportCommand.Options.Add(output);
-    Handle(reportCommand, p => Task.FromResult(RenderReport(Service(p.GetValue(repo)), p.GetValue(session), p.GetValue(actor), p.GetValue(all), p.GetValue(format) ?? "text", p.GetValue(output))));
+    reportCommand.Arguments.Add(reportName);
+    foreach (Option option in new Option[] { repo, session, last, all, today, yesterday, since, until, actor, source, command, kind, status, minDuration, top, detailed, format, output })
+    {
+        reportCommand.Options.Add(option);
+    }
+
+    Handle(reportCommand, p =>
+    {
+        var request = new ReportRequest(
+            p.GetValue(reportName),
+            p.GetValue(session),
+            p.GetValue(last),
+            p.GetValue(all),
+            p.GetValue(today),
+            p.GetValue(yesterday),
+            p.GetValue(since),
+            p.GetValue(until),
+            p.GetValue(actor),
+            p.GetValue(source),
+            p.GetValue(command),
+            p.GetValue(kind),
+            p.GetValue(status),
+            p.GetValue(minDuration),
+            p.GetValue(top),
+            p.GetValue(detailed),
+            p.GetValue(format),
+            GivenOptions(p, ("--session", session), ("--last", last), ("--all", all), ("--today", today), ("--yesterday", yesterday),
+                ("--since", since), ("--until", until), ("--actor", actor), ("--source", source), ("--command", command), ("--kind", kind),
+                ("--status", status), ("--min-duration", minDuration), ("--top", top), ("--detailed", detailed), ("--format", format)));
+        return Task.FromResult(RenderReport(request, () => Service(p.GetValue(repo)), p.GetValue(output)));
+    });
     root.Subcommands.Add(reportCommand);
+}
+
+var sqlCommand = new Command("sql", "Run native SQLite SQL over a transient in-memory copy of every configured event. Use one SQL argument, --file, or --schema. The store is never attached or changed.");
+{
+    var query = new Argument<string?>("sql") { Arity = ArgumentArity.ZeroOrOne, Description = "SQL text to execute (quote it). One or more statements." };
+    var file = Optional("--file", "SQL file to execute, resolved from the working directory.");
+    var schema = new Option<bool>("--schema") { Description = "List the analytical tables and columns with their meaning and types. Works on an empty store." };
+    var repo = Repo();
+    var format = new Option<string>("--format") { DefaultValueFactory = _ => "text", Description = "text, markdown, json or csv." };
+    var output = Optional("--out", "Write to a file instead of stdout.");
+    ProtectedOptions.Outputs[sqlCommand.Name] = output;
+    sqlCommand.Arguments.Add(query);
+    foreach (Option option in new Option[] { file, schema, repo, format, output })
+    {
+        sqlCommand.Options.Add(option);
+    }
+
+    Handle(sqlCommand, p => Task.FromResult(RunSql(() => Service(p.GetValue(repo)), p.GetValue(query), p.GetValue(file), p.GetValue(schema), p.GetValue(format) ?? "text", p.GetValue(output))));
+    root.Subcommands.Add(sqlCommand);
 }
 
 var exportCommand = new Command("export", "Export raw versioned events and labeled derived interpretations for one session.");
@@ -312,38 +373,72 @@ static int WriteSessions(IReadOnlyList<TraceSessionSummary> sessions, string for
 
     return 0;
 }
-// report: exactly one of --session or --all; --actor narrows --session only. Selection errors are explicit, never inferred.
-static int RenderReport(TraceService service, string? session, string? actor, bool all, string format, string? output)
+// report: validated selection first (no store is opened for a refused request), then one store read and one snapshot.
+static int RenderReport(ReportRequest request, Func<TraceService> service, string? output)
 {
-    if (actor is not null && session is null)
-    {
-        throw new TraceException("report --actor requires --session <key>.");
-    }
-
-    if (all && session is not null)
-    {
-        throw new TraceException("report --all and --session are mutually exclusive; choose one.");
-    }
-
-    if (!all && session is null)
-    {
-        throw new TraceException("report requires --session <key> or --all.");
-    }
-
-    if (actor is not null && string.IsNullOrWhiteSpace(actor))
-    {
-        throw new TraceException("report --actor must be a nonempty actor key.");
-    }
-
-    string content = format switch
-    {
-        "text" => all ? service.ReportAll(false) : service.Report(session!, false, actor),
-        "markdown" => all ? service.ReportAll(true) : service.Report(session!, true, actor),
-        _ => throw new TraceException("report --format must be text or markdown.")
-    };
-    WriteContent(content, output);
+    ReportSelection selection = ReportPlanner.Plan(request, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+    TraceService store = service();
+    ReportDocument document = TraceReports.Build(request.Report ?? ReportPlanner.Summary, store.Snapshot(), selection, store.StoreDescription);
+    WriteContent(ReportRenderer.Render(document, request.Format ?? "text"), output);
     return 0;
 }
+
+// Explicitly named options that were given on the command line. Presence, not value, decides whether a report accepts an option.
+static IReadOnlySet<string> GivenOptions(ParseResult parse, params (string Name, Option Option)[] options)
+    => options.Where(entry => parse.GetResult(entry.Option) is { Implicit: false }).Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+
+// sql: exactly one input mode. The analytical database is transient; the persistent store is read once, never attached.
+static int RunSql(Func<TraceService> service, string? query, string? file, bool schema, string format, string? output)
+{
+    int modes = (query is null ? 0 : 1) + (file is null ? 0 : 1) + (schema ? 1 : 0);
+    if (modes != 1)
+    {
+        throw new TraceException("sql requires exactly one input: a SQL argument, --file <path> or --schema.");
+    }
+
+    if (!ReportPlanner.Formats.Contains(format, StringComparer.Ordinal))
+    {
+        throw new TraceException("sql --format must be text, markdown, json or csv.");
+    }
+
+    string sql = string.Empty;
+    if (file is not null)
+    {
+        string path = Path.GetFullPath(file);
+        if (!File.Exists(path))
+        {
+            throw new TraceException($"SQL file '{path}' does not exist.");
+        }
+
+        sql = File.ReadAllText(path, new System.Text.UTF8Encoding(false, true));
+    }
+    else if (query is not null)
+    {
+        sql = query;
+    }
+
+    if (!schema && string.IsNullOrWhiteSpace(sql))
+    {
+        throw new TraceException("sql text is empty.");
+    }
+
+    TraceService store = service();
+    using var database = new AnalyticalDatabase(store.Snapshot());
+    ReportDocument document = schema
+        ? new ReportDocument("AgentTrace SQL schema", [], database.Schema(), SchemaNotes())
+        : new ReportDocument(string.Empty, [], database.Execute(sql), []);
+    WriteContent(ReportRenderer.Render(document, format), output);
+    return 0;
+}
+
+static string[] SchemaNotes() =>
+[
+    "The database is transient: it holds one copy of every configured event for this invocation. UPDATE, DELETE and DROP change only that copy, which disappears when the command ends.",
+    "Timestamps are fixed-width UTC text, yyyy-MM-ddTHH:mm:ss.fffffffZ, so they sort and compare as time. Durations are milliseconds. Booleans are 0 or 1.",
+    "Rows cover the whole store, independent of report selection. Report-style filters are not applied; SQL applies its own WHERE clauses.",
+    "Coverage and gap columns are interval unions with actor pauses excluded. Unattributed gaps are not idle time and not model thinking time.",
+    "This is trusted local SQL, not a sandbox: SQLite facilities such as ATTACH or file functions run with your privileges. Do not run it against data you do not trust."
+];
 
 static int RenderExport(TraceService service, string session, string format, string? output)
 {

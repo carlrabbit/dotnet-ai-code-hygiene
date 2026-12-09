@@ -1,0 +1,376 @@
+using Microsoft.Data.Sqlite;
+
+namespace DotNetAiWorkbench.AgentTrace;
+
+internal sealed record SchemaColumn(string Name, string Description);
+
+internal sealed record SchemaTable(string Name, string Description, string[] Definition, IReadOnlyList<SchemaColumn> Columns);
+
+/// <summary>
+/// The analytical schema: each table's CREATE definition and its documentation come from one place, so `sql --schema` lists the
+/// real tables and columns and every column has a meaning.
+/// </summary>
+internal static class AnalyticalSchema
+{
+    public static readonly IReadOnlyList<SchemaTable> Tables =
+    [
+        new("events", "One row per recorded event in the configured store (all sessions), unchanged except for normalized source.",
+            ["event_id INTEGER PRIMARY KEY", "session_seq INTEGER NOT NULL", "session TEXT NOT NULL", "actor TEXT", "source TEXT NOT NULL",
+             "raw_source TEXT", "timestamp_utc TEXT NOT NULL", "type TEXT NOT NULL", "command_text TEXT", "command_fingerprint TEXT",
+             "sensitive INTEGER NOT NULL", "label TEXT", "kind TEXT", "name TEXT", "exit_code INTEGER", "status TEXT", "note TEXT",
+             "invocation_id TEXT", "schema_version INTEGER NOT NULL"],
+            [
+                new("event_id", "Snapshot-local identifier, assigned per session in recorded order; joins to start_event_id and end_event_id."),
+                new("session_seq", "1-based position of the event within its session in recorded order; identical across JSONL and SQLite."),
+                new("session", "Session key, exactly as recorded (for example claude:<native id> or a caller key)."),
+                new("actor", "Actor key; NULL when the event was recorded without an actor."),
+                new("source", "Normalized source: claude or codex for hook observations, manual when the stored source is absent."),
+                new("raw_source", "Stored source exactly as recorded; NULL for manual and historical events."),
+                new("timestamp_utc", "UTC timestamp, fixed-width text yyyy-MM-ddTHH:mm:ss.fffffffZ; sorts lexically as time."),
+                new("type", "Event type: command-start, command-end, operation-start, operation-end, start, stop, pause, resume or mark."),
+                new("command_text", "Captured exact command text on command-start events only; NULL when fingerprint-only, sensitive or on any end event."),
+                new("command_fingerprint", "Unkeyed SHA-256 of the exact command text, lowercase hex. Exact identity for command aggregation."),
+                new("sensitive", "1 when the command was recorded with a sensitivity flag, otherwise 0."),
+                new("label", "Optional caller or hook label that disambiguates identical executions."),
+                new("kind", "Declared operation kind (operation events; compaction for native compaction)."),
+                new("name", "Declared operation name (operation events)."),
+                new("exit_code", "Reported exit code exactly as recorded; never inferred from text or from a hook."),
+                new("status", "Recorded status exactly as reported (end events)."),
+                new("note", "Note of a lifecycle or mark annotation."),
+                new("invocation_id", "Native hook invocation key for hook observations; NULL for manual events."),
+                new("schema_version", "Raw event schema version (1).")
+            ]),
+        new("commands", "One row per command execution: a matched start and end pair, or an unmatched start or end on its own.",
+            ["span_id INTEGER PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "source TEXT NOT NULL", "pairing_status TEXT NOT NULL",
+             "start_event_id INTEGER", "end_event_id INTEGER", "start_utc TEXT", "end_utc TEXT", "duration_ms REAL",
+             "ambiguous INTEGER NOT NULL", "clock_invalid INTEGER NOT NULL", "recorded_status TEXT", "status TEXT", "exit_code INTEGER",
+             "is_failure INTEGER NOT NULL", "command_text TEXT", "command_fingerprint TEXT", "sensitive INTEGER NOT NULL", "label TEXT",
+             "invocation_id TEXT"],
+            [
+                new("span_id", "Snapshot-local identifier of the command execution."),
+                new("session", "Session key of the execution."),
+                new("actor", "Actor key of the execution; NULL when recorded without an actor."),
+                new("source", "Normalized source: claude, codex or manual."),
+                new("pairing_status", "matched, unmatched-start or unmatched-end. Only matched rows have a duration."),
+                new("start_event_id", "events.event_id of the start; NULL for an unmatched end."),
+                new("end_event_id", "events.event_id of the end; NULL for an unmatched start."),
+                new("start_utc", "UTC start timestamp; NULL when there is no start event."),
+                new("end_utc", "UTC end timestamp; NULL when there is no end event."),
+                new("duration_ms", "End minus start in milliseconds for a valid matched pair. NULL for unmatched endpoints and invalid clocks."),
+                new("ambiguous", "1 when identical overlapping starts paired first in, first out; the duration is then an estimate."),
+                new("clock_invalid", "1 when the end precedes the start; the duration is NULL and the pair is an anomaly."),
+                new("recorded_status", "Status exactly as recorded on the end event; NULL when absent."),
+                new("status", "recorded_status when present, else reported success or reported failure from exit_code, else NULL."),
+                new("exit_code", "Reported exit code from the end event; NULL when absent."),
+                new("is_failure", "1 when the recorded status is failed, interrupted or incomplete, or the exit code is nonzero. Anomalies are not failures."),
+                new("command_text", "Captured exact text from the start event; NULL when fingerprint-only or sensitive."),
+                new("command_fingerprint", "Exact command identity: unkeyed SHA-256 of the text, lowercase hex."),
+                new("sensitive", "1 when recorded with a sensitivity flag."),
+                new("label", "Optional label that disambiguates identical executions."),
+                new("invocation_id", "Native hook invocation key; NULL for manual events.")
+            ]),
+        new("operations", "One row per declared operation: a matched start and end pair, or an unmatched endpoint.",
+            ["span_id INTEGER PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "source TEXT NOT NULL", "pairing_status TEXT NOT NULL",
+             "start_event_id INTEGER", "end_event_id INTEGER", "start_utc TEXT", "end_utc TEXT", "duration_ms REAL",
+             "ambiguous INTEGER NOT NULL", "clock_invalid INTEGER NOT NULL", "recorded_status TEXT", "status TEXT", "exit_code INTEGER",
+             "is_failure INTEGER NOT NULL", "kind TEXT", "name TEXT", "label TEXT", "invocation_id TEXT"],
+            [
+                new("span_id", "Snapshot-local identifier of the operation."),
+                new("session", "Session key of the operation."),
+                new("actor", "Actor key; NULL when recorded without an actor."),
+                new("source", "Normalized source: claude, codex or manual."),
+                new("pairing_status", "matched, unmatched-start or unmatched-end."),
+                new("start_event_id", "events.event_id of the start; NULL for an unmatched end."),
+                new("end_event_id", "events.event_id of the end; NULL for an unmatched start."),
+                new("start_utc", "UTC start timestamp; NULL when there is no start event."),
+                new("end_utc", "UTC end timestamp; NULL when there is no end event."),
+                new("duration_ms", "End minus start in milliseconds for a valid matched pair; NULL otherwise."),
+                new("ambiguous", "1 when paired first in, first out; the duration is then an estimate."),
+                new("clock_invalid", "1 when the end precedes the start."),
+                new("recorded_status", "Status exactly as recorded on the end event; NULL when absent."),
+                new("status", "recorded_status when present, else reported success or reported failure from exit_code, else NULL."),
+                new("exit_code", "Reported exit code, NULL for operations that carry none."),
+                new("is_failure", "1 when the recorded status is failed, interrupted or incomplete, or the exit code is nonzero."),
+                new("kind", "Declared operation kind, such as external, mcp or file-read, or compaction."),
+                new("name", "Declared operation name."),
+                new("label", "Optional label that disambiguates identical operations."),
+                new("invocation_id", "Native hook invocation key; NULL for manual operations.")
+            ]),
+        new("sessions", "One row per session in the store, over its whole recorded window (no selection applied).",
+            ["session TEXT PRIMARY KEY", "actor_count INTEGER NOT NULL", "event_count INTEGER NOT NULL", "sources TEXT NOT NULL",
+             "command_pairs INTEGER NOT NULL", "operation_pairs INTEGER NOT NULL", "failures INTEGER NOT NULL", "anomalies INTEGER NOT NULL",
+             "first_utc TEXT NOT NULL", "last_utc TEXT NOT NULL", "observed_ms REAL NOT NULL", "command_coverage_ms REAL NOT NULL",
+             "operation_coverage_ms REAL NOT NULL", "combined_coverage_ms REAL NOT NULL", "gap_ms REAL NOT NULL", "paused_ms REAL NOT NULL"],
+            [
+                new("session", "Session key."),
+                new("actor_count", "Distinct actors in the session; an unspecified actor counts once."),
+                new("event_count", "Recorded events in the session."),
+                new("sources", "Normalized source counts, for example claude=3;manual=2."),
+                new("command_pairs", "Matched command executions."),
+                new("operation_pairs", "Matched operation executions."),
+                new("failures", "Actual failures among command and operation executions, including unmatched ends with a failure status."),
+                new("anomalies", "Unmatched endpoints, ambiguous pairs and clock-invalid pairs."),
+                new("first_utc", "UTC timestamp of the first recorded event."),
+                new("last_utc", "UTC timestamp of the last recorded event."),
+                new("observed_ms", "last_utc minus first_utc: the observed window of recorded events."),
+                new("command_coverage_ms", "Interval union of matched command durations, actor pauses excluded. Not a sum of durations."),
+                new("operation_coverage_ms", "Interval union of matched operation durations, actor pauses excluded."),
+                new("combined_coverage_ms", "Interval union of command and operation durations together."),
+                new("gap_ms", "observed_ms minus combined_coverage_ms: unattributed time, not idle or thinking time."),
+                new("paused_ms", "Union of this session's actor pause intervals inside the observed window.")
+            ]),
+        new("actors", "One row per session and actor (NULL actor is unspecified), over the whole recorded window.",
+            ["session TEXT NOT NULL", "actor TEXT", "event_count INTEGER NOT NULL", "command_pairs INTEGER NOT NULL",
+             "operation_pairs INTEGER NOT NULL", "failures INTEGER NOT NULL", "anomalies INTEGER NOT NULL",
+             "command_coverage_ms REAL NOT NULL", "operation_coverage_ms REAL NOT NULL", "paused_ms REAL NOT NULL"],
+            [
+                new("session", "Session key."),
+                new("actor", "Actor key; NULL when the events were recorded without an actor."),
+                new("event_count", "Recorded events of this actor in the session."),
+                new("command_pairs", "Matched command executions of this actor."),
+                new("operation_pairs", "Matched operation executions of this actor."),
+                new("failures", "Actual failures of this actor."),
+                new("anomalies", "Pairing anomalies of this actor."),
+                new("command_coverage_ms", "Interval union of this actor's command durations, its own pauses excluded."),
+                new("operation_coverage_ms", "Interval union of this actor's operation durations, its own pauses excluded."),
+                new("paused_ms", "Union of this actor's pause intervals inside the session's observed window.")
+            ]),
+        new("gaps", "Unattributed intervals inside each session's observed window, one row per gap.",
+            ["session TEXT NOT NULL", "start_utc TEXT NOT NULL", "end_utc TEXT NOT NULL", "duration_ms REAL NOT NULL"],
+            [
+                new("session", "Session key; gaps never span sessions."),
+                new("start_utc", "UTC start of the unattributed interval."),
+                new("end_utc", "UTC end of the unattributed interval."),
+                new("duration_ms", "Length of the unattributed interval in milliseconds.")
+            ])
+    ];
+}
+
+/// <summary>
+/// A transient analytical database: one in-memory SQLite connection for one invocation, populated from one snapshot in one
+/// transaction. It is never the store's connection and never attaches the store. Changes disappear when it is disposed.
+/// </summary>
+internal sealed class AnalyticalDatabase : IDisposable
+{
+    private readonly SqliteConnection _connection;
+
+    public AnalyticalDatabase(TraceSnapshot snapshot)
+    {
+        AnalyticalSqlite.EnsureProvider();
+        _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = ":memory:", Pooling = false }.ToString());
+        _connection.Open();
+        foreach (SchemaTable table in AnalyticalSchema.Tables)
+        {
+            using SqliteCommand create = _connection.CreateCommand();
+            create.CommandText = $"CREATE TABLE {table.Name} ({string.Join(", ", table.Definition)})";
+            create.ExecuteNonQuery();
+        }
+
+        Populate(snapshot);
+    }
+
+    /// <summary>Runs one or more SQL statements and returns each result set in order; statements without a result set succeed silently.</summary>
+    public IReadOnlyList<ReportTable> Execute(string sql)
+    {
+        var results = new List<ReportTable>();
+        try
+        {
+            using SqliteCommand command = _connection.CreateCommand();
+            command.CommandText = sql;
+            using SqliteDataReader reader = command.ExecuteReader();
+            int set = 0;
+            do
+            {
+                if (reader.FieldCount == 0)
+                {
+                    continue;
+                }
+
+                set++;
+                string[] columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+                var rows = new List<object?[]>();
+                while (reader.Read())
+                {
+                    var row = new object?[reader.FieldCount];
+                    for (int index = 0; index < row.Length; index++)
+                    {
+                        row[index] = reader.IsDBNull(index) ? null : reader.GetValue(index) is byte[] bytes ? Convert.ToBase64String(bytes) : reader.GetValue(index);
+                    }
+
+                    rows.Add(row);
+                }
+
+                results.Add(new ReportTable($"result-{set}", columns, rows));
+            }
+            while (reader.NextResult());
+        }
+        catch (SqliteException ex)
+        {
+            throw new TraceException($"SQL error: {ex.Message}", ex);
+        }
+
+        return results;
+    }
+
+    /// <summary>The tables and columns that exist in this database, as SQLite reports them, with their documented meaning.</summary>
+    public IReadOnlyList<ReportTable> Schema()
+    {
+        var tables = new List<object?[]>();
+        var columns = new List<object?[]>();
+        foreach (SchemaTable table in AnalyticalSchema.Tables)
+        {
+            tables.Add([table.Name, table.Description]);
+            using SqliteCommand pragma = _connection.CreateCommand();
+            pragma.CommandText = $"PRAGMA table_info({table.Name})";
+            using SqliteDataReader reader = pragma.ExecuteReader();
+            while (reader.Read())
+            {
+                string name = reader.GetString(1);
+                string type = reader.GetString(2);
+                string description = table.Columns.FirstOrDefault(column => column.Name == name)?.Description ?? "(undocumented)";
+                columns.Add([table.Name, name, type.Length == 0 ? "ANY" : type, description]);
+            }
+        }
+
+        return
+        [
+            new ReportTable("tables", ["table", "description"], tables),
+            new ReportTable("columns", ["table", "column", "type", "description"], columns)
+        ];
+    }
+
+    private void Populate(TraceSnapshot snapshot)
+    {
+        using SqliteTransaction transaction = _connection.BeginTransaction();
+        var events = new List<object?[]>();
+        var commands = new List<object?[]>();
+        var operations = new List<object?[]>();
+        long commandId = 1, operationId = 1;
+        foreach (SessionAnalysis session in snapshot.Sessions)
+        {
+            foreach (AnalysisEvent item in session.Events)
+            {
+                TraceEvent recorded = item.Event;
+                events.Add([
+                    item.EventId, item.SessionSequence, session.Session, recorded.Actor, item.Source, recorded.Source,
+                    CommandDisplay.Utc(recorded.TimestampUtc), recorded.Type, recorded.CommandText, recorded.CommandFingerprint,
+                    Flag(recorded.Sensitive), recorded.Label, recorded.Kind, recorded.Name, recorded.ExitCode, recorded.Status,
+                    recorded.Note, recorded.InvocationId, recorded.SchemaVersion
+                ]);
+            }
+
+            foreach (AnalysisSpan span in session.Spans.OrderBy(span => span.StartEventId ?? span.EndEventId ?? 0))
+            {
+                object?[] common =
+                [
+                    span.Session, span.Actor, span.Source, span.PairingStatus, span.StartEventId, span.EndEventId,
+                    Optional(span.StartUtc), Optional(span.EndUtc), span.HasDuration ? span.DurationMs : null,
+                    Flag(span.Ambiguous), Flag(span.ClockInvalid), span.RecordedStatus, span.EffectiveStatus, span.ExitCode,
+                    Flag(span.IsFailure)
+                ];
+                if (span.IsCommand)
+                {
+                    commands.Add([commandId++, .. common, span.CommandText, span.Fingerprint, Flag(span.Sensitive), span.Label, span.InvocationId]);
+                }
+                else
+                {
+                    operations.Add([operationId++, .. common, span.Kind, span.Name, span.Label, span.InvocationId]);
+                }
+            }
+        }
+
+        Insert("events", transaction, events);
+        Insert("commands", transaction, commands);
+        Insert("operations", transaction, operations);
+
+        var sessionRows = new List<object?[]>();
+        var actorRows = new List<object?[]>();
+        var gapRows = new List<object?[]>();
+        foreach (SessionAnalysis session in snapshot.Sessions)
+        {
+            SessionView view = TraceViews.Build(session, ReportSelection.Unfiltered);
+            sessionRows.Add([
+                session.Session, view.Actors.Count, view.Events.Count, SourceCounts(view.Events),
+                view.CommandPairs, view.OperationPairs, view.Failures, view.Anomalies,
+                CommandDisplay.Utc(session.FirstUtc), CommandDisplay.Utc(session.LastUtc), view.WindowMs,
+                view.CommandCoverageMs, view.OperationCoverageMs, view.CombinedCoverageMs, view.GapMs, view.PausedMs
+            ]);
+            foreach (ActorStats actor in view.Actors)
+            {
+                actorRows.Add([
+                    session.Session, actor.Actor, actor.Events, actor.CommandPairs, actor.OperationPairs, actor.Failures, actor.Anomalies,
+                    actor.CommandCoverageMs, actor.OperationCoverageMs, actor.PausedMs
+                ]);
+            }
+
+            foreach ((DateTimeOffset start, DateTimeOffset end) in view.Gaps)
+            {
+                gapRows.Add([session.Session, CommandDisplay.Utc(start), CommandDisplay.Utc(end), (end - start).TotalMilliseconds]);
+            }
+        }
+
+        Insert("sessions", transaction, sessionRows);
+        Insert("actors", transaction, actorRows);
+        Insert("gaps", transaction, gapRows);
+        transaction.Commit();
+    }
+
+    private void Insert(string table, SqliteTransaction transaction, IReadOnlyList<object?[]> rows)
+    {
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        int width = rows[0].Length;
+        using SqliteCommand command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        var parameters = new string[width];
+        for (int index = 0; index < width; index++)
+        {
+            parameters[index] = "$p" + index;
+            command.Parameters.Add(new SqliteParameter { ParameterName = parameters[index] });
+        }
+
+        command.CommandText = $"INSERT INTO {table} VALUES ({string.Join(", ", parameters)})";
+        foreach (object?[] row in rows)
+        {
+            for (int index = 0; index < width; index++)
+            {
+                command.Parameters[index].Value = row[index] ?? DBNull.Value;
+            }
+
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static int Flag(bool value) => value ? 1 : 0;
+    private static object? Optional(DateTimeOffset? value) => value is { } instant ? CommandDisplay.Utc(instant) : null;
+
+    private static string SourceCounts(IReadOnlyList<AnalysisEvent> events)
+        => events.Count == 0 ? "none" : string.Join(';', events.GroupBy(item => item.Source, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}={group.Count()}"));
+
+    public void Dispose() => _connection.Dispose();
+}
+
+/// <summary>
+/// The SQLite provider used by every analytical and persistent SQLite path. Initialized centrally so that a fresh JSONL-only
+/// process can execute analytical SQL without opening a persistent SQLite database.
+/// </summary>
+internal static class AnalyticalSqlite
+{
+    private static readonly object Gate = new();
+    private static bool _initialized;
+
+    public static void EnsureProvider()
+    {
+        lock (Gate)
+        {
+            if (!_initialized)
+            {
+                SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
+                _initialized = true;
+            }
+        }
+    }
+}
