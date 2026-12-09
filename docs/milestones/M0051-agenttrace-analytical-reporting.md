@@ -1,7 +1,7 @@
 # Milestone — AgentTrace analytical reporting and SQL querying
 
 **ID:** M0051-agenttrace-analytical-reporting
-**State:** implemented — A1 and C1 focused corrections verified; ready for independent PR review (2026-12-09)
+**State:** COMPLETE — owner accepted after final independent review (2026-12-09)
 **Type:** feature
 **Planning baseline:** main `ada0460c7057c4d2da5f0d4dc669212a870f81e4`; pinned Guide 1.3.0, base + cli-tool; Windows 11 executor.
 
@@ -107,7 +107,7 @@ Reconcile README local AgentTrace examples and selection semantics, src/DotNetAi
 
 ## Completion note (C1 focused corrections, 2026-12-09)
 
-Status: implemented and verified on `planning/M0051-agenttrace-analytical-reporting` (PR #79) on reviewed baseline `496afc08740572286c02939061825d5a08ed0230`. Ready for independent PR review. Not merged, published or deployed. The ledger `.execution/M0051-agenttrace-analytical-reporting.md` holds per-obligation and per-finding evidence. The A1 evidence (`c4aa481`, 53 of 53 and 8 of 8) is historical and superseded by the figures below.
+Historical C1 status (before final acceptance): implemented and verified on `planning/M0051-agenttrace-analytical-reporting` (PR #79) on reviewed baseline `496afc08740572286c02939061825d5a08ed0230`. Ready for independent PR review. Not merged, published or deployed. The ledger `.execution/M0051-agenttrace-analytical-reporting.md` holds per-obligation and per-finding evidence. The A1 evidence (`c4aa481`, 53 of 53 and 8 of 8) is historical and superseded by the figures below.
 
 Validation (final state): `eng/agenttrace/validate.ps1 -Class AnalyticalWindowAndParityTests` passed 12 of 12 (exit 0). The complete affected suite `eng/agenttrace/validate.ps1` passed 57 of 57 (exit 0). The scratch CLI run confirmed `contains_text` (Unicode match 1; ASCII `lower()` 0) and the `--min-duration` note.
 
@@ -124,3 +124,7 @@ Regression checks added: `CommandFilterMatchesUnicodeTextCaseInsensitivelyLikeOr
 Decisions: `sources` keeps its record-count contract because existing tests and users rely on it, and the execution disclosure is a separate column rather than a mixed-unit count. `contains_text` is registered only on the transient analytical connection; it does not change the persistent store or recorder.
 
 Limitations: `execution_sources` gives no per-source execution count. Under `--min-duration`, failures and anomalies count only known-duration executions. Ad hoc SQL that calls `lower()` remains ASCII-only. `group_concat` ordering follows the subquery order, which is not a documented guarantee. `raw` shows `sensitive` as 0 or 1. The metrics and output-destination behaviour was checked manually at the A1 follow-up (new destination written; existing and repository-internal destinations refused with exit 2; report body unchanged; text stdout gains the metrics block by design) and is not covered by an automated test. Independent PR review and `eng/agentskills/validate.ps1` have not been run. Autoformat remains waived under A1.
+
+## Final acceptance — 2026-12-09
+
+Owner accepted M0051 and authorized merge of PR #79 after independent planner source review of `809e23dcc3d4f826a24fbc8ef6357d79b029ee0d`. All nine effective obligations are accepted. A1 common SQLite architecture, C1 corrections and agent-facing help/skill follow-up are complete. Executor evidence: 57/57 complete suite at C1, 12/12 focused analytical window/parity tests at C1; final help-only follow-up built and passed 8/8 AnalyticalReportTests and 17/17 EventRecorderTests, all five discovery commands, report option matrix/ten invalid cases, representative skill and README examples, JSON schema (six tables, 90 columns), JSON and CSV checks. The final source delta after the planner help change is only the operation-end status option description and ledger evidence. Prior unaffected test evidence is retained; no claim of a full-suite rerun on the final head or independent Windows execution by the planner. Autoformat waived for this milestone by A1; metrics destination behavior manually checked; shared AgentSkills suite, live native-hook field testing, deployment and publication not required for acceptance. No remaining merge blocker.

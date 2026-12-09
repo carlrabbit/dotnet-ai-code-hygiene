@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0051-agenttrace-analytical-reporting
 
 **Milestone:** docs/milestones/M0051-agenttrace-analytical-reporting.md
-**Updated:** 2026-12-09 (C1 focused corrections on reviewed baseline `496afc08740572286c02939061825d5a08ed0230`; A1 implemented on amended baseline `c4aa4819a07c5bdd791df7e38f23e01c1e1d4253`; `5e4f8d069a6da9daf902c973283aa1de6a9961b9` is historical)
+**Updated:** 2026-12-09 (final acceptance; C1 focused corrections on reviewed baseline `496afc08740572286c02939061825d5a08ed0230`; A1 implemented on amended baseline `c4aa4819a07c5bdd791df7e38f23e01c1e1d4253`; `5e4f8d069a6da9daf902c973283aa1de6a9961b9` is historical)
 
 ## Planned obligations
 
@@ -66,3 +66,7 @@ Defect found and corrected: the skill and CLI state that `operation end` require
 Regression evidence reused: the 57 passing tests from the C1 state, with two later changes checked separately. `AnalyticalReportTests` (8 of 8) and `EventRecorderTests` (17 of 17, covering the root and command help assertions) were re-run focused after the planner commit and the correction and passed. No other test asserts report or operation help text.
 
 Limitations: Autoformat remains waived for M0051 by A1. The help and skill text were verified on the Windows executor only. Independent PR review and `eng/agentskills/validate.ps1` have not been run.
+
+## Final acceptance — 2026-12-09
+
+Owner accepted M0051 and authorized merge of PR #79 after independent planner source review of `809e23dcc3d4f826a24fbc8ef6357d79b029ee0d`. All nine effective obligations are accepted. A1 common SQLite architecture, C1 corrections and agent-facing help/skill follow-up are complete. Executor evidence: 57/57 complete suite at C1, 12/12 focused analytical window/parity tests at C1; final help-only follow-up built and passed 8/8 AnalyticalReportTests and 17/17 EventRecorderTests, all five discovery commands, report option matrix/ten invalid cases, representative skill and README examples, JSON schema (six tables, 90 columns), JSON and CSV checks. The final source delta after the planner help change is only the operation-end status option description and ledger evidence. Prior unaffected test evidence is retained; no claim of a full-suite rerun on the final head or independent Windows execution by the planner. Autoformat waived for this milestone by A1; metrics destination behavior manually checked; shared AgentSkills suite, live native-hook field testing, deployment and publication not required for acceptance. No remaining merge blocker.
