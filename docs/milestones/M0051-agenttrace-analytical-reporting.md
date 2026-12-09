@@ -104,4 +104,10 @@ Reconcile README local AgentTrace examples and selection semantics, src/DotNetAi
 
 ## Completion note (filled after implementation)
 
-Pending.
+Implemented on `planning/M0051-agenttrace-analytical-reporting` (PR #79). Validation: `eng/agenttrace/validate.ps1` passed 49 of 49 tests (exit 0). The ledger `.execution/M0051-agenttrace-analytical-reporting.md` holds per-obligation evidence.
+
+Delivered: the `report` command (summary, commands, operations, timeline, failures, sessions, gaps, raw; text, markdown, JSON and CSV) over one read-time snapshot, and the `sql` command (inline, `--file`, `--schema`) over a transient in-memory SQLite copy of the events. Store reads are unchanged and the configured store is never attached or written by SQL.
+
+Deviations: report aggregation is computed in C# over the same views that populate the SQL tables, not by SQL queries. Autoformat could not run because its preflight reports an unrelated pre-existing Razor directive in `docs/research/experiments/M0045/probe/inputs/f2-protected-lf.razor`; the tool made no changes and that file was left alone. Execution was verified on Windows 11 with .NET 11 and PowerShell 7 only.
+
+Limitations: automated tests do not yet cover exact end-boundary exclusion, zero and invalid-duration analytical rows, an independent-total comparison for aggregation, or metrics and output-destination protection (the metrics path was checked manually). Native hook field use was not a gate.
