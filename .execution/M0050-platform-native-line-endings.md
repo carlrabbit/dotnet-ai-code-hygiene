@@ -36,3 +36,7 @@
 - Hygiene is dormant; its C# delegation enters the same lifecycle and therefore the same preflight, but Hygiene tests were not run (not routine per M0049 A3).
 - Consumer repositories are not migrated; consumers follow the ENGINEERING migration steps. Existing installed AgentSkills `SKILL.md` files will be updated once on the next sync because the canonical bytes changed.
 - Not done: no merge, publish, deploy, persistent host configuration change, or consumer repository change. The unrelated vendored-guide trailing space is left to the planner.
+
+## Planner acceptance (2026-12-09)
+
+Accepted reviewed implementation `9b079b0cba1fae48dead349fa58a9a42b14d96fe`; all four effective IDs accounted for. Original and correction evidence retained without rerunning unaffected checks. The non-Git initialization discrepancy was a planner assumption and is reconciled in the milestone. The reported vendored-guide whitespace is an identical blob (`5feb3f84c145c5cc0c3b510b7928afb2a991dfa4`) on the PR base, reviewed head and pinned upstream revision; remote inspection of all PR patch additions found no trailing whitespace. The pinned guide is unchanged. Windows script was not independently rerun. Deployment and Unix integration remain outside this acceptance.
