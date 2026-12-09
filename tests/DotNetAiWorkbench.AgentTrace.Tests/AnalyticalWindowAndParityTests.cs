@@ -44,6 +44,18 @@ public sealed class AnalyticalWindowAndParityTests
         return database;
     }
 
+    private static StoredEvent Operation(long sequence, string session, string type, string name, string timestamp, string? status)
+        => new(sequence, new TraceEvent
+        {
+            Session = session,
+            Actor = "a",
+            Type = "operation-" + type,
+            TimestampUtc = At(timestamp),
+            Kind = "mcp",
+            Name = name,
+            Status = status,
+        });
+
     private static object? Cell(AnalyticalDatabase database, string sql) => database.Query("probe", sql).Rows.Single()[0];
 
     private static double Num(AnalyticalDatabase database, string sql) => Convert.ToDouble(Cell(database, sql), Invariant);
@@ -208,6 +220,39 @@ public sealed class AnalyticalWindowAndParityTests
         await Assert.That(Convert.ToDouble(independent[3], Invariant)).IsEqualTo(Convert.ToDouble(reported[6], Invariant));
         await Assert.That(Convert.ToDouble(independent[4], Invariant)).IsEqualTo(Convert.ToDouble(reported[7], Invariant));
         await Assert.That(Convert.ToInt64(independent[5], Invariant)).IsEqualTo(Convert.ToInt64(reported[8], Invariant));
+    }
+
+    [Test]
+    public async Task OperationTotalsEqualAnIndependentSqlQueryOverTheSameFixture()
+    {
+        var stored = new[]
+        {
+            Operation(1, "O", "start", "tool.call", "2026-12-10T10:00:00Z", null),
+            Operation(2, "O", "end", "tool.call", "2026-12-10T10:00:01Z", "complete"),
+            Operation(3, "O", "start", "tool.call", "2026-12-10T11:00:00Z", null),
+            Operation(4, "O", "end", "tool.call", "2026-12-10T11:00:03Z", "failed"),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportSelection selection = ReportPlanner.Plan(Request("--all"), At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
+
+        ReportDocument document = TraceReports.Build("operations", snapshot, selection, "test-store");
+        object?[] reported = document.Tables.Single().Rows.Single();
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        object?[] independent = database.Query("independent",
+            "SELECT COUNT(*), COUNT(duration_ms), SUM(duration_ms), AVG(duration_ms), MAX(duration_ms), SUM(is_failure) FROM operations WHERE kind = 'mcp' AND name = 'tool.call'").Rows.Single();
+
+        // Manually known: 1000 ms and 3000 ms, sum 4000, average 2000, maximum 3000, one failed status and no anomalies.
+        await Assert.That(Convert.ToInt64(reported[4], Invariant)).IsEqualTo(2L);
+        await Assert.That(Convert.ToDouble(reported[6], Invariant)).IsEqualTo(4000d);
+        await Assert.That(Convert.ToDouble(reported[7], Invariant)).IsEqualTo(2000d);
+        await Assert.That(Convert.ToDouble(reported[8], Invariant)).IsEqualTo(3000d);
+        await Assert.That(Convert.ToInt64(reported[9], Invariant)).IsEqualTo(1L);
+
+        await Assert.That(Convert.ToInt64(independent[0], Invariant)).IsEqualTo(Convert.ToInt64(reported[4], Invariant));
+        await Assert.That(Convert.ToDouble(independent[2], Invariant)).IsEqualTo(Convert.ToDouble(reported[6], Invariant));
+        await Assert.That(Convert.ToDouble(independent[3], Invariant)).IsEqualTo(Convert.ToDouble(reported[7], Invariant));
+        await Assert.That(Convert.ToDouble(independent[4], Invariant)).IsEqualTo(Convert.ToDouble(reported[8], Invariant));
+        await Assert.That(Convert.ToInt64(independent[5], Invariant)).IsEqualTo(Convert.ToInt64(reported[9], Invariant));
     }
 
     [Test]
