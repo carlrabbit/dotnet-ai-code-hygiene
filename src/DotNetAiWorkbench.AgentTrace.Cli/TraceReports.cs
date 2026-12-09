@@ -1,8 +1,11 @@
+using System.Globalization;
+
 namespace DotNetAiWorkbench.AgentTrace;
 
 /// <summary>
-/// Builds every report from the same per-session views. Command and operation aggregation groups executions by exact
-/// identity (command fingerprint; operation source, kind and name) across sessions and actors, and rankings are deterministic.
+/// Builds every predefined report by SQL on one invocation-local analytical database, the engine that ad hoc sql also uses.
+/// Session selection, listing predicates, grouping, aggregates, ordering and ranking are SQL. C# supplies the CLI selection,
+/// the interval facts that <see cref="AnalyticalSelection"/> writes, the header and the contextual notes.
 /// </summary>
 internal static class TraceReports
 {
@@ -10,355 +13,281 @@ internal static class TraceReports
 
     public static ReportDocument Build(string report, TraceSnapshot snapshot, ReportSelection selection, string store)
     {
-        IReadOnlyList<SessionView> views = TraceViews.Choose(snapshot, selection).Select(session => TraceViews.Build(session, selection)).ToArray();
+        using var database = new AnalyticalDatabase(snapshot);
+        AnalyticalSelection.Apply(database, snapshot, selection);
+        long sessions = Convert.ToInt64(database.Query("selected", "SELECT COUNT(*) FROM shown_session").Rows[0][0], CultureInfo.InvariantCulture);
         var header = new List<string>
         {
             $"Store: {store}.",
-            $"Sessions selected: {views.Count} ({selection.ScopeDescription}).",
+            $"Sessions selected: {sessions} ({selection.ScopeDescription}).",
             $"Time window: {selection.WindowDescription}.",
             $"Filters: {selection.FilterDescription}."
         };
         IReadOnlyList<ReportTable> tables = report switch
         {
-            "summary" => SummaryTables(selection, views),
-            "commands" => new[] { CommandRanking("commands", views, byFrequency: false, selection.Top) },
-            "operations" => new[] { OperationRanking("operations", views, selection.Top) },
-            "timeline" => new[] { Timeline(views, selection) },
-            "failures" => new[] { Anomalies("failures", views, includeFailures: true) },
-            "sessions" => new[] { Sessions(views) },
-            "gaps" => new[] { Gaps(views) },
-            "raw" => new[] { Raw(views) },
+            "summary" => SummaryTables(database, selection),
+            "commands" => new[] { Commands("commands", database, selection, selection.Top, byFrequency: false) },
+            "operations" => new[] { Operations("operations", database, selection, selection.Top) },
+            "timeline" => new[] { Timeline(database, selection) },
+            "failures" => new[] { Anomalies("failures", database, selection, includeFailures: true) },
+            "sessions" => new[] { Sessions(database, selection) },
+            "gaps" => new[] { Gaps(database) },
+            "raw" => new[] { Raw(database, selection) },
             _ => throw new TraceException($"Unknown report '{report}'.")
         };
-        return new ReportDocument($"AgentTrace {report} report", header, tables, Notes(selection, views, store));
+        return new ReportDocument($"AgentTrace {report} report", header, tables, Notes(database, selection, sessions, store));
     }
 
     /// <summary>Compact by default: one row per session, actors, and the top commands by duration and by frequency.</summary>
-    private static ReportTable[] SummaryTables(ReportSelection selection, IReadOnlyList<SessionView> views)
+    private static ReportTable[] SummaryTables(AnalyticalDatabase database, ReportSelection selection)
     {
         int top = selection.Top ?? DefaultSummaryTop;
         var tables = new List<ReportTable>
         {
-            Sessions(views),
-            Actors(views),
-            CommandRanking("top_commands_by_duration", views, byFrequency: false, top),
-            CommandRanking("top_commands_by_frequency", views, byFrequency: true, top)
+            Sessions(database, selection),
+            Actors(database, selection),
+            Commands("top_commands_by_duration", database, selection, top, byFrequency: false),
+            Commands("top_commands_by_frequency", database, selection, top, byFrequency: true)
         };
         if (selection.Detailed)
         {
-            tables.Add(Timeline(views, selection));
-            tables.Add(RepeatedIdentities(views));
-            tables.Add(Anomalies("anomalies", views, includeFailures: false));
-            tables.Add(Gaps(views));
+            tables.Add(Timeline(database, selection));
+            tables.Add(RepeatedIdentities(database, selection));
+            tables.Add(Anomalies("anomalies", database, selection, includeFailures: false));
+            tables.Add(Gaps(database));
         }
 
         return tables.ToArray();
     }
 
-    private static readonly string[] SessionColumns =
-    [
-        "session", "latest_utc", "events", "actors", "sources", "command_pairs", "operation_pairs", "failures", "anomalies",
-        "observed_start_utc", "observed_end_utc", "observed_ms", "command_coverage_ms", "operation_coverage_ms",
-        "combined_coverage_ms", "gap_ms", "paused_ms"
-    ];
+    private const string SessionsSql = """
+        SELECT s.session AS session,
+               ss.last_utc AS latest_utc,
+               (SELECT COUNT(*) FROM list_event l JOIN events e ON e.event_id = l.event_id WHERE e.session = s.session) AS events,
+               (SELECT COUNT(*) FROM win_event w WHERE w.session = s.session) AS context_events,
+               (SELECT COALESCE(group_concat(actor_key, ';'), 'none') FROM (
+                    SELECT COALESCE(e.actor, '(unspecified)') AS actor_key FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE w.session = s.session
+                    UNION
+                    SELECT COALESCE(a.actor, '(unspecified)') FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE w.session = s.session
+                    ORDER BY actor_key)) AS actors,
+               (SELECT COALESCE(group_concat(part, ';'), 'none') FROM (
+                    SELECT e.source || '=' || COUNT(*) AS part FROM win_event w JOIN events e ON e.event_id = w.event_id
+                    WHERE w.session = s.session GROUP BY e.source ORDER BY e.source)) AS sources,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_command = 1 AND a.pairing_status = 'matched') AS command_pairs,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_command = 0 AND a.pairing_status = 'matched') AS operation_pairs,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_failure = 1) AS failures,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.anomaly <> 'none') AS anomalies,
+               f.window_start AS observed_start_utc,
+               f.window_end AS observed_end_utc,
+               f.window_ms AS observed_ms,
+               f.command_coverage_ms,
+               f.operation_coverage_ms,
+               f.combined_coverage_ms,
+               f.gap_ms,
+               f.paused_ms
+        FROM shown_session s
+        JOIN sessions ss ON ss.session = s.session
+        JOIN fact_session f ON f.session = s.session
+        ORDER BY ss.last_utc DESC, s.session
+        """;
 
-    private static ReportTable Sessions(IReadOnlyList<SessionView> views)
-        => new("sessions", SessionColumns, views.Select(view => new object?[]
-        {
-            view.Session.Session,
-            CommandDisplay.Utc(view.Session.LastUtc),
-            view.Events.Count,
-            ActorList(view),
-            SourceList(view),
-            view.CommandPairs,
-            view.OperationPairs,
-            view.Failures,
-            view.Anomalies,
-            Optional(view.WindowStart),
-            Optional(view.WindowEnd),
-            view.WindowMs,
-            view.CommandCoverageMs,
-            view.OperationCoverageMs,
-            view.CombinedCoverageMs,
-            view.GapMs,
-            view.PausedMs
-        }).ToArray());
+    private static ReportTable Sessions(AnalyticalDatabase database, ReportSelection selection)
+        => database.Query("sessions", SessionsSql, AnalyticalSelection.Parameters(selection));
 
-    private static ReportTable Actors(IReadOnlyList<SessionView> views)
-        => new("actors", ["session", "actor", "events", "command_pairs", "operation_pairs", "failures", "anomalies", "command_coverage_ms", "operation_coverage_ms", "paused_ms"],
-            views.SelectMany(view => view.Actors.Select(actor => new object?[]
-            {
-                view.Session.Session,
-                actor.Actor ?? "(unspecified)",
-                actor.Events,
-                actor.CommandPairs,
-                actor.OperationPairs,
-                actor.Failures,
-                actor.Anomalies,
-                actor.CommandCoverageMs,
-                actor.OperationCoverageMs,
-                actor.PausedMs
-            })).ToArray());
+    private const string ActorsSql = """
+        SELECT k.session AS session,
+               COALESCE(k.actor, '(unspecified)') AS actor,
+               (SELECT COUNT(*) FROM list_event l JOIN events e ON e.event_id = l.event_id WHERE e.session = k.session AND e.actor IS k.actor) AS events,
+               (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.session = k.session AND e.actor IS k.actor) AS context_events,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = k.session AND a.actor IS k.actor AND a.is_command = 1 AND a.pairing_status = 'matched') AS command_pairs,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = k.session AND a.actor IS k.actor AND a.is_command = 0 AND a.pairing_status = 'matched') AS operation_pairs,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = k.session AND a.actor IS k.actor AND a.is_failure = 1) AS failures,
+               (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = k.session AND a.actor IS k.actor AND a.anomaly <> 'none') AS anomalies,
+               f.command_coverage_ms,
+               f.operation_coverage_ms,
+               f.paused_ms
+        FROM (SELECT w.session AS session, e.actor AS actor FROM win_event w JOIN events e ON e.event_id = w.event_id
+              UNION
+              SELECT w.session, a.actor FROM win_span w JOIN activity a ON a.span_id = w.span_id) k
+        JOIN fact_actor f ON f.session = k.session AND f.actor IS k.actor
+        JOIN sessions ss ON ss.session = k.session
+        ORDER BY ss.last_utc DESC, k.session, k.actor IS NOT NULL, k.actor
+        """;
 
-    private static ReportTable Gaps(IReadOnlyList<SessionView> views)
-    {
-        var rows = views.SelectMany(view => view.Gaps.Select(gap => (View: view, Gap: gap)))
-            .OrderByDescending(entry => entry.Gap.End - entry.Gap.Start)
-            .ThenBy(entry => entry.View.Session.Session, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Gap.Start)
-            .Select(entry => new object?[]
-            {
-                entry.View.Session.Session,
-                CommandDisplay.Utc(entry.Gap.Start),
-                CommandDisplay.Utc(entry.Gap.End),
-                (entry.Gap.End - entry.Gap.Start).TotalMilliseconds
-            })
-            .ToArray();
-        return new ReportTable("gaps", ["session", "start_utc", "end_utc", "duration_ms"], rows);
-    }
+    private static ReportTable Actors(AnalyticalDatabase database, ReportSelection selection)
+        => database.Query("actors", ActorsSql, AnalyticalSelection.Parameters(selection));
 
-    private static ReportTable CommandRanking(string name, IReadOnlyList<SessionView> views, bool byFrequency, int? top)
-    {
-        IEnumerable<GroupStats> groups = views.SelectMany(view => view.Listed)
-            .Where(span => span.IsCommand && span.Matched)
-            .GroupBy(span => span.Fingerprint ?? string.Empty, StringComparer.Ordinal)
-            .Select(group => Summarize(group.Key, group.ToArray()));
-        IOrderedEnumerable<GroupStats> ordered = byFrequency
-            ? groups.OrderByDescending(group => group.Executions).ThenByDescending(group => group.SumMs ?? -1).ThenBy(group => group.Key, StringComparer.Ordinal)
-            : groups.OrderByDescending(group => group.SumMs ?? -1).ThenByDescending(group => group.Executions).ThenBy(group => group.Key, StringComparer.Ordinal);
-        IEnumerable<GroupStats> selected = top is { } limit ? ordered.Take(limit) : ordered;
-        var rows = selected.Select((group, index) => new object?[]
-        {
-            index + 1,
-            group.Identity,
-            group.Key,
-            group.Executions,
-            group.Known,
-            group.SumMs,
-            group.AvgMs,
-            group.MaxMs,
-            group.Failures,
-            group.Ambiguous,
-            group.ClockInvalid,
-            group.Sessions,
-            group.Actors,
-            group.Sources
-        }).ToArray();
-        return new ReportTable(name, ["rank", "identity", "command_fingerprint", "executions", "known_executions", "sum_ms", "avg_ms", "max_ms", "failures", "ambiguous", "clock_invalid", "sessions", "actors", "sources"], rows);
-    }
+    private const string GapsSql = """
+        SELECT g.session, g.start_utc, g.end_utc, g.duration_ms
+        FROM fact_gap g
+        JOIN sessions ss ON ss.session = g.session
+        ORDER BY g.duration_ms DESC, g.session, g.start_utc
+        """;
 
-    private static GroupStats Summarize(string fingerprint, IReadOnlyList<AnalysisSpan> group)
-    {
-        double[] known = group.Where(span => span.HasDuration).Select(span => span.DurationMs!.Value).ToArray();
-        string? captured = group.Select(span => span.CommandText).FirstOrDefault(text => text is not null);
-        return new GroupStats(
-            fingerprint,
-            captured ?? CommandDisplay.FingerprintLabel(fingerprint, group.Any(span => span.Sensitive)),
-            group.Count,
-            known.Length,
-            known.Length == 0 ? null : known.Sum(),
-            known.Length == 0 ? null : known.Average(),
-            known.Length == 0 ? null : known.Max(),
-            group.Count(span => span.IsFailure),
-            group.Count(span => span.Ambiguous),
-            group.Count(span => span.ClockInvalid),
-            group.Select(span => span.Session).Distinct(StringComparer.Ordinal).Count(),
-            group.Select(span => span.Actor ?? "(unspecified)").Distinct(StringComparer.Ordinal).Count(),
-            string.Join(';', group.Select(span => span.Source).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
-    }
+    private static ReportTable Gaps(AnalyticalDatabase database) => database.Query("gaps", GapsSql);
 
-    private sealed record GroupStats(string Key, string Identity, int Executions, int Known, double? SumMs, double? AvgMs, double? MaxMs, int Failures, int Ambiguous, int ClockInvalid, int Sessions, int Actors, string Sources);
+    /// <summary>
+    /// Command ranking over matched executions grouped by exact fingerprint. The identity is the captured text when available,
+    /// otherwise the fingerprint label; sums ignore unknown durations and sort them last.
+    /// </summary>
+    private const string CommandsSql = """
+        WITH listed AS (
+            SELECT a.* FROM list_span l JOIN activity a ON a.span_id = l.span_id
+            WHERE a.is_command = 1 AND a.pairing_status = 'matched'),
+        groups AS (
+            SELECT fingerprint,
+                   COALESCE(MAX(command_text), 'sha256:' || fingerprint || CASE WHEN MAX(sensitive) = 1 THEN ' (sensitive)' ELSE '' END) AS identity,
+                   COUNT(*) AS executions,
+                   COUNT(duration_ms) AS known_executions,
+                   SUM(duration_ms) AS sum_ms,
+                   AVG(duration_ms) AS avg_ms,
+                   MAX(duration_ms) AS max_ms,
+                   SUM(is_failure) AS failures,
+                   SUM(ambiguous) AS ambiguous,
+                   SUM(clock_invalid) AS clock_invalid,
+                   COUNT(DISTINCT session) AS sessions,
+                   COUNT(DISTINCT COALESCE(actor, '(unspecified)')) AS actors
+            FROM listed
+            GROUP BY fingerprint)
+        SELECT ROW_NUMBER() OVER (ORDER BY {ORDER}) AS rank,
+               g.identity,
+               g.fingerprint AS command_fingerprint,
+               g.executions, g.known_executions, g.sum_ms, g.avg_ms, g.max_ms, g.failures, g.ambiguous, g.clock_invalid,
+               g.sessions, g.actors,
+               (SELECT group_concat(src, ';') FROM (SELECT DISTINCT x.source AS src FROM listed x WHERE x.fingerprint IS g.fingerprint ORDER BY src)) AS sources
+        FROM groups g
+        ORDER BY {ORDER}
+        LIMIT COALESCE(@top, -1)
+        """;
 
-    private static ReportTable OperationRanking(string name, IReadOnlyList<SessionView> views, int? top)
-    {
-        var groups = views.SelectMany(view => view.Listed)
-            .Where(span => !span.IsCommand && span.Matched)
-            .GroupBy(span => (span.Source, Kind: span.Kind ?? string.Empty, Operation: span.Name ?? string.Empty))
-            .Select(group => (group.Key, Stats: group.ToArray()))
-            .Select(entry => (entry.Key.Source, entry.Key.Kind, entry.Key.Operation, Aggregate: Summarize(entry.Key.Kind + ":" + entry.Key.Operation, entry.Stats)))
-            .OrderByDescending(entry => entry.Aggregate.SumMs ?? -1)
-            .ThenByDescending(entry => entry.Aggregate.Executions)
-            .ThenBy(entry => entry.Source, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Kind, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Operation, StringComparer.Ordinal);
-        IEnumerable<(string Source, string Kind, string Operation, GroupStats Aggregate)> selected = top is { } limit ? groups.Take(limit) : groups;
-        var rows = selected.Select((entry, index) => new object?[]
-        {
-            index + 1,
-            entry.Source,
-            entry.Kind,
-            entry.Operation,
-            entry.Aggregate.Executions,
-            entry.Aggregate.Known,
-            entry.Aggregate.SumMs,
-            entry.Aggregate.AvgMs,
-            entry.Aggregate.MaxMs,
-            entry.Aggregate.Failures,
-            entry.Aggregate.Ambiguous,
-            entry.Aggregate.ClockInvalid,
-            entry.Aggregate.Sessions,
-            entry.Aggregate.Actors
-        }).ToArray();
-        return new ReportTable(name, ["rank", "source", "kind", "name", "executions", "known_executions", "sum_ms", "avg_ms", "max_ms", "failures", "ambiguous", "clock_invalid", "sessions", "actors"], rows);
-    }
+    private const string DurationOrder = "g.sum_ms IS NULL, g.sum_ms DESC, g.executions DESC, g.fingerprint";
+    private const string FrequencyOrder = "g.executions DESC, g.sum_ms IS NULL, g.sum_ms DESC, g.fingerprint";
 
-    private static ReportTable RepeatedIdentities(IReadOnlyList<SessionView> views)
-    {
-        var rows = views.SelectMany(view => view.Listed.Where(span => span.IsCommand && span.Matched).Select(span => (view.Session.Session, span)))
-            .GroupBy(entry => (entry.Session, Actor: entry.span.Actor ?? "(unspecified)", Label: entry.span.Label ?? string.Empty, Fingerprint: entry.span.Fingerprint ?? string.Empty), entry => entry.span)
-            .Where(group => group.Count() > 1)
-            .OrderByDescending(group => group.Count())
-            .ThenBy(group => group.Key.Session, StringComparer.Ordinal)
-            .ThenBy(group => group.Key.Fingerprint, StringComparer.Ordinal)
-            .Select(group => new object?[]
-            {
-                group.Key.Session,
-                group.Key.Actor,
-                group.Key.Label.Length == 0 ? null : group.Key.Label,
-                group.First().Identity,
-                group.Count(),
-                group.Where(span => span.HasDuration).Sum(span => span.DurationMs ?? 0)
-            })
-            .ToArray();
-        return new ReportTable("repeated_identities", ["session", "actor", "label", "identity", "executions", "known_ms"], rows);
-    }
+    private static ReportTable Commands(string name, AnalyticalDatabase database, ReportSelection selection, int? top, bool byFrequency)
+        => database.Query(name, CommandsSql.Replace("{ORDER}", byFrequency ? FrequencyOrder : DurationOrder, StringComparison.Ordinal),
+            AnalyticalSelection.Parameters(selection, top));
 
-    private static readonly string[] TimelineColumns = ["at_utc", "entry", "family", "session", "actor", "source", "identity", "end_utc", "duration_ms", "status", "exit_code", "label", "anomaly", "note"];
+    /// <summary>Operation ranking over matched executions grouped by source, kind and name.</summary>
+    private const string OperationsSql = """
+        WITH listed AS (
+            SELECT a.* FROM list_span l JOIN activity a ON a.span_id = l.span_id
+            WHERE a.is_command = 0 AND a.pairing_status = 'matched'),
+        groups AS (
+            SELECT source, COALESCE(kind, '') AS kind, COALESCE(name, '') AS name,
+                   COUNT(*) AS executions,
+                   COUNT(duration_ms) AS known_executions,
+                   SUM(duration_ms) AS sum_ms,
+                   AVG(duration_ms) AS avg_ms,
+                   MAX(duration_ms) AS max_ms,
+                   SUM(is_failure) AS failures,
+                   SUM(ambiguous) AS ambiguous,
+                   SUM(clock_invalid) AS clock_invalid,
+                   COUNT(DISTINCT session) AS sessions,
+                   COUNT(DISTINCT COALESCE(actor, '(unspecified)')) AS actors
+            FROM listed
+            GROUP BY source, COALESCE(kind, ''), COALESCE(name, ''))
+        SELECT ROW_NUMBER() OVER (ORDER BY g.sum_ms IS NULL, g.sum_ms DESC, g.executions DESC, g.source, g.kind, g.name) AS rank,
+               g.source, g.kind, g.name, g.executions, g.known_executions, g.sum_ms, g.avg_ms, g.max_ms, g.failures,
+               g.ambiguous, g.clock_invalid, g.sessions, g.actors
+        FROM groups g
+        ORDER BY g.sum_ms IS NULL, g.sum_ms DESC, g.executions DESC, g.source, g.kind, g.name
+        LIMIT COALESCE(@top, -1)
+        """;
 
-    private static ReportTable Timeline(IReadOnlyList<SessionView> views, ReportSelection selection)
-    {
-        // Lifecycle and mark annotations are listed only when no execution-specific predicate narrows the selection.
-        bool annotations = !selection.HasFamilyFilter && selection.Status is null && selection.MinDurationMs is null;
-        var entries = new List<(DateTimeOffset At, string Session, long Id, object?[] Row)>();
-        foreach (SessionView view in views)
-        {
-            string session = view.Session.Session;
-            foreach (AnalysisSpan span in view.Listed)
-            {
-                entries.Add((span.AnchorUtc, session, span.StartEventId ?? span.EndEventId ?? 0, new object?[]
-                {
-                    CommandDisplay.Utc(span.AnchorUtc),
-                    span.PairingStatus,
-                    span.IsCommand ? "command" : "operation",
-                    session,
-                    span.Actor ?? "(unspecified)",
-                    span.Source,
-                    span.Identity,
-                    Optional(span.EndUtc),
-                    span.HasDuration ? span.DurationMs : null,
-                    span.EffectiveStatus,
-                    span.ExitCode,
-                    span.Label,
-                    span.Anomaly,
-                    null
-                }));
-            }
+    private static ReportTable Operations(string name, AnalyticalDatabase database, ReportSelection selection, int? top)
+        => database.Query(name, OperationsSql, AnalyticalSelection.Parameters(selection, top));
 
-            if (annotations)
-            {
-                foreach (AnalysisEvent item in view.Events.Where(candidate => !candidate.IsSpanEvent))
-                {
-                    TraceEvent recorded = item.Event;
-                    entries.Add((recorded.TimestampUtc, session, item.EventId, new object?[]
-                    {
-                        CommandDisplay.Utc(recorded.TimestampUtc),
-                        "annotation",
-                        recorded.Type == "mark" ? "mark" : "lifecycle",
-                        session,
-                        recorded.Actor ?? "(unspecified)",
-                        item.Source,
-                        recorded.Type,
-                        null,
-                        null,
-                        null,
-                        null,
-                        recorded.Label,
-                        "none",
-                        recorded.Note
-                    }));
-                }
-            }
-        }
+    private const string RepeatedSql = """
+        SELECT a.session AS session,
+               COALESCE(a.actor, '(unspecified)') AS actor,
+               NULLIF(COALESCE(a.label, ''), '') AS label,
+               COALESCE(MAX(a.command_text), 'sha256:' || a.fingerprint || CASE WHEN MAX(a.sensitive) = 1 THEN ' (sensitive)' ELSE '' END) AS identity,
+               COUNT(*) AS executions,
+               COALESCE(SUM(a.duration_ms), 0) AS known_ms
+        FROM list_span l JOIN activity a ON a.span_id = l.span_id
+        WHERE a.is_command = 1 AND a.pairing_status = 'matched'
+        GROUP BY a.session, COALESCE(a.actor, '(unspecified)'), COALESCE(a.label, ''), COALESCE(a.fingerprint, '')
+        HAVING COUNT(*) > 1
+        ORDER BY executions DESC, a.session, COALESCE(a.fingerprint, '')
+        """;
 
-        var rows = entries.OrderBy(entry => entry.At).ThenBy(entry => entry.Session, StringComparer.Ordinal).ThenBy(entry => entry.Id).Select(entry => entry.Row).ToArray();
-        return new ReportTable("timeline", TimelineColumns, rows);
-    }
+    private static ReportTable RepeatedIdentities(AnalyticalDatabase database, ReportSelection selection)
+        => database.Query("repeated_identities", RepeatedSql, AnalyticalSelection.Parameters(selection));
 
-    private static readonly string[] AnomalyColumns = ["at_utc", "category", "family", "session", "actor", "source", "identity", "pairing_status", "status", "exit_code", "duration_ms", "anomaly", "start_event_id", "end_event_id"];
+    /// <summary>
+    /// Timeline of listed executions and, only without a family, status or duration predicate, lifecycle and mark annotations.
+    /// Rows are ordered by time, session and the start (or end) event sequence.
+    /// </summary>
+    private const string TimelineSql = """
+        WITH timeline_rows AS (
+            SELECT a.anchor_utc AS at_utc, a.pairing_status AS entry,
+                   CASE WHEN a.is_command = 1 THEN 'command' ELSE 'operation' END AS family,
+                   a.session AS session, COALESCE(a.actor, '(unspecified)') AS actor, a.source AS source, a.identity AS identity,
+                   a.end_utc AS end_utc, a.duration_ms AS duration_ms, a.status AS status, a.exit_code AS exit_code,
+                   a.label AS label, a.anomaly AS anomaly, NULL AS note, COALESCE(a.start_event_id, a.end_event_id, 0) AS sort_id
+            FROM list_span l JOIN activity a ON a.span_id = l.span_id
+            UNION ALL
+            SELECT e.timestamp_utc, 'annotation', CASE WHEN e.type = 'mark' THEN 'mark' ELSE 'lifecycle' END,
+                   e.session, COALESCE(e.actor, '(unspecified)'), e.source, e.type,
+                   NULL, NULL, NULL, NULL, e.label, 'none', e.note, e.event_id
+            FROM win_event w JOIN events e ON e.event_id = w.event_id
+            WHERE @annotations = 1 AND e.type NOT IN ('command-start', 'command-end', 'operation-start', 'operation-end'))
+        SELECT at_utc, entry, family, session, actor, source, identity, end_utc, duration_ms, status, exit_code, label, anomaly, note
+        FROM timeline_rows
+        ORDER BY at_utc, session, sort_id
+        """;
+
+    private static ReportTable Timeline(AnalyticalDatabase database, ReportSelection selection)
+        => database.Query("timeline", TimelineSql, AnalyticalSelection.Parameters(selection));
 
     /// <summary>
     /// Actual failures (recorded failed, interrupted or incomplete, or a nonzero exit code) and pairing anomalies (unmatched,
     /// ambiguous or clock-invalid). The category column keeps them apart; a row can be both.
     /// </summary>
-    private static ReportTable Anomalies(string name, IReadOnlyList<SessionView> views, bool includeFailures)
-    {
-        var entries = views.SelectMany(view => view.Listed
-                .Where(span => span.Anomaly != "none" || (includeFailures && span.IsFailure))
-                .Select(span => (At: span.AnchorUtc, Session: view.Session.Session, Span: span)))
-            .OrderBy(entry => entry.At)
-            .ThenBy(entry => entry.Session, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Span.StartEventId ?? entry.Span.EndEventId ?? 0)
-            .Select(entry => new object?[]
-            {
-                CommandDisplay.Utc(entry.At),
-                entry.Span.IsFailure && entry.Span.Anomaly != "none" ? "failure+anomaly" : entry.Span.IsFailure ? "failure" : "anomaly",
-                entry.Span.IsCommand ? "command" : "operation",
-                entry.Session,
-                entry.Span.Actor ?? "(unspecified)",
-                entry.Span.Source,
-                entry.Span.Identity,
-                entry.Span.PairingStatus,
-                entry.Span.EffectiveStatus,
-                entry.Span.ExitCode,
-                entry.Span.HasDuration ? entry.Span.DurationMs : null,
-                entry.Span.Anomaly,
-                entry.Span.StartEventId,
-                entry.Span.EndEventId
-            })
-            .ToArray();
-        return new ReportTable(name, AnomalyColumns, entries);
-    }
+    private const string AnomaliesSql = """
+        SELECT a.anchor_utc AS at_utc,
+               CASE WHEN a.is_failure = 1 AND a.anomaly <> 'none' THEN 'failure+anomaly' WHEN a.is_failure = 1 THEN 'failure' ELSE 'anomaly' END AS category,
+               CASE WHEN a.is_command = 1 THEN 'command' ELSE 'operation' END AS family,
+               a.session AS session, COALESCE(a.actor, '(unspecified)') AS actor, a.source AS source, a.identity AS identity,
+               a.pairing_status AS pairing_status, a.status AS status, a.exit_code AS exit_code, a.duration_ms AS duration_ms,
+               a.anomaly AS anomaly, a.start_event_id AS start_event_id, a.end_event_id AS end_event_id
+        FROM list_span l JOIN activity a ON a.span_id = l.span_id
+        WHERE a.anomaly <> 'none' OR (@includeFailures = 1 AND a.is_failure = 1)
+        ORDER BY a.anchor_utc, a.session, COALESCE(a.start_event_id, a.end_event_id, 0)
+        """;
 
-    private static readonly string[] RawColumns =
-    [
-        "event_id", "session", "session_sequence", "actor", "source", "timestamp_utc", "type", "command_text", "command_fingerprint",
-        "sensitive", "label", "kind", "name", "exit_code", "status", "note", "invocation_id"
-    ];
+    private static ReportTable Anomalies(string name, AnalyticalDatabase database, ReportSelection selection, bool includeFailures)
+        => database.Query(name, AnomaliesSql, AnalyticalSelection.Parameters(selection, includeFailures: includeFailures));
 
-    private static ReportTable Raw(IReadOnlyList<SessionView> views)
-    {
-        var rows = views.SelectMany(view => view.ListedEvents.Select(item => (Session: view.Session.Session, Item: item)))
-            .OrderBy(entry => entry.Item.Event.TimestampUtc)
-            .ThenBy(entry => entry.Session, StringComparer.Ordinal)
-            .ThenBy(entry => entry.Item.SessionSequence)
-            .Select(entry => new object?[]
-            {
-                entry.Item.EventId,
-                entry.Session,
-                entry.Item.SessionSequence,
-                entry.Item.Event.Actor,
-                entry.Item.Source,
-                CommandDisplay.Utc(entry.Item.Event.TimestampUtc),
-                entry.Item.Event.Type,
-                entry.Item.Event.CommandText,
-                entry.Item.Event.CommandFingerprint,
-                entry.Item.Event.Sensitive,
-                entry.Item.Event.Label,
-                entry.Item.Event.Kind,
-                entry.Item.Event.Name,
-                entry.Item.Event.ExitCode,
-                entry.Item.Event.Status,
-                entry.Item.Event.Note,
-                entry.Item.Event.InvocationId
-            })
-            .ToArray();
-        return new ReportTable("events", RawColumns, rows);
-    }
+    private const string RawSql = """
+        SELECT e.event_id, e.session, e.session_seq AS session_sequence, e.actor, e.source, e.timestamp_utc, e.type,
+               e.command_text, e.command_fingerprint, e.sensitive, e.label, e.kind, e.name, e.exit_code, e.status, e.note, e.invocation_id
+        FROM list_event l JOIN events e ON e.event_id = l.event_id
+        ORDER BY e.timestamp_utc, e.session, e.session_seq
+        """;
 
-    private static IReadOnlyList<string> Notes(ReportSelection selection, IReadOnlyList<SessionView> views, string store)
+    private static ReportTable Raw(AnalyticalDatabase database, ReportSelection selection)
+        => database.Query("events", RawSql, AnalyticalSelection.Parameters(selection));
+
+    /// <summary>Counts that decide which contextual notes apply. They are read from the same selection as the report rows.</summary>
+    private const string NoteFlagsSql = """
+        SELECT
+            (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.ambiguous = 1) AS ambiguous_spans,
+            (SELECT COUNT(*) FROM fact_session WHERE ambiguous_pauses = 1) AS ambiguous_pauses,
+            (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.clock_invalid = 1) AS clock_invalid_spans,
+            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source IN ('claude', 'codex')) AS hook_events,
+            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source = 'manual') AS manual_events,
+            (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.sensitive = 1) AS sensitive_spans,
+            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.actor IS NULL) AS unspecified_actor_events
+        """;
+
+    private static IReadOnlyList<string> Notes(AnalyticalDatabase database, ReportSelection selection, long sessions, string store)
     {
+        object?[] flags = database.Query("notes", NoteFlagsSql).Rows[0];
+        long Flag(int index) => Convert.ToInt64(flags[index], CultureInfo.InvariantCulture);
+
         var notes = new List<string>();
-        if (views.Count == 0)
+        if (sessions == 0)
         {
             notes.Add(selection.Scope == SessionScopeKind.Explicit
                 ? $"No recorded events for session '{selection.SessionKey}' in the configured store; an empty selection is a valid result."
@@ -369,56 +298,46 @@ internal static class TraceReports
         notes.Add("Coverage is contextual: it uses session, time, actor and source selection only. --command, --kind, --status and --min-duration change listings and counts, not coverage.");
         notes.Add("Coverage is an interval union after actor-specific pauses are removed. Unattributed gaps are not model thinking time; they may include latency, human waiting, unwrapped commands, uninstrumented MCP activity or paused intervals.");
         notes.Add("Durations are UTC timestamp differences between recorded endpoints, not measured process runtimes. A matched execution keeps its full observed duration even when it extends outside the window.");
-        if (views.Count > 1)
+        if (sessions > 1)
         {
             notes.Add("Coverage and gap totals across several sessions are sums of per-session figures. Sessions may overlap in time, so these are not wall-clock time.");
         }
 
-        IEnumerable<AnalysisSpan> spans = views.SelectMany(view => view.Context);
-        if (spans.Any(span => span.Ambiguous))
+        if (Flag(0) > 0)
         {
             notes.Add("Ambiguous FIFO pairings are estimates and are flagged. Identical overlapping commands pair first in, first out; distinct --label values avoid the ambiguity.");
         }
 
-        if (views.Any(view => view.Session.AmbiguousPauses))
+        if (Flag(1) > 0)
         {
             notes.Add("AMBIGUOUS pause/resume FIFO interpretation: identical overlapping pauses of one actor pair first in, first out, so that actor's pause coverage is an estimate for the affected session.");
         }
 
-        if (spans.Any(span => span.ClockInvalid))
+        if (Flag(2) > 0)
         {
             notes.Add("Invalid-clock pairs (end before start) have no duration and are counted as anomalies, never as successes or failures.");
         }
 
-        if (views.Any(view => view.Events.Any(item => item.Source is "claude" or "codex")))
+        if (Flag(3) > 0)
         {
             notes.Add("Hook-observed records are observations at documented native hook callbacks, not complete process monitoring. Native exit codes are never inferred, and an observed result is neither success nor failure.");
         }
 
-        if (views.Any(view => view.Events.Any(item => item.Source == "manual")))
+        if (Flag(4) > 0)
         {
             notes.Add("Manual command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands.");
         }
 
-        if (spans.Any(span => span.Sensitive))
+        if (Flag(5) > 0)
         {
             notes.Add("Sensitive commands are identified only by unkeyed SHA-256 fingerprints. These support matching; they do not protect low-entropy secrets from guessing.");
         }
 
-        if (views.Any(view => view.Events.Any(item => item.Event.Actor is null)))
+        if (Flag(6) > 0)
         {
             notes.Add("Actor attribution is incomplete where callers omitted --actor; independent writers may share an undifferentiated stream.");
         }
 
         return notes;
     }
-
-    private static object? Optional(DateTimeOffset? instant) => instant is { } value ? CommandDisplay.Utc(value) : null;
-
-    private static string ActorList(SessionView view)
-        => view.Actors.Count == 0 ? "none" : string.Join(';', view.Actors.Select(actor => actor.Actor ?? "(unspecified)"));
-
-    private static string SourceList(SessionView view)
-        => view.Events.Count == 0 ? "none"
-            : string.Join(';', view.Events.GroupBy(item => item.Source, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}={group.Count()}"));
 }

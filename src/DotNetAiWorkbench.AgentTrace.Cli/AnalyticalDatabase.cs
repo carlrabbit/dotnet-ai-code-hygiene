@@ -166,6 +166,7 @@ internal sealed class AnalyticalDatabase : IDisposable
             create.ExecuteNonQuery();
         }
 
+        AnalyticalSelection.CreateTables(this);
         Populate(snapshot);
     }
 
@@ -186,21 +187,7 @@ internal sealed class AnalyticalDatabase : IDisposable
                     continue;
                 }
 
-                set++;
-                string[] columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
-                var rows = new List<object?[]>();
-                while (reader.Read())
-                {
-                    var row = new object?[reader.FieldCount];
-                    for (int index = 0; index < row.Length; index++)
-                    {
-                        row[index] = reader.IsDBNull(index) ? null : reader.GetValue(index) is byte[] bytes ? Convert.ToBase64String(bytes) : reader.GetValue(index);
-                    }
-
-                    rows.Add(row);
-                }
-
-                results.Add(new ReportTable($"result-{set}", columns, rows));
+                results.Add(ReadTable($"result-{++set}", reader));
             }
             while (reader.NextResult());
         }
@@ -210,6 +197,76 @@ internal sealed class AnalyticalDatabase : IDisposable
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// Runs one parameterized SELECT and returns its result set under <paramref name="name"/>. Every predefined report reads its
+    /// rows through this method, the same path that ad hoc SQL uses. Parameters the statement does not name are ignored.
+    /// </summary>
+    public ReportTable Query(string name, string sql, params (string Name, object? Value)[] parameters)
+    {
+        try
+        {
+            using SqliteCommand command = Bind(sql, parameters);
+            using SqliteDataReader reader = command.ExecuteReader();
+            return ReadTable(name, reader);
+        }
+        catch (SqliteException ex)
+        {
+            throw new TraceException($"SQL error in '{name}': {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Runs one or more parameterized statements that return no rows (selection setup and fact preparation).</summary>
+    public void Run(string sql, params (string Name, object? Value)[] parameters)
+    {
+        try
+        {
+            using SqliteCommand command = Bind(sql, parameters);
+            command.ExecuteNonQuery();
+        }
+        catch (SqliteException ex)
+        {
+            throw new TraceException($"SQL error: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Inserts positional rows into a table in its own transaction (used for interval facts computed in C#).</summary>
+    internal void InsertRows(string table, IReadOnlyList<object?[]> rows)
+    {
+        using SqliteTransaction transaction = _connection.BeginTransaction();
+        Insert(table, transaction, rows);
+        transaction.Commit();
+    }
+
+    private SqliteCommand Bind(string sql, (string Name, object? Value)[] parameters)
+    {
+        SqliteCommand command = _connection.CreateCommand();
+        command.CommandText = sql;
+        foreach ((string name, object? value) in parameters.Where(parameter => sql.Contains(parameter.Name, StringComparison.Ordinal)))
+        {
+            command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        }
+
+        return command;
+    }
+
+    private static ReportTable ReadTable(string name, SqliteDataReader reader)
+    {
+        string[] columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+        var rows = new List<object?[]>();
+        while (reader.Read())
+        {
+            var row = new object?[reader.FieldCount];
+            for (int index = 0; index < row.Length; index++)
+            {
+                row[index] = reader.IsDBNull(index) ? null : reader.GetValue(index) is byte[] bytes ? Convert.ToBase64String(bytes) : reader.GetValue(index);
+            }
+
+            rows.Add(row);
+        }
+
+        return new ReportTable(name, columns, rows);
     }
 
     /// <summary>The tables and columns that exist in this database, as SQLite reports them, with their documented meaning.</summary>
@@ -245,7 +302,6 @@ internal sealed class AnalyticalDatabase : IDisposable
         var events = new List<object?[]>();
         var commands = new List<object?[]>();
         var operations = new List<object?[]>();
-        long commandId = 1, operationId = 1;
         foreach (SessionAnalysis session in snapshot.Sessions)
         {
             foreach (AnalysisEvent item in session.Events)
@@ -270,11 +326,11 @@ internal sealed class AnalyticalDatabase : IDisposable
                 ];
                 if (span.IsCommand)
                 {
-                    commands.Add([commandId++, .. common, span.CommandText, span.Fingerprint, Flag(span.Sensitive), span.Label, span.InvocationId]);
+                    commands.Add([span.SpanId, .. common, span.CommandText, span.Fingerprint, Flag(span.Sensitive), span.Label, span.InvocationId]);
                 }
                 else
                 {
-                    operations.Add([operationId++, .. common, span.Kind, span.Name, span.Label, span.InvocationId]);
+                    operations.Add([span.SpanId, .. common, span.Kind, span.Name, span.Label, span.InvocationId]);
                 }
             }
         }
@@ -283,37 +339,83 @@ internal sealed class AnalyticalDatabase : IDisposable
         Insert("commands", transaction, commands);
         Insert("operations", transaction, operations);
 
-        var sessionRows = new List<object?[]>();
-        var actorRows = new List<object?[]>();
-        var gapRows = new List<object?[]>();
+        // Interval facts are the only C# computed here: every record is relevant and inside the unbounded window. SQL then derives
+        // the counts and the schema tables from the base rows and these facts, so the full-store tables use the same engine.
+        var factSessions = new List<object?[]>();
+        var factActors = new List<object?[]>();
+        var factGaps = new List<object?[]>();
         foreach (SessionAnalysis session in snapshot.Sessions)
         {
-            SessionView view = TraceViews.Build(session, ReportSelection.Unfiltered);
-            sessionRows.Add([
-                session.Session, view.Actors.Count, view.Events.Count, SourceCounts(view.Events),
-                view.CommandPairs, view.OperationPairs, view.Failures, view.Anomalies,
-                CommandDisplay.Utc(session.FirstUtc), CommandDisplay.Utc(session.LastUtc), view.WindowMs,
-                view.CommandCoverageMs, view.OperationCoverageMs, view.CombinedCoverageMs, view.GapMs, view.PausedMs
+            SessionFacts facts = SessionIntervals.Compute(
+                session, session.Events, session.Spans,
+                session.Events.Select(item => item.EventId).ToHashSet(), session.Spans.Select(span => span.SpanId).ToHashSet(), null, null);
+            factSessions.Add([
+                facts.Session, Optional(facts.WindowStart), Optional(facts.WindowEnd), facts.WindowMs, facts.CommandCoverageMs,
+                facts.OperationCoverageMs, facts.CombinedCoverageMs, facts.PausedMs, facts.GapMs, Flag(facts.AmbiguousPauses)
             ]);
-            foreach (ActorStats actor in view.Actors)
+            foreach (ActorFacts actor in facts.Actors)
             {
-                actorRows.Add([
-                    session.Session, actor.Actor, actor.Events, actor.CommandPairs, actor.OperationPairs, actor.Failures, actor.Anomalies,
-                    actor.CommandCoverageMs, actor.OperationCoverageMs, actor.PausedMs
-                ]);
+                factActors.Add([facts.Session, actor.Actor, actor.CommandCoverageMs, actor.OperationCoverageMs, actor.PausedMs]);
             }
 
-            foreach ((DateTimeOffset start, DateTimeOffset end) in view.Gaps)
+            foreach ((DateTimeOffset start, DateTimeOffset end) in facts.Gaps)
             {
-                gapRows.Add([session.Session, CommandDisplay.Utc(start), CommandDisplay.Utc(end), (end - start).TotalMilliseconds]);
+                factGaps.Add([facts.Session, CommandDisplay.Utc(start), CommandDisplay.Utc(end), (end - start).TotalMilliseconds]);
             }
         }
 
-        Insert("sessions", transaction, sessionRows);
-        Insert("actors", transaction, actorRows);
-        Insert("gaps", transaction, gapRows);
+        Insert("fact_session", transaction, factSessions);
+        Insert("fact_actor", transaction, factActors);
+        Insert("fact_gap", transaction, factGaps);
+        ExecuteIn(transaction, PopulateSessions);
+        ExecuteIn(transaction, PopulateActors);
+        ExecuteIn(transaction, PopulateGaps);
         transaction.Commit();
     }
+
+    private void ExecuteIn(SqliteTransaction transaction, string sql)
+    {
+        using SqliteCommand command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private const string PopulateSessions = """
+        INSERT INTO sessions (session, actor_count, event_count, sources, command_pairs, operation_pairs, failures, anomalies,
+                              first_utc, last_utc, observed_ms, command_coverage_ms, operation_coverage_ms, combined_coverage_ms, gap_ms, paused_ms)
+        SELECT f.session,
+               (SELECT COUNT(*) FROM (SELECT actor FROM events WHERE session = f.session UNION SELECT actor FROM activity WHERE session = f.session)),
+               (SELECT COUNT(*) FROM events WHERE session = f.session),
+               (SELECT COALESCE(group_concat(part, ';'), 'none') FROM (SELECT source || '=' || COUNT(*) AS part FROM events WHERE session = f.session GROUP BY source ORDER BY source)),
+               (SELECT COUNT(*) FROM commands WHERE session = f.session AND pairing_status = 'matched'),
+               (SELECT COUNT(*) FROM operations WHERE session = f.session AND pairing_status = 'matched'),
+               (SELECT COUNT(*) FROM activity WHERE session = f.session AND is_failure = 1),
+               (SELECT COUNT(*) FROM activity WHERE session = f.session AND anomaly <> 'none'),
+               (SELECT MIN(timestamp_utc) FROM events WHERE session = f.session),
+               (SELECT MAX(timestamp_utc) FROM events WHERE session = f.session),
+               f.window_ms, f.command_coverage_ms, f.operation_coverage_ms, f.combined_coverage_ms, f.gap_ms, f.paused_ms
+        FROM fact_session f
+        """;
+
+    private const string PopulateActors = """
+        INSERT INTO actors (session, actor, event_count, command_pairs, operation_pairs, failures, anomalies,
+                            command_coverage_ms, operation_coverage_ms, paused_ms)
+        SELECT k.session, k.actor,
+               (SELECT COUNT(*) FROM events e WHERE e.session = k.session AND e.actor IS k.actor),
+               (SELECT COUNT(*) FROM commands c WHERE c.session = k.session AND c.actor IS k.actor AND c.pairing_status = 'matched'),
+               (SELECT COUNT(*) FROM operations o WHERE o.session = k.session AND o.actor IS k.actor AND o.pairing_status = 'matched'),
+               (SELECT COUNT(*) FROM activity a WHERE a.session = k.session AND a.actor IS k.actor AND a.is_failure = 1),
+               (SELECT COUNT(*) FROM activity a WHERE a.session = k.session AND a.actor IS k.actor AND a.anomaly <> 'none'),
+               f.command_coverage_ms, f.operation_coverage_ms, f.paused_ms
+        FROM (SELECT session, actor FROM events UNION SELECT session, actor FROM activity) k
+        JOIN fact_actor f ON f.session = k.session AND f.actor IS k.actor
+        """;
+
+    private const string PopulateGaps = """
+        INSERT INTO gaps (session, start_utc, end_utc, duration_ms)
+        SELECT session, start_utc, end_utc, duration_ms FROM fact_gap
+        """;
 
     private void Insert(string table, SqliteTransaction transaction, IReadOnlyList<object?[]> rows)
     {
@@ -346,9 +448,6 @@ internal sealed class AnalyticalDatabase : IDisposable
 
     private static int Flag(bool value) => value ? 1 : 0;
     private static object? Optional(DateTimeOffset? value) => value is { } instant ? CommandDisplay.Utc(instant) : null;
-
-    private static string SourceCounts(IReadOnlyList<AnalysisEvent> events)
-        => events.Count == 0 ? "none" : string.Join(';', events.GroupBy(item => item.Source, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).Select(group => $"{group.Key}={group.Count()}"));
 
     public void Dispose() => _connection.Dispose();
 }

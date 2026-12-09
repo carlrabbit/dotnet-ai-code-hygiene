@@ -1,19 +1,24 @@
+using System.Globalization;
 using DotNetAiWorkbench.AgentTrace;
 
 namespace DotNetAiWorkbench.AgentTrace.Tests;
 
-/// <summary>Deterministic fixed-clock window semantics (in-process) and JSONL/SQLite parity over identical recordings (CLI).</summary>
+/// <summary>
+/// Deterministic fixed-clock window semantics checked through the SQL selection that every predefined report uses, and
+/// JSONL/SQLite parity over identical recordings (CLI).
+/// </summary>
 public sealed class AnalyticalWindowAndParityTests
 {
-    private static readonly System.Globalization.CultureInfo Invariant = System.Globalization.CultureInfo.InvariantCulture;
+    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     private static DateTimeOffset At(string value) => DateTimeOffset.Parse(value, Invariant);
 
-    private static StoredEvent Command(long sequence, string session, string actor, string type, string command, string timestamp, int? exitCode = null)
+    private static StoredEvent Command(long sequence, string session, string actor, string type, string command, string timestamp, int? exitCode = null, string? source = null)
         => new(sequence, new TraceEvent
         {
             Session = session,
             Actor = actor,
+            Source = source,
             Type = type,
             TimestampUtc = At(timestamp),
             CommandText = command,
@@ -31,6 +36,20 @@ public sealed class AnalyticalWindowAndParityTests
             MinDuration: null, Top: null, Detailed: false, Format: "text", Present: options);
     }
 
+    /// <summary>The selection engine for one invocation: the same calls that <see cref="TraceReports.Build"/> makes.</summary>
+    private static AnalyticalDatabase Analyze(TraceSnapshot snapshot, ReportSelection selection)
+    {
+        var database = new AnalyticalDatabase(snapshot);
+        AnalyticalSelection.Apply(database, snapshot, selection);
+        return database;
+    }
+
+    private static object? Cell(AnalyticalDatabase database, string sql) => database.Query("probe", sql).Rows.Single()[0];
+
+    private static double Num(AnalyticalDatabase database, string sql) => Convert.ToDouble(Cell(database, sql), Invariant);
+
+    private static string? Text(AnalyticalDatabase database, string sql) => Cell(database, sql) as string;
+
     [Test]
     public async Task MidnightPairIsFullDurationButOnlyInWindowCoverageIsCountedForTheDay()
     {
@@ -42,15 +61,13 @@ public sealed class AnalyticalWindowAndParityTests
             Command(1, "S", "a", "command-start", "midnight-build", "2026-12-09T23:59:00Z"),
             Command(2, "S", "a", "command-end", "midnight-build", "2026-12-10T00:02:00Z", exitCode: 0),
         };
-        DateTimeOffset now = At("2026-12-10T12:00:00Z");
         TraceSnapshot snapshot = TraceSnapshot.Build(stored);
-        ReportSelection selection = ReportPlanner.Plan(Request("--today"), now, TimeZoneInfo.Utc);
+        ReportSelection selection = ReportPlanner.Plan(Request("--today"), At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
 
-        SessionView view = TraceViews.Build(TraceViews.Choose(snapshot, selection).Single(), selection);
-        AnalysisSpan span = view.Listed.Single(candidate => candidate.IsCommand);
-        await Assert.That(span.DurationMs).IsEqualTo(180000d);
-        await Assert.That(view.CommandCoverageMs).IsEqualTo(120000d);
-        await Assert.That(view.Gaps.Count).IsEqualTo(0);
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT duration_ms FROM commands")).IsEqualTo(180000d);
+        await Assert.That(Num(database, "SELECT command_coverage_ms FROM fact_session")).IsEqualTo(120000d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM fact_gap")).IsEqualTo(0d);
     }
 
     [Test]
@@ -66,9 +83,8 @@ public sealed class AnalyticalWindowAndParityTests
         TraceSnapshot snapshot = TraceSnapshot.Build(stored);
         ReportSelection selection = ReportPlanner.Plan(Request(), At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
 
-        IReadOnlyList<SessionAnalysis> chosen = TraceViews.Choose(snapshot, selection);
-        await Assert.That(chosen.Count).IsEqualTo(1);
-        await Assert.That(chosen[0].Session).IsEqualTo("newer");
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Text(database, "SELECT group_concat(session) FROM shown_session")).IsEqualTo("newer");
     }
 
     [Test]
@@ -86,16 +102,112 @@ public sealed class AnalyticalWindowAndParityTests
         TraceSnapshot snapshot = TraceSnapshot.Build(stored);
         ReportSelection selection = ReportPlanner.Plan(Request("--all", "--today"), At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
 
-        var views = TraceViews.Choose(snapshot, selection).Select(session => TraceViews.Build(session, selection)).ToArray();
-        await Assert.That(views.Length).IsEqualTo(2);
-        await Assert.That(views.Single(view => view.Session.Session == "S").Listed.Count(span => span.IsCommand)).IsEqualTo(1);
-        await Assert.That(views.Single(view => view.Session.Session == "T").Listed.Count(span => span.IsCommand)).IsEqualTo(1);
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM shown_session")).IsEqualTo(2d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = 'S' AND a.is_command = 1"))
+            .IsEqualTo(1d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = 'T' AND a.is_command = 1"))
+            .IsEqualTo(1d);
+
         // S was observed yesterday too, so its in-window observed window starts at local midnight and the only gap is
         // midnight to its first in-window command. T's activity must not create or erase any of S's gap.
-        (DateTimeOffset gapStart, DateTimeOffset gapEnd) = views.Single(view => view.Session.Session == "S").Gaps.Single();
-        await Assert.That(gapStart).IsEqualTo(At("2026-12-10T00:00:00Z"));
-        await Assert.That(gapEnd).IsEqualTo(At("2026-12-10T08:00:00Z"));
-        await Assert.That(views.Single(view => view.Session.Session == "T").Gaps.Count).IsEqualTo(0);
+        await Assert.That(Text(database, "SELECT start_utc || '|' || end_utc FROM fact_gap WHERE session = 'S'"))
+            .IsEqualTo(CommandDisplay.Utc(At("2026-12-10T00:00:00Z")) + "|" + CommandDisplay.Utc(At("2026-12-10T08:00:00Z")));
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM fact_gap WHERE session = 'T'")).IsEqualTo(0d);
+    }
+
+    [Test]
+    public async Task WindowBoundariesZeroDurationAndReversedClocksFollowTheDocumentedRules()
+    {
+        // Window [10:00, 12:00). Half-open: a command ending exactly at 10:00 is out, one starting exactly at 12:00 is out.
+        // A positive span crossing the whole window is in with its full duration, and only its in-window part is coverage.
+        // Zero-duration and reversed-clock spans are placed by their start; a reversed clock has no duration but keeps its failure.
+        var stored = new[]
+        {
+            Command(1, "E", "a", "command-start", "boundary-early", "2026-12-10T09:00:00Z"),
+            Command(2, "E", "a", "command-end", "boundary-early", "2026-12-10T10:00:00Z", exitCode: 0),
+            Command(3, "E", "a", "command-start", "boundary-late", "2026-12-10T12:00:00Z"),
+            Command(4, "E", "a", "command-end", "boundary-late", "2026-12-10T12:05:00Z", exitCode: 0),
+            Command(5, "E", "a", "command-start", "crossing", "2026-12-10T09:30:00Z"),
+            Command(6, "E", "a", "command-end", "crossing", "2026-12-10T13:00:00Z", exitCode: 0),
+            Command(7, "E", "a", "command-start", "zero", "2026-12-10T11:00:00Z"),
+            Command(8, "E", "a", "command-end", "zero", "2026-12-10T11:00:00Z", exitCode: 0),
+            Command(9, "E", "a", "command-start", "reversed", "2026-12-10T11:30:00Z"),
+            Command(10, "E", "a", "command-end", "reversed", "2026-12-10T11:20:00Z", exitCode: 3),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportRequest request = Request("--since", "--until") with
+        {
+            Since = "2026-12-10T10:00:00Z",
+            Until = "2026-12-10T12:00:00Z",
+        };
+        ReportSelection selection = ReportPlanner.Plan(request, At("2026-12-10T23:00:00Z"), TimeZoneInfo.Utc);
+
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.command_text = 'boundary-early'"))
+            .IsEqualTo(0d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.command_text = 'boundary-late'"))
+            .IsEqualTo(0d);
+        await Assert.That(Num(database, "SELECT duration_ms FROM commands WHERE command_text = 'crossing'")).IsEqualTo(12600000d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span")).IsEqualTo(3d);
+        await Assert.That(Num(database, "SELECT window_ms FROM fact_session")).IsEqualTo(7200000d);
+        await Assert.That(Num(database, "SELECT command_coverage_ms FROM fact_session")).IsEqualTo(7200000d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM fact_gap")).IsEqualTo(0d);
+
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM commands WHERE command_text = 'zero' AND duration_ms = 0")).IsEqualTo(1d);
+        await Assert.That(Cell(database, "SELECT duration_ms FROM commands WHERE command_text = 'reversed'")).IsNull();
+        await Assert.That(Text(database, "SELECT anomaly FROM activity WHERE identity = 'reversed'")).IsEqualTo("clock-invalid");
+        await Assert.That(Num(database, "SELECT is_failure FROM activity WHERE identity = 'reversed'")).IsEqualTo(1d);
+    }
+
+    [Test]
+    public async Task ActorSelectionWithoutMatchesOmitsEverySessionAndItsWindow()
+    {
+        var stored = new[]
+        {
+            Command(1, "idle", "a", "command-start", "build", "2026-12-10T08:00:00Z"),
+            Command(2, "idle", "a", "command-end", "build", "2026-12-10T08:00:02Z", exitCode: 0),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportRequest request = Request("--all", "--actor") with { All = true, Actor = "nobody" };
+        ReportSelection selection = ReportPlanner.Plan(request, At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
+
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM shown_session")).IsEqualTo(0d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM fact_session")).IsEqualTo(0d);
+    }
+
+    [Test]
+    public async Task CommandTotalsEqualAnIndependentSqlQueryOverTheSameFixture()
+    {
+        var stored = new[]
+        {
+            Command(1, "P", "a", "command-start", "dotnet build", "2026-12-10T10:00:00Z"),
+            Command(2, "P", "a", "command-end", "dotnet build", "2026-12-10T10:02:00Z", exitCode: 0),
+            Command(3, "P", "b", "command-start", "dotnet build", "2026-12-10T11:00:00Z"),
+            Command(4, "P", "b", "command-end", "dotnet build", "2026-12-10T11:01:00Z", exitCode: 3),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportSelection selection = ReportPlanner.Plan(Request("--all"), At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
+
+        ReportDocument document = TraceReports.Build("commands", snapshot, selection, "test-store");
+        object?[] reported = document.Tables.Single().Rows.Single();
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        object?[] independent = database.Query("independent",
+            "SELECT COUNT(*), COUNT(duration_ms), SUM(duration_ms), AVG(duration_ms), MAX(duration_ms), SUM(is_failure) FROM commands WHERE command_text = 'dotnet build'").Rows.Single();
+
+        // Manually known: 120000 + 60000 ms, average 90000, maximum 120000, one failure (exit code 3) and no anomalies.
+        await Assert.That(Convert.ToInt64(reported[3], Invariant)).IsEqualTo(2L);
+        await Assert.That(Convert.ToDouble(reported[5], Invariant)).IsEqualTo(180000d);
+        await Assert.That(Convert.ToDouble(reported[6], Invariant)).IsEqualTo(90000d);
+        await Assert.That(Convert.ToDouble(reported[7], Invariant)).IsEqualTo(120000d);
+        await Assert.That(Convert.ToInt64(reported[8], Invariant)).IsEqualTo(1L);
+
+        await Assert.That(Convert.ToInt64(independent[0], Invariant)).IsEqualTo(Convert.ToInt64(reported[3], Invariant));
+        await Assert.That(Convert.ToDouble(independent[2], Invariant)).IsEqualTo(Convert.ToDouble(reported[5], Invariant));
+        await Assert.That(Convert.ToDouble(independent[3], Invariant)).IsEqualTo(Convert.ToDouble(reported[6], Invariant));
+        await Assert.That(Convert.ToDouble(independent[4], Invariant)).IsEqualTo(Convert.ToDouble(reported[7], Invariant));
+        await Assert.That(Convert.ToInt64(independent[5], Invariant)).IsEqualTo(Convert.ToInt64(reported[8], Invariant));
     }
 
     [Test]

@@ -12,7 +12,7 @@ internal sealed record TraceSnapshot(IReadOnlyList<SessionAnalysis> Sessions)
     public static TraceSnapshot Build(IReadOnlyList<StoredEvent> stored)
     {
         var sessions = new List<SessionAnalysis>();
-        long nextEventId = 1;
+        long nextEventId = 1, nextSpanId = 1;
         foreach (IGrouping<string, StoredEvent> group in stored.GroupBy(item => item.Event.Session, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal))
         {
             string session = group.Key;
@@ -54,6 +54,11 @@ internal sealed record TraceSnapshot(IReadOnlyList<SessionAnalysis> Sessions)
             foreach (int index in projection.UnmatchedOperationEnds)
             {
                 spans.Add(Endpoint(session, false, projection.Events[index].Event, eventIds[index], isStart: false));
+            }
+
+            for (int index = 0; index < spans.Count; index++)
+            {
+                spans[index] = spans[index] with { SpanId = nextSpanId++ };
             }
 
             DateTimeOffset first = projection.Events.Min(item => item.Event.TimestampUtc);
@@ -112,6 +117,9 @@ internal sealed record AnalysisEvent(long EventId, int SessionSequence, TraceEve
 internal sealed record AnalysisSpan
 {
     public required string Session { get; init; }
+    /// <summary>Snapshot-wide identifier shared by the commands and operations tables and the selection tables.</summary>
+    public long SpanId { get; init; }
+
     public required bool IsCommand { get; init; }
     public TraceEvent? Start { get; init; }
     public TraceEvent? End { get; init; }
