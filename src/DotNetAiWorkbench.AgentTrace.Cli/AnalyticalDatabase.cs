@@ -159,6 +159,13 @@ internal sealed class AnalyticalDatabase : IDisposable
         AnalyticalSqlite.EnsureProvider();
         _connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = ":memory:", Pooling = false }.ToString());
         _connection.Open();
+
+        // Case-insensitive, Unicode-aware substring test used by --command and available to SQL as contains_text(text, pattern).
+        // SQLite's own lower() is ASCII-only, so it cannot provide this matching.
+        _connection.CreateFunction<string?, string?, bool>(
+            "contains_text",
+            (text, pattern) => text is not null && pattern is not null && text.Contains(pattern, StringComparison.OrdinalIgnoreCase),
+            isDeterministic: true);
         foreach (SchemaTable table in AnalyticalSchema.Tables)
         {
             using SqliteCommand create = _connection.CreateCommand();

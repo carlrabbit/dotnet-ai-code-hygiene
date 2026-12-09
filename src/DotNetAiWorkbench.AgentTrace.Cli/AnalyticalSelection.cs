@@ -167,7 +167,7 @@ internal static class AnalyticalSelection
         INSERT INTO list_event (event_id)
         SELECT w.event_id FROM win_event w JOIN events e ON e.event_id = w.event_id
         WHERE (@family = 0
-               OR (e.type = 'command-start' AND @command IS NOT NULL AND instr(lower(e.command_text), lower(@command)) > 0)
+               OR (e.type = 'command-start' AND @command IS NOT NULL AND contains_text(e.command_text, @command))
                OR (e.type IN ('operation-start', 'operation-end') AND @kind IS NOT NULL AND e.kind = @kind))
           AND (@status IS NULL OR COALESCE(e.status, CASE WHEN e.exit_code IS NULL THEN NULL WHEN e.exit_code = 0 THEN 'reported success'
                                                           ELSE 'reported failure' END) = @status)
@@ -178,7 +178,7 @@ internal static class AnalyticalSelection
         INSERT INTO list_span (span_id)
         SELECT a.span_id FROM win_span w JOIN activity a ON a.span_id = w.span_id
         WHERE (@family = 0
-               OR (a.is_command = 1 AND @command IS NOT NULL AND instr(lower(a.command_text), lower(@command)) > 0)
+               OR (a.is_command = 1 AND @command IS NOT NULL AND contains_text(a.command_text, @command))
                OR (a.is_command = 0 AND @kind IS NOT NULL AND a.kind = @kind))
           AND (@status IS NULL OR a.status = @status)
           AND (@minDuration IS NULL OR (a.duration_ms IS NOT NULL AND a.duration_ms >= @minDuration))

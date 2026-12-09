@@ -56,6 +56,32 @@ public sealed class AnalyticalWindowAndParityTests
             Status = status,
         });
 
+    private static StoredEvent Hook(long sequence, string session, string actor, string type, string command, string timestamp, string invocation, int? exitCode = null)
+        => new(sequence, new TraceEvent
+        {
+            Session = session,
+            Actor = actor,
+            Source = "claude",
+            InvocationId = invocation,
+            Type = type,
+            TimestampUtc = At(timestamp),
+            CommandText = command,
+            CommandFingerprint = CommandFingerprint.Compute(command),
+            ExitCode = exitCode,
+        });
+
+    private static StoredEvent Lifecycle(long sequence, string session, string actor, string type, string? source, string timestamp)
+        => new(sequence, new TraceEvent
+        {
+            Session = session,
+            Actor = actor,
+            Source = source,
+            Type = type,
+            TimestampUtc = At(timestamp),
+        });
+
+    private static object? Column(ReportTable table, string name) => table.Rows.Single()[table.Columns.ToList().IndexOf(name)];
+
     private static object? Cell(AnalyticalDatabase database, string sql) => database.Query("probe", sql).Rows.Single()[0];
 
     private static double Num(AnalyticalDatabase database, string sql) => Convert.ToDouble(Cell(database, sql), Invariant);
@@ -253,6 +279,116 @@ public sealed class AnalyticalWindowAndParityTests
         await Assert.That(Convert.ToDouble(independent[3], Invariant)).IsEqualTo(Convert.ToDouble(reported[7], Invariant));
         await Assert.That(Convert.ToDouble(independent[4], Invariant)).IsEqualTo(Convert.ToDouble(reported[8], Invariant));
         await Assert.That(Convert.ToInt64(independent[5], Invariant)).IsEqualTo(Convert.ToInt64(reported[9], Invariant));
+    }
+
+    [Test]
+    public async Task CommandFilterMatchesUnicodeTextCaseInsensitivelyLikeOrdinalIgnoreCase()
+    {
+        // The captured text holds the uppercase letters A-umlaut, O-umlaut and U-umlaut; the filter uses their lowercase forms.
+        // SQLite's lower() is ASCII-only and would not match them, so this discriminates the registered Unicode-aware predicate.
+        string captured = "build ÄÖÜ";
+        var stored = new[]
+        {
+            Command(1, "U", "a", "command-start", captured, "2026-12-10T10:00:00Z"),
+            Command(2, "U", "a", "command-end", captured, "2026-12-10T10:00:01Z", exitCode: 0),
+            Command(3, "U", "a", "command-start", "build aou", "2026-12-10T10:05:00Z"),
+            Command(4, "U", "a", "command-end", "build aou", "2026-12-10T10:05:01Z", exitCode: 0),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportRequest request = Request("--all") with { All = true, Command = "äöü" };
+        ReportSelection selection = ReportPlanner.Plan(request, At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
+
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_event")).IsEqualTo(1d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.is_command = 1")).IsEqualTo(1d);
+        await Assert.That(Text(database, "SELECT command_text FROM commands WHERE span_id IN (SELECT span_id FROM list_span)")).IsEqualTo(captured);
+    }
+
+    [Test]
+    public async Task ExecutionOverlappingTheWindowDisclosesItsSourceWhenNeitherEndpointIsInside()
+    {
+        // A native hook execution runs 09:00 to 13:00. The window [11:00, 12:00) holds only a manual command, so the hook
+        // execution overlaps the window with neither endpoint inside. Its source must still be disclosed.
+        var stored = new[]
+        {
+            Hook(1, "H", "a", "command-start", "hook-long", "2026-12-10T09:00:00Z", "inv-1"),
+            Hook(2, "H", "a", "command-end", "hook-long", "2026-12-10T13:00:00Z", "inv-1", exitCode: 0),
+            Command(3, "H", "a", "command-start", "manual-build", "2026-12-10T11:30:00Z"),
+            Command(4, "H", "a", "command-end", "manual-build", "2026-12-10T11:30:30Z", exitCode: 0),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportRequest request = Request("--all") with { All = true, Since = "2026-12-10T11:00:00Z", Until = "2026-12-10T12:00:00Z" };
+        ReportSelection selection = ReportPlanner.Plan(request, At("2026-12-10T23:00:00Z"), TimeZoneInfo.Utc);
+
+        using AnalyticalDatabase database = Analyze(snapshot, selection);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM win_event")).IsEqualTo(2d);
+        await Assert.That(Num(database, "SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.source = 'claude'")).IsEqualTo(1d);
+
+        ReportDocument document = TraceReports.Build("sessions", snapshot, selection, "test-store");
+        ReportTable table = document.Tables.Single();
+        await Assert.That(Column(table, "sources") as string).IsEqualTo("manual=2");
+        await Assert.That(Column(table, "execution_sources") as string).IsEqualTo("claude;manual");
+        await Assert.That(document.Notes.Any(note => note.StartsWith("Hook-observed", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(document.Notes.Any(note => note.StartsWith("Manual command activity", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task ActorAndSourceFilteringBoundsObservedWindowByMatchingRecordsIncludingLifecycleAnnotations()
+    {
+        // Actor "a" has a native hook execution from 10:00 to 10:05, claude start and stop annotations at 09:00 and 13:00 that
+        // extend past it, and manual activity from 10:10 to 10:11. Actor "b" is active at 15:00. Each scope must bound the
+        // observed window only by its own records.
+        var stored = new[]
+        {
+            Lifecycle(1, "C", "a", "start", "claude", "2026-12-10T09:00:00Z"),
+            Hook(2, "C", "a", "command-start", "hook-build", "2026-12-10T10:00:00Z", "inv-2"),
+            Hook(3, "C", "a", "command-end", "hook-build", "2026-12-10T10:05:00Z", "inv-2", exitCode: 0),
+            Lifecycle(4, "C", "a", "stop", "claude", "2026-12-10T13:00:00Z"),
+            Command(5, "C", "a", "command-start", "manual-test", "2026-12-10T10:10:00Z"),
+            Command(6, "C", "a", "command-end", "manual-test", "2026-12-10T10:11:00Z", exitCode: 0),
+            Command(7, "C", "b", "command-start", "other-actor", "2026-12-10T15:00:00Z"),
+            Command(8, "C", "b", "command-end", "other-actor", "2026-12-10T15:01:00Z", exitCode: 0),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+
+        ReportRequest claude = Request("--all") with { All = true, Actor = "a", Source = "claude" };
+        using (AnalyticalDatabase database = Analyze(snapshot, ReportPlanner.Plan(claude, At("2026-12-10T23:00:00Z"), TimeZoneInfo.Utc)))
+        {
+            await Assert.That(Text(database, "SELECT window_start || '|' || window_end FROM fact_session"))
+                .IsEqualTo(CommandDisplay.Utc(At("2026-12-10T09:00:00Z")) + "|" + CommandDisplay.Utc(At("2026-12-10T13:00:00Z")));
+        }
+
+        ReportRequest manual = Request("--all") with { All = true, Actor = "a", Source = "manual" };
+        using (AnalyticalDatabase database = Analyze(snapshot, ReportPlanner.Plan(manual, At("2026-12-10T23:00:00Z"), TimeZoneInfo.Utc)))
+        {
+            await Assert.That(Text(database, "SELECT window_start || '|' || window_end FROM fact_session"))
+                .IsEqualTo(CommandDisplay.Utc(At("2026-12-10T10:10:00Z")) + "|" + CommandDisplay.Utc(At("2026-12-10T10:11:00Z")));
+        }
+    }
+
+    [Test]
+    public async Task MinDurationFiltersExecutionCountsWhileRecordCountsAreLabelledAsUnfiltered()
+    {
+        // "unfinished" has no end, so it has no known duration: --min-duration leaves it out of the execution counts and of
+        // the anomaly count, while the record count still includes every listed event.
+        var stored = new[]
+        {
+            Command(1, "D", "a", "command-start", "quick", "2026-12-10T10:00:00Z"),
+            Command(2, "D", "a", "command-end", "quick", "2026-12-10T10:00:01Z", exitCode: 0),
+            Command(3, "D", "a", "command-start", "slow", "2026-12-10T10:01:00Z"),
+            Command(4, "D", "a", "command-end", "slow", "2026-12-10T10:01:10Z", exitCode: 0),
+            Command(5, "D", "a", "command-start", "unfinished", "2026-12-10T10:02:00Z"),
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build(stored);
+        ReportRequest request = Request("--all") with { All = true, MinDuration = "5s" };
+        ReportSelection selection = ReportPlanner.Plan(request, At("2026-12-10T12:00:00Z"), TimeZoneInfo.Utc);
+
+        ReportDocument document = TraceReports.Build("sessions", snapshot, selection, "test-store");
+        ReportTable table = document.Tables.Single();
+        await Assert.That(Convert.ToInt64(Column(table, "events"), Invariant)).IsEqualTo(5L);
+        await Assert.That(Convert.ToInt64(Column(table, "command_pairs"), Invariant)).IsEqualTo(1L);
+        await Assert.That(Convert.ToInt64(Column(table, "anomalies"), Invariant)).IsEqualTo(0L);
+        await Assert.That(document.Notes.Any(note => note.StartsWith("--min-duration applies to executions only", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]

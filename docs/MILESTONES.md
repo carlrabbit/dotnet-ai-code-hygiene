@@ -397,7 +397,7 @@ Primary milestone: `docs/milestones/M0050-platform-native-line-endings.md`.
 Planner-seeded ledger: `.execution/M0050-platform-native-line-endings.md`.
 
 ## M0051 — AgentTrace analytical reporting and SQL querying
-**State:** IMPLEMENTED — A1 common SQLite query engine and focused reporting corrections verified; ready for independent PR review (2026-12-09; PR #79)
+**State:** IMPLEMENTED — A1 common SQLite query engine and C1 focused corrections verified; ready for independent PR review (2026-12-09; PR #79)
 **Mode:** AI-executed; ordinary independent PR review
 
 Compact predefined reports and composable filters, provider-independent transient SQLite analytical model shared by built-in reports and ad hoc SQL, existing recording and export preserved. No persistent analytics, security framework or deployment.

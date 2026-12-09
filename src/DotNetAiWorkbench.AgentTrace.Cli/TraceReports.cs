@@ -73,6 +73,9 @@ internal static class TraceReports
                (SELECT COALESCE(group_concat(part, ';'), 'none') FROM (
                     SELECT e.source || '=' || COUNT(*) AS part FROM win_event w JOIN events e ON e.event_id = w.event_id
                     WHERE w.session = s.session GROUP BY e.source ORDER BY e.source)) AS sources,
+               (SELECT COALESCE(group_concat(src, ';'), 'none') FROM (
+                    SELECT DISTINCT a.source AS src FROM win_span w JOIN activity a ON a.span_id = w.span_id
+                    WHERE w.session = s.session ORDER BY a.source)) AS execution_sources,
                (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_command = 1 AND a.pairing_status = 'matched') AS command_pairs,
                (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_command = 0 AND a.pairing_status = 'matched') AS operation_pairs,
                (SELECT COUNT(*) FROM list_span l JOIN activity a ON a.span_id = l.span_id WHERE a.session = s.session AND a.is_failure = 1) AS failures,
@@ -275,8 +278,8 @@ internal static class TraceReports
             (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.ambiguous = 1) AS ambiguous_spans,
             (SELECT COUNT(*) FROM fact_session WHERE ambiguous_pauses = 1) AS ambiguous_pauses,
             (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.clock_invalid = 1) AS clock_invalid_spans,
-            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source IN ('claude', 'codex')) AS hook_events,
-            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source = 'manual') AS manual_events,
+            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source IN ('claude', 'codex')) + (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.source IN ('claude', 'codex')) AS hook_records,
+            (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.source = 'manual') + (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.source = 'manual') AS manual_records,
             (SELECT COUNT(*) FROM win_span w JOIN activity a ON a.span_id = w.span_id WHERE a.sensitive = 1) AS sensitive_spans,
             (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.actor IS NULL) AS unspecified_actor_events
         """;
@@ -298,6 +301,11 @@ internal static class TraceReports
         notes.Add("Coverage is contextual: it uses session, time, actor and source selection only. --command, --kind, --status and --min-duration change listings and counts, not coverage.");
         notes.Add("Coverage is an interval union after actor-specific pauses are removed. Unattributed gaps are not model thinking time; they may include latency, human waiting, unwrapped commands, uninstrumented MCP activity or paused intervals.");
         notes.Add("Durations are UTC timestamp differences between recorded endpoints, not measured process runtimes. A matched execution keeps its full observed duration even when it extends outside the window.");
+        if (selection.MinDurationMs is not null)
+        {
+            notes.Add("--min-duration applies to executions only. command_pairs, operation_pairs, failures and anomalies count executions with a known duration at or above the threshold, so unmatched and unknown-duration executions are left out of them. events and context_events count recorded records and are not filtered by duration.");
+        }
+
         if (sessions > 1)
         {
             notes.Add("Coverage and gap totals across several sessions are sums of per-session figures. Sessions may overlap in time, so these are not wall-clock time.");
@@ -315,7 +323,7 @@ internal static class TraceReports
 
         if (Flag(2) > 0)
         {
-            notes.Add("Invalid-clock pairs (end before start) have no duration and are counted as anomalies, never as successes or failures.");
+            notes.Add("Invalid-clock pairs (end before start) have no duration, so they are counted as anomalies and add nothing to duration totals. A recorded failed status or nonzero exit code still counts as a failure.");
         }
 
         if (Flag(3) > 0)
