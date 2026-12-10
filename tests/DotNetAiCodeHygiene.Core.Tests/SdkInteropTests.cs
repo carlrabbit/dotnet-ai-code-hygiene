@@ -86,7 +86,8 @@ public sealed class SdkInteropTests
             await Assert.That(crossProject.Item.RelatedAnchors!.Single().Project).IsEqualTo("Provider/Provider.csproj");
             await Assert.That(crossProject.Item.RelatedAnchors!.Single().Path).IsEqualTo("Provider/Greeter.cs");
 
-            // A header edit in the provider selects the provider's public boundary; the untouched consumer file is not a subject.
+            // A header edit in the provider selects the provider's public boundary and, through the real project reference, the untouched
+            // consumer that calls the changed method; the consumer is anchored at the provider's change.
             File.WriteAllText(
                 Path.Combine(root, "Provider", "Greeter.cs"),
                 "namespace Provider;\npublic class Greeter\n{\n    public string Greet(string name, string suffix = \"\") => \"Hello \" + name + suffix;\n}\n"
@@ -98,8 +99,13 @@ public sealed class SdkInteropTests
             await Assert.That(differential.Mode).IsEqualTo("differential");
 
             await Assert.That(differential.Candidates.Select(candidate => candidate.Item.Path).Distinct().ToArray()).IsEquivalentTo(
-                new[] { "Provider/Greeter.cs" }
+                new[] { "Consumer/Caller.cs", "Provider/Greeter.cs" }
             );
+
+            ReviewItem consumer = differential.Candidates.Select(candidate => candidate.Item).Single(item => item.Path == "Consumer/Caller.cs");
+
+            await Assert.That(consumer.PrimaryAnchor!.Path).IsEqualTo("Provider/Greeter.cs");
+            await Assert.That(consumer.PrimaryAnchor.Project).IsEqualTo("Provider/Provider.csproj");
 
             await Assert.That(
                 differential.Candidates.Any(

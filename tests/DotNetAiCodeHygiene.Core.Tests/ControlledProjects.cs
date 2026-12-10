@@ -29,7 +29,8 @@ internal sealed record ControlledProject(
     ControlledReferenceSet References = ControlledReferenceSet.Framework,
     IReadOnlyList<string>? DefineConstants = null,
     bool Nullable = false,
-    string TargetFramework = ControlledReferences.DefaultTargetFramework
+    string TargetFramework = ControlledReferences.DefaultTargetFramework,
+    string? AssemblyName = null
 );
 
 /// <summary>
@@ -238,7 +239,7 @@ internal static class ControlledProjectGraph
                 identity,
                 VersionStamp.Create(),
                 name,
-                name,
+                project.AssemblyName ?? name,
                 LanguageNames.CSharp,
                 filePath: project.ProjectFile,
                 compilationOptions: new CSharpCompilationOptions(

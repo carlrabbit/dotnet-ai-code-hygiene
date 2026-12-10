@@ -30,10 +30,10 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
     {
         List<ReviewSubject> subjects = new();
 
+        context.NoteDeletedMethods(RuleId);
+
         // A forwarder in an unchanged document is in scope when the contract of the method it forwards to changed, so every eligible
         // document is enumerated syntactically; only a call whose name matches a changed contract is resolved semantically.
-        HashSet<string>? changedContracts = null;
-
         foreach (Document document in context.Documents)
         {
             if (!RuleContext.IsEligibleSourceDocument(document))
@@ -62,7 +62,7 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
 
                 if (context.IsDifferential
                     && !context.Facts!.IsChanged(document)
-                    && !(changedContracts ??= ChangedContractNames(context)).Contains(InvokedName(call)))
+                    && !context.ChangedMethodContractNames().Contains(RuleContext.InvokedName(call)))
                 {
                     continue;
                 }
@@ -204,32 +204,6 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
 
         return RuleModuleResult.Subjects(subjects);
     }
-
-    private static HashSet<string> ChangedContractNames(RuleContext context)
-    {
-        HashSet<string> names = new(StringComparer.Ordinal);
-
-        foreach (Document document in context.ChangedDocuments.Where(RuleContext.IsEligibleSourceDocument))
-        {
-            foreach (MethodDeclarationSyntax method in context.Root(document).DescendantNodes().OfType<MethodDeclarationSyntax>())
-            {
-                if (context.Admit(document, method, "contract changed", Projections.Header) is not null)
-                {
-                    names.Add(method.Identifier.ValueText);
-                }
-            }
-        }
-
-        return names;
-    }
-
-    private static string InvokedName(InvocationExpressionSyntax invocation) => invocation.Expression switch
-    {
-        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
-        IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-        GenericNameSyntax generic => generic.Identifier.ValueText,
-        _ => ""
-    };
 
     private static bool IsForwarder(MethodDeclarationSyntax method)
     {

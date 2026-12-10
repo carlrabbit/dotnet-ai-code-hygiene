@@ -471,6 +471,86 @@ internal sealed class RuleContext
         return false;
     }
 
+    /// <summary>
+    /// Names of the methods whose contract (header) changed in a changed document, computed once per command. A call is a candidate
+    /// for a changed provider contract only when its invoked name is among them; the call is then resolved by the compiler.
+    /// </summary>
+    internal IReadOnlySet<string> ChangedMethodContractNames() =>
+        Session.GetFact(
+            "changed-method-contract-names",
+            () =>
+            {
+                HashSet<string> names = new(StringComparer.Ordinal);
+
+                foreach (Document document in ChangedDocuments.Where(IsEligibleSourceDocument))
+                {
+                    foreach (Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax method in Root(document).DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>())
+                    {
+                        if (Admit(document, method, "contract changed", Projections.Header) is not null)
+                        {
+                            names.Add(method.Identifier.ValueText);
+                        }
+                    }
+                }
+
+                return (IReadOnlySet<string>)names;
+            }
+        );
+
+    /// <summary>
+    /// Discloses that a deleted file declared methods whose surviving callers a rule cannot attribute: the deleted provider has no
+    /// current symbol to resolve a call against, and a name match alone is not a compiler-resolved relationship.
+    /// </summary>
+    internal void NoteDeletedMethods(string rule)
+    {
+        if (Facts is null)
+        {
+            return;
+        }
+
+        foreach (DeletedSource deleted in Facts.DeletedSources)
+        {
+            string[] names = deleted.Old.Root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Select(
+                method => method.Identifier.ValueText
+            ).Distinct(StringComparer.Ordinal).Take(5).ToArray();
+
+            if (names.Length > 0)
+            {
+                AddNote(
+                    $"Deleted C# file '{deleted.Path}' declared method(s) {string.Join(", ", names)}; {rule} does not attribute surviving callers of a deleted provider or callee (no current symbol to resolve, and a name match alone is not a relationship)."
+                );
+            }
+        }
+    }
+
+    /// <summary>
+    /// Binds an old syntax tree transiently in a project's current compilation (replacing <paramref name="replaces"/> when it is the
+    /// old version of a current tree, otherwise added), parsed with the project's own options. Returns the semantic model and the
+    /// rebound tree; nodes of the old tree are located in it by kind and span.
+    /// </summary>
+    internal (SemanticModel Model, SyntaxTree Tree) BindOld(Compilation compilation, SyntaxTree old, SyntaxTree? replaces)
+    {
+        SyntaxTree tree = compilation.SyntaxTrees.FirstOrDefault()?.Options is { } options
+            ? old.WithRootAndOptions(old.GetRoot(), options)
+            : old;
+
+        Compilation bound = replaces is null ? compilation.AddSyntaxTrees(tree) : compilation.ReplaceSyntaxTree(replaces, tree);
+
+        return (bound.GetSemanticModel(tree), tree);
+    }
+
+    internal static T Rebound<T>(SyntaxTree tree, T node) where T : SyntaxNode =>
+        tree.GetRoot().DescendantNodesAndSelf().OfType<T>().First(candidate => candidate.Span == node.Span && candidate.RawKind == node.RawKind);
+
+    /// <summary>The simple name an invocation calls (member, identifier or generic name), or empty.</summary>
+    internal static string InvokedName(Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax invocation) => invocation.Expression switch
+    {
+        Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+        Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax generic => generic.Identifier.ValueText,
+        _ => ""
+    };
+
     /// <summary>The loaded project whose directory most closely contains a repository-relative path (used for deleted files, which no project loads), or null.</summary>
     internal Project? OwningProject(string relativePath)
     {

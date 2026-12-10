@@ -12,7 +12,7 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        4,
+        5,
         "review-candidate",
         "review-candidate",
         "Review changed abstractions against current contracts and variability."
@@ -218,8 +218,8 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
     /// <summary>
     /// Compares the individual base-list entries of each changed implementing type with its old counterpart. An added entry admits the
-    /// abstraction it resolves to; a removed entry admits the abstraction its old text resolves to in the same declaration context.
-    /// The abstraction is anchored by the changed participant, never by an unchanged sibling entry.
+    /// abstraction it resolves to; a removed entry admits the abstraction its old text resolves to when the old file is bound in the
+    /// current project (old usings, aliases, namespace and nesting included). The abstraction is anchored by the changed participant.
     /// </summary>
     private static void ChangedRelationships(
         RuleContext context,
@@ -227,7 +227,7 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
         Func<Document, SemanticModel> modelOf
     )
     {
-        HashSet<string> movedFromDeletedFiles = DeletedEntryKeys(context);
+        IReadOnlyList<DeletedRelation> deletedRelations = DeletedRelations(context);
 
         foreach (Document document in context.ScanDocuments)
         {
@@ -235,6 +235,9 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
             {
                 continue;
             }
+
+            SyntaxTree? oldTree = null;
+            SemanticModel? oldModel = null;
 
             foreach (BaseTypeDeclarationSyntax implementation in context.Root(document).DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
             {
@@ -244,7 +247,7 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
                 if (oldNode is null)
                 {
-                    // No old counterpart: a new type (all entries are added) unless it only moved out of a deleted file.
+                    // No old counterpart: a new type (all entries are added) unless the same relationship only moved out of a deleted file.
                     if (current.Length == 0
                         || context.Admit(document, implementation, "new implementation", Projections.Header) is null)
                     {
@@ -258,13 +261,25 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                 string[] currentText = current.Select(Normalized).ToArray();
                 SemanticModel model = modelOf(document);
                 INamedTypeSymbol? type = model.GetDeclaredSymbol(implementation);
+                string? typeKey = DeclarationKeys.KeyOf(implementation);
 
                 foreach (BaseTypeSyntax entry in current.Where(
                     entry => !previousText.Contains(Normalized(entry), StringComparer.Ordinal)
                 ))
                 {
-                    if (movedFromDeletedFiles.Contains(implementation.Identifier.ValueText + "|" + Normalized(entry))
-                        || model.GetTypeInfo(entry.Type).Type is not INamedTypeSymbol abstraction)
+                    if (model.GetTypeInfo(entry.Type).Type is not INamedTypeSymbol abstraction)
+                    {
+                        continue;
+                    }
+
+                    // The same relationship (project, declaration identity and resolved abstraction) deleted elsewhere is a move.
+                    string abstractionKey = ReviewRelationshipFacts.KeyOf(context, abstraction);
+
+                    if (deletedRelations.Any(
+                        deleted => deleted.TypeKey == typeKey
+                            && deleted.Project == context.ProjectIdentity(document)
+                            && deleted.AbstractionKey == abstractionKey
+                    ))
                     {
                         continue;
                     }
@@ -286,15 +301,18 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                     entry => !currentText.Contains(Normalized(entry), StringComparer.Ordinal)
                 ))
                 {
-                    TypeSyntax parsed = SyntaxFactory.ParseTypeName(Normalized(entry));
+                    if (oldModel is null
+                        && context.Facts!.Old(document) is OldFile old
+                        && context.Tree(document) is SyntaxTree currentTree)
+                    {
+                        // The old file bound in place of the current one, so old usings, aliases and namespaces apply to its entries.
+                        (oldModel, oldTree) = context.BindOld(context.Compilation(document), old.Tree, currentTree);
+                    }
 
-                    if (model.GetSpeculativeTypeInfo(
-                        implementation.SpanStart,
-                        parsed,
-                        SpeculativeBindingOption.BindAsTypeOrNamespace
-                    ).Type is not INamedTypeSymbol abstraction
-                        || abstraction.TypeKind == TypeKind.Error
-                        || (type is not null && Implements(type, abstraction)))
+                    INamedTypeSymbol? abstraction = oldModel is null ? null : Resolve(context, oldModel, RuleContext.Rebound(oldTree!, entry.Type), implementation.Identifier.ValueText, context.RelativePath(document));
+
+                    if (abstraction is null
+                        || (type is not null && Implements(context, type, abstraction)))
                     {
                         continue;
                     }
@@ -318,8 +336,114 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
     }
 
     /// <summary>
-    /// A deleted C# file has no document, so its removed base lists are resolved by name in the owning project's compilation and its
-    /// project references (the project's own declarations first). A name that does not resolve uniquely is disclosed, not guessed.
+    /// The abstraction a base-list entry names in an old syntax tree bound in the current project: source-backed, or null. An entry
+    /// that is ambiguous or does not bind is disclosed in the notes; a metadata type has no source to anchor and is skipped silently.
+    /// </summary>
+    private static INamedTypeSymbol? Resolve(
+        RuleContext context,
+        SemanticModel model,
+        TypeSyntax entry,
+        string implementer,
+        string path
+    )
+    {
+        SymbolInfo info = model.GetSymbolInfo(entry);
+
+        if (info.Symbol is not INamedTypeSymbol { TypeKind: not TypeKind.Error } named)
+        {
+            string reason = info.CandidateReason == CandidateReason.Ambiguous || info.CandidateSymbols.Length > 1
+                ? "is ambiguous"
+                : "does not bind in the current project";
+
+            context.AddNote(
+                $"The removed base-list entry '{entry}' of '{implementer}' ({path}) {reason}; the removed relationship could not be attributed to one abstraction."
+            );
+
+            return null;
+        }
+
+        return named.OriginalDefinition.DeclaringSyntaxReferences.Length == 0 ? null : named.OriginalDefinition;
+    }
+
+    private sealed record DeletedRelation(
+        string Project,
+        string Path,
+        string TypeKey,
+        string TypeName,
+        string Entry,
+        INamedTypeSymbol Abstraction,
+        string AbstractionKey
+    );
+
+    /// <summary>
+    /// The source-backed relationships listed by types of deleted C# files. A deleted file has no document, so its old tree is bound
+    /// transiently in the owning project's current compilation (the nearest enclosing project), which applies its own usings, aliases,
+    /// namespaces and qualification. Resolved once per command.
+    /// </summary>
+    private static IReadOnlyList<DeletedRelation> DeletedRelations(RuleContext context) =>
+        context.Session.GetFact(
+            "abstraction-deleted-relations",
+            () =>
+            {
+                List<DeletedRelation> relations = new();
+
+                foreach (DeletedSource deleted in context.Facts!.DeletedSources)
+                {
+                    BaseTypeDeclarationSyntax[] types = deleted.Old.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(
+                        type => type.BaseList is not null
+                    ).ToArray();
+
+                    if (types.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    Project? owner = context.OwningProject(deleted.Path);
+
+                    if (owner is null)
+                    {
+                        context.AddNote(
+                            $"Deleted C# file '{deleted.Path}' lies outside every loaded project; the relationships of its types could not be attributed."
+                        );
+
+                        continue;
+                    }
+
+                    (SemanticModel model, SyntaxTree bound) = context.BindOld(context.Session.GetCompilation(owner), deleted.Old.Tree, null);
+
+                    foreach (BaseTypeDeclarationSyntax type in types.Select(type => RuleContext.Rebound(bound, type)))
+                    {
+                        foreach (BaseTypeSyntax entry in type.BaseList!.Types)
+                        {
+                            INamedTypeSymbol? abstraction = Resolve(context, model, entry.Type, type.Identifier.ValueText, deleted.Path);
+
+                            if (abstraction is null || DeclarationKeys.KeyOf(type) is not string typeKey)
+                            {
+                                continue;
+                            }
+
+                            relations.Add(
+                                new DeletedRelation(
+                                    context.ProjectIdentity(owner),
+                                    deleted.Path,
+                                    typeKey,
+                                    type.Identifier.ValueText,
+                                    entry.Type.ToString(),
+                                    abstraction,
+                                    ReviewRelationshipFacts.KeyOf(context, abstraction)
+                                )
+                            );
+                        }
+                    }
+                }
+
+                return (IReadOnlyList<DeletedRelation>)relations;
+            }
+        );
+
+    /// <summary>
+    /// A deleted implementation ends its relationship with a surviving abstraction unless the very same type (project, namespace,
+    /// containing types, name and arity) still implements it elsewhere; a same-named type of another identity proves nothing.
     /// </summary>
     private static void DeletedRelationships(
         RuleContext context,
@@ -327,130 +451,64 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
         Func<Document, SemanticModel> modelOf
     )
     {
-        foreach (DeletedSource deleted in context.Facts!.DeletedSources)
+        foreach (DeletedRelation relation in DeletedRelations(context))
         {
-            BaseTypeDeclarationSyntax[] types = deleted.Old.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(
-                type => type.BaseList is not null
-            ).ToArray();
+            Project? owner = context.Session.Projects.FirstOrDefault(
+                project => context.ProjectIdentity(project) == relation.Project
+            );
 
-            if (types.Length == 0)
+            if (owner is null || SurvivingImplementation(context, owner, relation))
             {
                 continue;
             }
 
-            Project? owner = context.OwningProject(deleted.Path);
-
-            if (owner is null)
-            {
-                context.AddNote(
-                    $"Deleted C# file '{deleted.Path}' lies outside every loaded project; the relationships of its types could not be attributed."
-                );
-
-                continue;
-            }
-
-            Compilation compilation = context.Session.GetCompilation(owner);
-
-            INamedTypeSymbol[] references = owner.ProjectReferences.Select(
-                reference => context.Session.GetCompilation(owner.Solution.GetProject(reference.ProjectId)!)
-            ).SelectMany(
-                referenced => referenced.GetSymbolsWithName(_ => true, SymbolFilter.Type).OfType<INamedTypeSymbol>()
-            ).ToArray();
-
-            foreach (BaseTypeDeclarationSyntax type in types)
-            {
-                foreach (BaseTypeSyntax entry in type.BaseList!.Types)
-                {
-                    TypeSyntax parsed = SyntaxFactory.ParseTypeName(Normalized(entry));
-
-                    string name = parsed switch
-                    {
-                        QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
-                        GenericNameSyntax generic => generic.Identifier.ValueText,
-                        IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-                        _ => ""
-                    };
-
-                    int arity = (parsed as GenericNameSyntax ?? (parsed as QualifiedNameSyntax)?.Right as GenericNameSyntax)?.TypeArgumentList.Arguments.Count ?? 0;
-
-                    if (name.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    INamedTypeSymbol[] own = compilation.GetSymbolsWithName(name, SymbolFilter.Type).OfType<INamedTypeSymbol>().Where(
-                        symbol => symbol.Arity == arity
-                    ).ToArray();
-
-                    INamedTypeSymbol[] found = own.Length > 0
-                        ? own
-                        : references.Where(symbol => symbol.Name == name && symbol.Arity == arity).ToArray();
-
-                    INamedTypeSymbol[] distinct = found.Select(symbol => symbol.OriginalDefinition).Distinct<INamedTypeSymbol>(
-                        SymbolEqualityComparer.Default
-                    ).ToArray();
-
-                    if (distinct.Length == 0)
-                    {
-                        continue; // Not source-backed in this project context (external type): nothing to anchor.
-                    }
-
-                    if (distinct.Length > 1)
-                    {
-                        context.AddNote(
-                            $"Deleted C# file '{deleted.Path}' listed '{entry.Type}' of '{type.Identifier.ValueText}', which matches several declarations; the removed relationship could not be attributed to one abstraction."
-                        );
-
-                        continue;
-                    }
-
-                    INamedTypeSymbol abstraction = distinct[0];
-
-                    // A type of the same name that still implements it means the relationship moved (for example a rename), not ended.
-                    if (compilation.GetSymbolsWithName(type.Identifier.ValueText, SymbolFilter.Type).OfType<INamedTypeSymbol>().Any(
-                        survivor => Implements(survivor, abstraction)
-                    ))
-                    {
-                        continue;
-                    }
-
-                    AddAbstraction(
-                        context,
-                        groups,
-                        modelOf,
-                        abstraction,
-                        "implementation relationship removed: " + type.Identifier.ValueText + " in deleted file " + deleted.Path + " listed " + entry.Type,
-                        RelationshipDeleted,
-                        null,
-                        default,
-                        null
-                    );
-                }
-            }
+            AddAbstraction(
+                context,
+                groups,
+                modelOf,
+                relation.Abstraction,
+                "implementation relationship removed: " + relation.TypeName + " in deleted file " + relation.Path + " listed " + relation.Entry,
+                RelationshipDeleted,
+                null,
+                default,
+                null
+            );
         }
     }
 
-    private static HashSet<string> DeletedEntryKeys(RuleContext context) =>
-        context.Facts!.DeletedSources.SelectMany(
-            deleted => deleted.Old.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(
-                type => type.BaseList is not null
-            ).SelectMany(
-                type => type.BaseList!.Types.Select(entry => type.Identifier.ValueText + "|" + Normalized(entry))
-            )
-        ).ToHashSet(
-            StringComparer.Ordinal
-        );
-
-    private static bool Implements(INamedTypeSymbol type, INamedTypeSymbol abstraction)
+    private static bool SurvivingImplementation(
+        RuleContext context,
+        Project owner,
+        DeletedRelation relation
+    )
     {
-        INamedTypeSymbol definition = abstraction.OriginalDefinition;
+        foreach (Document document in owner.Documents.Where(RuleContext.IsEligibleSourceDocument))
+        {
+            foreach (BaseTypeDeclarationSyntax declaration in context.Root(document).DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
+            {
+                if (declaration.Identifier.ValueText == relation.TypeName
+                    && DeclarationKeys.KeyOf(declaration) == relation.TypeKey
+                    && context.SemanticModel(document).GetDeclaredSymbol(declaration) is INamedTypeSymbol survivor
+                    && Implements(context, survivor, relation.Abstraction))
+                {
+                    return true;
+                }
+            }
+        }
 
-        return type.AllInterfaces.Any(
-            contract => SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, definition)
-        )
-            || BaseTypesOf(type).Any(
-                baseType => SymbolEqualityComparer.Default.Equals(baseType.OriginalDefinition, definition)
-            );
+        return false;
+    }
+
+    private static bool Implements(
+        RuleContext context,
+        INamedTypeSymbol type,
+        INamedTypeSymbol abstraction
+    )
+    {
+        string key = ReviewRelationshipFacts.KeyOf(context, abstraction);
+
+        return type.AllInterfaces.Any(contract => ReviewRelationshipFacts.KeyOf(context, contract) == key)
+            || BaseTypesOf(type).Any(baseType => ReviewRelationshipFacts.KeyOf(context, baseType) == key);
     }
 
     private static IEnumerable<INamedTypeSymbol> BaseTypesOf(INamedTypeSymbol type)

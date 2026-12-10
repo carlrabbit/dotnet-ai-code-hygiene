@@ -9,7 +9,7 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        4,
+        5,
         "review-candidate",
         "review-candidate",
         "Review changed production contracts together with compiler-resolved test relationships."
@@ -28,7 +28,7 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        Dictionary<string, List<(Document Document, MemberDeclarationSyntax Node, ISymbol Symbol, string Path, string Reason)>> contracts = new(
+        Dictionary<string, List<(Document Document, MemberDeclarationSyntax Node, ISymbol Symbol, string Path, string Reason, bool Lost)>> contracts = new(
             StringComparer.Ordinal
         );
 
@@ -71,15 +71,20 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                     contracts[identity] = group = [];
                 }
 
-                group.Add((document, declaration, symbol, path, reason));
+                group.Add((document, declaration, symbol, path, reason, false));
             }
+        }
+
+        if (context.IsDifferential)
+        {
+            AddProductionContractsOfDeletedTests(context, contracts);
         }
 
         List<ReviewSubject> subjects = new();
 
         foreach ((string identity, var group) in contracts)
         {
-            var entries = group.OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(
+            var entries = group.OrderBy(entry => entry.Lost).ThenBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(
                 entry => entry.Node.SpanStart
             ).ToArray();
 
@@ -124,7 +129,7 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                         lines.Start.Line + 1,
                         lines.Start.Character + 1,
                         name,
-                        "changed-production-contract"
+                        primary.Lost ? "surviving-production-contract-of-deleted-test" : "changed-production-contract"
                     ),
                     Enrich: (_, selected) => EnrichProduction(selected, changed)
                 )
@@ -214,11 +219,11 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
             List<ReviewAnchor> sameTypeOtherMember = new();
             List<ReviewAnchor> containingTypeOnly = new();
 
-            string changedKey = ReviewRelationshipFacts.KeyOf(changedSymbol);
+            string changedKey = ReviewRelationshipFacts.KeyOf(context, changedSymbol);
 
             string? containerKey = changedSymbol.ContainingType is null
                 ? null
-                : ReviewRelationshipFacts.KeyOf(changedSymbol.ContainingType);
+                : ReviewRelationshipFacts.KeyOf(context, changedSymbol.ContainingType);
 
             // The recognized tests and their resolved references are enumerated once per command, then looked up for every candidate.
             foreach (TestReferenceFact test in TestReferenceFacts(context))
@@ -274,6 +279,80 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
         }
     }
 
+    /// <summary>
+    /// A deleted test file ends the direct tests of the production contracts it referenced. Its old tree is bound transiently in the
+    /// nearest loaded project, so a reference is the compiler's resolution, never a name match. Each surviving, source-backed
+    /// production contract it named is admitted at its current declaration; what cannot be bound is disclosed.
+    /// </summary>
+    private static void AddProductionContractsOfDeletedTests(
+        RuleContext context,
+        Dictionary<string, List<(Document Document, MemberDeclarationSyntax Node, ISymbol Symbol, string Path, string Reason, bool Lost)>> contracts
+    )
+    {
+        foreach (DeletedSource deleted in context.Facts!.DeletedSources)
+        {
+            MethodDeclarationSyntax[] methods = deleted.Old.Root.DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+
+            if (methods.Length == 0)
+            {
+                continue;
+            }
+
+            Project? owner = context.OwningProject(deleted.Path);
+
+            if (owner is null)
+            {
+                context.AddNote(
+                    $"Deleted C# file '{deleted.Path}' lies outside every loaded project; the production contracts its tests referenced could not be attributed."
+                );
+
+                continue;
+            }
+
+            (SemanticModel model, SyntaxTree bound) = context.BindOld(context.Session.GetCompilation(owner), deleted.Old.Tree, null);
+
+            foreach (MethodDeclarationSyntax method in methods.Select(method => RuleContext.Rebound(bound, method)))
+            {
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol test || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
+                {
+                    continue;
+                }
+
+                foreach (ISymbol reference in References(method, model))
+                {
+                    foreach (SyntaxReference declaring in reference.DeclaringSyntaxReferences)
+                    {
+                        if (context.DocumentOf(declaring.SyntaxTree) is not Document document
+                            || !RuleContext.IsEligibleSourceDocument(document)
+                            || declaring.GetSyntax() is not MemberDeclarationSyntax declaration
+                            || !IsProductionContract(declaration)
+                            || GetDeclaredSymbol(context.SemanticModel(document), declaration) is not ISymbol symbol
+                            || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, test.ContainingAssembly))
+                        {
+                            continue;
+                        }
+
+                        string identity = context.ProjectIdentity(document) + "\0" + symbol.ToDisplayString(
+                            SymbolDisplayFormat.CSharpErrorMessageFormat
+                        );
+
+                        if (!contracts.TryGetValue(identity, out var group))
+                        {
+                            contracts[identity] = group = [];
+                        }
+
+                        string reason = "a test of this contract was deleted: " + test.Name + " in " + deleted.Path;
+
+                        if (!group.Any(entry => entry.Reason == reason))
+                        {
+                            group.Add((document, declaration, symbol, context.RelativePath(document), reason, true));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private sealed record TestReferenceFact(
         SyntaxTree Tree,
         Microsoft.CodeAnalysis.Text.TextSpan Span,
@@ -315,13 +394,13 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                                     tree,
                                     testMethod.Span,
                                     test,
-                                    references.Select(ReviewRelationshipFacts.KeyOf).ToHashSet(StringComparer.Ordinal),
+                                    references.Select(reference => ReviewRelationshipFacts.KeyOf(context, reference)).ToHashSet(StringComparer.Ordinal),
                                     references.Where(reference => reference.ContainingType is not null).Select(
-                                        reference => ReviewRelationshipFacts.KeyOf(reference.ContainingType)
+                                        reference => ReviewRelationshipFacts.KeyOf(context, reference.ContainingType)
                                     ).ToHashSet(
                                         StringComparer.Ordinal
                                     ),
-                                    references.OfType<INamedTypeSymbol>().Select(ReviewRelationshipFacts.KeyOf).ToHashSet(
+                                    references.OfType<INamedTypeSymbol>().Select(reference => ReviewRelationshipFacts.KeyOf(context, reference)).ToHashSet(
                                         StringComparer.Ordinal
                                     )
                                 )

@@ -63,19 +63,66 @@ internal static class ReviewRelationshipFacts
     }
 
     // Relationship families are enumerated once per command (first request) and then serve every candidate by symbol key.
-    // The key is the owning assembly plus the documentation-comment ID of the original definition, so same-named symbols
-    // of different projects stay distinct and a symbol seen through a project reference matches its declaring project.
-    internal static string KeyOf(ISymbol symbol)
+    // The key is the owning source project (resolved from the declaring syntax tree, so it follows a ProjectReference to the
+    // originating project and never merges independent projects that share an assembly name) plus the documentation-comment ID of
+    // the original definition. A symbol with no source in a loaded project is metadata: its full assembly identity is used.
+    internal static string KeyOf(RuleContext context, ISymbol symbol)
     {
         ISymbol definition = symbol.OriginalDefinition;
+        string id = definition.GetDocumentationCommentId() ?? definition.ToDisplayString();
 
-        return (definition.ContainingAssembly?.Name ?? "") + "|" + (definition.GetDocumentationCommentId() ?? definition.ToDisplayString());
+        return OwnerOf(context, definition) + "|" + id;
     }
 
-    private sealed class Index(Dictionary<string, List<ReviewAnchor>> anchors)
+    /// <summary>The identity of the loaded source project that declares the symbol (following project references), or null for metadata.</summary>
+    internal static string? SourceProjectOf(RuleContext context, ISymbol symbol) =>
+        OwnerOf(context, symbol.OriginalDefinition) is string owner && owner.StartsWith("project:", StringComparison.Ordinal)
+            ? owner["project:".Length..]
+            : null;
+
+    private static string OwnerOf(RuleContext context, ISymbol definition)
+    {
+        Dictionary<SyntaxTree, string> owners = context.Session.GetFact(
+            ("tree-owners"),
+            () =>
+            {
+                Dictionary<SyntaxTree, string> map = new();
+
+                foreach (Project project in context.Session.Projects)
+                {
+                    foreach (SyntaxTree tree in context.Session.GetCompilation(project).SyntaxTrees)
+                    {
+                        map[tree] = "project:" + context.ProjectIdentity(project);
+                    }
+                }
+
+                return map;
+            }
+        );
+
+        for (ISymbol? current = definition; current is not null; current = current.ContainingSymbol)
+        {
+            foreach (Location location in current.Locations)
+            {
+                if (location.IsInSource && location.SourceTree is not null && owners.TryGetValue(location.SourceTree, out string? owner))
+                {
+                    return owner;
+                }
+            }
+
+            if (current is IAssemblySymbol)
+            {
+                break;
+            }
+        }
+
+        return "assembly:" + (definition.ContainingAssembly?.Identity.GetDisplayName() ?? "");
+    }
+
+    private sealed class Index(RuleContext context, Dictionary<string, List<ReviewAnchor>> anchors)
     {
         internal IReadOnlyList<ReviewAnchor> Get(ISymbol symbol) =>
-            anchors.TryGetValue(KeyOf(symbol), out List<ReviewAnchor>? list) ? list : [];
+            anchors.TryGetValue(KeyOf(context, symbol), out List<ReviewAnchor>? list) ? list : [];
     }
 
     private static Index Build(
@@ -93,7 +140,7 @@ internal static class ReviewRelationshipFacts
 
                 void Add(ISymbol key, ReviewAnchor anchor)
                 {
-                    string id = KeyOf(key);
+                    string id = KeyOf(context, key);
 
                     if (!anchors.TryGetValue(id, out List<ReviewAnchor>? list))
                     {
@@ -116,7 +163,7 @@ internal static class ReviewRelationshipFacts
                     }
                 }
 
-                return new Index(anchors);
+                return new Index(context, anchors);
             }
         );
 
@@ -211,6 +258,7 @@ internal static class ReviewRelationshipFacts
 
     internal static ReviewAnchor[] Callers(RuleContext context, IMethodSymbol target)
     {
+        string targetKey = KeyOf(context, target);
         List<ReviewAnchor> anchors = new();
 
         foreach (Project project in context.Session.Projects)
@@ -224,10 +272,8 @@ internal static class ReviewRelationshipFacts
                 foreach (InvocationExpressionSyntax invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
                     if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol called
-                        || !SymbolEqualityComparer.Default.Equals(
-                            called.OriginalDefinition,
-                            target.OriginalDefinition
-                        ))
+                        || called.Name != target.Name
+                        || KeyOf(context, called) != targetKey)
                     {
                         continue;
                     }

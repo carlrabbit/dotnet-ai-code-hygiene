@@ -10,7 +10,7 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        2,
+        3,
         "review-candidate",
         "review-candidate",
         "Review changed consumer-to-provider and public-contract ownership."
@@ -30,7 +30,11 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
     {
         List<ReviewSubject> subjects = new();
 
-        foreach (Document document in context.ScanDocuments)
+        context.NoteDeletedMethods(RuleId);
+
+        // Every eligible document is enumerated: an unchanged consumer is in scope when the contract of the provider it calls changed,
+        // so there only calls whose invoked name matches a changed contract are resolved by the compiler.
+        foreach (Document document in context.Documents)
         {
             if (!RuleContext.IsEligibleSourceDocument(document))
             {
@@ -42,11 +46,15 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
             var model = context.SemanticModel(document);
             var tree = context.Tree(document);
 
+            bool unchanged = context.IsDifferential && !context.Facts!.IsChanged(document);
+
             foreach (SyntaxNode node in root.DescendantNodes().Where(
-                n => n is BaseTypeDeclarationSyntax
-                    or MethodDeclarationSyntax
-                    or PropertyDeclarationSyntax
-                    or InvocationExpressionSyntax
+                n => unchanged
+                    ? n is InvocationExpressionSyntax call && context.ChangedMethodContractNames().Contains(RuleContext.InvokedName(call))
+                    : n is BaseTypeDeclarationSyntax
+                        or MethodDeclarationSyntax
+                        or PropertyDeclarationSyntax
+                        or InvocationExpressionSyntax
             ))
             {
                 ISymbol? symbol = node switch
@@ -66,26 +74,11 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
 
                 ISymbol? target = node is InvocationExpressionSyntax ? symbol : null;
 
-                Document? targetDocument = target?.Locations.Where(
-                    location => location.IsInSource && location.SourceTree is not null
-                )
-                    .Select(
-                        location => context.DocumentOf(location.SourceTree!)
-                    ).FirstOrDefault(
-                        candidate => candidate is not null
-                    );
+                // The provider's project is resolved from its declaring syntax, which follows a project reference to the originating project.
+                string? providerProject = target is null ? null : ReviewRelationshipFacts.SourceProjectOf(context, target);
 
-                bool crossProject = targetDocument is not null
-                    && target is not null
-                    && !string.Equals(
-                        context.ProjectIdentity(targetDocument),
-                        context.ProjectIdentity(document),
-                        StringComparison.Ordinal
-                    )
-                    && !SymbolEqualityComparer.Default.Equals(
-                        target.ContainingAssembly,
-                        model.Compilation.Assembly
-                    );
+                bool crossProject = providerProject is not null
+                    && !string.Equals(providerProject, context.ProjectIdentity(document), StringComparison.Ordinal);
 
                 if (!publicBoundary && !crossProject)
                 {
@@ -95,11 +88,14 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                 // A public declaration is in scope through its header; a cross-project call through its own edit or a changed provider contract.
                 string? reason = publicBoundary
                     ? context.Admit(document, node, "public boundary changed", Projections.Header)
-                    : context.AdmitEdit(document, node.Span, "cross-project call changed") ?? (context.ContractChanged(
-                        target
-                    )
-                        ? "provider contract changed"
-                        : null);
+                    : context.AdmitEdit(document, node.Span, "cross-project call changed");
+
+                bool viaProvider = reason is null && crossProject && context.ContractChanged(target);
+
+                if (viaProvider)
+                {
+                    reason = "provider contract changed (" + target!.Name + ")";
+                }
 
                 if (reason is null)
                 {
@@ -136,25 +132,30 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
 
                 ReviewAnchor[] related = [];
 
-                if (crossProject
-                    && target is not null
-                    && targetDocument is not null
-                    && target.Locations.FirstOrDefault(
-                        location => location.IsInSource && location.SourceTree is not null
-                    ) is Location targetLocation)
-                {
-                    var targetPos = targetLocation.GetLineSpan().StartLinePosition;
+                ReviewAnchor consumer = new(
+                    context.ProjectIdentity(document),
+                    path,
+                    pos.Line + 1,
+                    pos.Character + 1,
+                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                    viaProvider ? "unchanged-consumer-subject" : "primary changed/reporting side"
+                );
 
-                    related = [
-                        new ReviewAnchor(
-                            context.ProjectIdentity(targetDocument),
-                            context.RelativePath(targetDocument),
-                            targetPos.Line + 1,
-                            targetPos.Character + 1,
-                            target.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
-                            "compiler-resolved-provider-contract-or-symbol"
-                        )
-                    ];
+                ReviewAnchor? provider = crossProject
+                    ? ReviewRelationshipFacts.Declarations(
+                        context,
+                        target,
+                        viaProvider ? "changed-provider-contract" : "compiler-resolved-provider-contract-or-symbol"
+                    ).FirstOrDefault()
+                    : null;
+
+                if (viaProvider && provider is not null)
+                {
+                    related = [consumer];
+                }
+                else if (provider is not null)
+                {
+                    related = [provider];
                 }
 
                 subjects.Add(
@@ -165,14 +166,7 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                         RelatedAnchors: related,
                         ObservedSignal: targetInfo,
                         LegitimateCase: legitimate,
-                        PrimaryAnchor: new(
-                            context.ProjectIdentity(document),
-                            path,
-                            pos.Line + 1,
-                            pos.Character + 1,
-                            symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
-                            "primary changed/reporting side"
-                        )
+                        PrimaryAnchor: viaProvider && provider is not null ? provider : consumer
                     )
                 );
             }

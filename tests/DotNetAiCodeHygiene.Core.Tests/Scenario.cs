@@ -7,7 +7,8 @@ internal sealed record ScenarioProject(
     string ProjectFile,
     IReadOnlyDictionary<string, string> Sources,
     IReadOnlyList<string>? References = null,
-    ControlledReferenceSet ReferenceSet = ControlledReferenceSet.Framework
+    ControlledReferenceSet ReferenceSet = ControlledReferenceSet.Framework,
+    string? AssemblyName = null
 );
 
 /// <summary>
@@ -79,7 +80,8 @@ internal sealed class Scenario : IDisposable
                         [],
                         project.ReferenceSet,
                         ControlledProjectGraph.SdkDebugConstants,
-                        Nullable: true
+                        Nullable: true,
+                        AssemblyName: project.AssemblyName
                     )
                 ).ToArray()
             )
@@ -163,6 +165,14 @@ internal sealed class Scenario : IDisposable
     internal ChangeSet Edited(string path, string oldText) => new(
         "0000000000000000000000000000000000000000",
         [LineDiff.Modified(path, oldText, File.ReadAllText(Path.Combine(Root, path)))]
+    );
+
+    /// <summary>The change of a path that is new in the working tree: its whole current text is the added hunk.</summary>
+    internal SourceChange Add(string path) => new(
+        path,
+        ChangeKind.Added,
+        [LineDiff.WholeFile(File.ReadAllText(Path.Combine(Root, path)))],
+        Untracked: true
     );
 
     internal ChangeSet Added(string path) => new(
