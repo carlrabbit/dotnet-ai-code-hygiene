@@ -405,3 +405,12 @@ Compact predefined reports and composable filters, provider-independent transien
 Primary milestone: `docs/milestones/M0051-agenttrace-analytical-reporting.md`.
 Planner-seeded ledger: `.execution/M0051-agenttrace-analytical-reporting.md`.
 Amendment A1: `docs/milestones/M0051-agenttrace-analytical-reporting-A1.md`.
+
+## M0052 — Hygiene scanner redesign and performance simplification
+**State:** READY — owner-approved direction (2026-12-10).
+**Mode:** AI-executed; ordinary independent PR review
+
+Read-only full/exact-commit differential scanning with rule-specific locality, no sampling or review persistence, retained 20 rules, consolidated Git acquisition, simpler tests and comparative performance evidence. Hygiene remains outside active distribution and routine validation.
+
+Primary milestone: `docs/milestones/M0052-hygiene-scanner-redesign.md`.
+Planner-seeded ledger: `.execution/M0052-hygiene-scanner-redesign.md`.
