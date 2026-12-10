@@ -1,138 +1,49 @@
 # Hygiene Behavior
 
-Dormant since M0049. This retained contract is for explicitly authorized future Hygiene development; no routine validation, deployment or publication. See [PROFILE](PROFILE.md) for current project-owned EditorConfig behavior.
+Dormant since M0049; redesigned by M0052 as a read-only scanner. Hygiene is not an active Workbench tool, is not in the root solution, release registry or deployment, and is validated only through `eng/hygiene/validate.ps1` on explicit development assignment.
 
-## Rule model
+## Product
 
-A rule ID denotes one fixed semantic contract with no repository-supplied parameters. Optional-rule configuration means whole-rule enable/disable only. It cannot set language, thresholds, scope, severity, review questions, sampling, conventions, remediation, or modes. Independently applicable policies use separate rule IDs instead of parameter bags or bundled semantics. Rule-set membership never changes a rule's meaning.
-
-The product distinguishes:
+`dotnet hygiene` reports source-backed findings and review candidates for C# in one Git repository. It never mutates the repository, never formats, never keeps persisted review/baseline/profile state, and never calls an AI provider. Formatting and canonicalization belong to `dotnet autoformat`.
 
 ```text
-mandatory profile rules
-configurable hygiene/review rules
+dotnet hygiene check [--base <commit>] [--rule <id> ...] [--output json|text]
+dotnet hygiene rules [--output json|text]
+dotnet hygiene help --agent
+dotnet hygiene skill show | skill sync --target <skills-root> [--force]
+dotnet hygiene --version | --build-info | --metrics <path>
 ```
 
-Mandatory profile rules cannot be disabled or ignored.
+- **Bare `check`** is a full scan of every eligible C# document in every project of the repository; no diff is acquired.
+- **`check --base <commit>`** compares the exact resolved commit with the working tree (staged, unstaged and untracked eligible files). There is no merge-base, no network and no fallback to a full scan for an invalid ref. A delta with no added or modified `.cs` file loads no project and reports nothing.
+- Options and rule selection are validated before any Git or project work.
+- Removed: `bootstrap`, `update`, `baseline`, `format`, `normalize`, `review`, `explain`, `ignore`, audit commands, `--changed`, `--review-all`, `--yolo-all`, source targets, profile gating, tickets, acceptance and sampling.
 
-Configurable rules retain the existing `.hygiene/config.json` `disabledRules` model.
+## Rules and configuration
 
-Canonical rule order and capabilities are defined in:
+Twenty rules are retained (three documentation rules, `docs.summary.quality.review`, `docs.summary.language.german.review`, seven architecture, four behavior, three test, and `comments.intent.review` review rules); see [RULE-CAPABILITIES](RULE-CAPABILITIES.md), [DOCUMENTATION](DOCUMENTATION.md), [READABILITY](READABILITY.md) and [SEMANTIC-REVIEWS](SEMANTIC-REVIEWS.md) for rule semantics. A rule ID has one fixed contract; configuration is whole-rule enable/disable only.
 
-```text
-docs/specs/RULE-CAPABILITIES.md
-```
+Optional read-only `.hygiene/config.json`: `{ "schemaVersion": 1, "disabledRules": [], "enabledRules": [] }`. Unknown properties are ignored; unknown rule IDs produce a result note; malformed JSON or a wrong schema is a product error (exit 3). The German rule is off by default and is enabled by `enabledRules` or by explicit `--rule` selection. `--rule` naming a rule disabled in config is a product error; an unknown ID is an invalid invocation. Old `.hygiene/profile.json`, `profile/`, `decisions.json` and `.state/` are neither read nor modified.
 
-Documentation and semantic-review rule semantics remain defined in `docs/specs/DOCUMENTATION.md` and `docs/specs/SEMANTIC-REVIEWS.md`.
+## Differential locality
 
-Profile rule semantics and bootstrap/update sets are defined in:
+A hunk overlap is only a coarse filter. Each rule decides admission by comparing syntax projections of a current subject with its old counterpart (the old text is reconstructed from the current text plus the exact-commit hunks; a mismatch marks the result incomplete and falls back to overlap). Documentation and comment edits, whitespace edits and unrelated same-file subjects do not admit candidates; a changed body is distinguished from a changed declaration/contract, and a changed relationship from an unrelated one. Every admitted candidate carries a `localityReason`. Full scans admit every eligible subject with reason `full scan: every eligible subject`.
 
-```text
-docs/specs/PROFILE.md
-```
+Known limitations: renames are delete plus add; project-file or config-only changes do not select C#; deletion effects on other files are not attributed; only changed documents are scanned, so a forwarder in an unchanged file whose callee in another changed file changed is not reached; removed base names are not resolved; old-side signals are syntactic approximations; project loading is all-or-nothing.
 
-## Check prerequisite
+## Results and exits
 
-Beginning with M0005, normal `hygiene check` requires the current supported hygiene profile marker.
+Findings are deterministic. Review candidates are mechanical signals with the rule's question and legitimate-case boundary; a candidate is not a defect verdict. There is no candidate cap and no sampling. Evidence is bounded per candidate at eight excerpts and 24,000 UTF-8 bytes, with missing or truncated context disclosed. Ordering is rule order, path ordinal, span start. JSON carries `mode`, `baseCommit`, `complete`, `incompleteReasons`, `notes`, `executedRules`, `findings` and `candidates`.
 
-Missing/unsupported profile state returns exit `3` with bootstrap/update guidance rather than silently selecting an unrecorded profile.
+| Exit | Meaning |
+|---|---|
+| 0 | analysis complete (findings and candidates do not change it) |
+| 1 | unexpected failure |
+| 2 | invalid invocation |
+| 3 | product error (bad ref, malformed config, rule disabled in config) |
+| 4 | environment error (Git or a dependency missing) |
+| 5 | analysis incomplete; never to be read as clean |
 
-## Check result ordering
+## Git acquisition
 
-Enabled/applicable rules execute in canonical rule order.
-
-Reported findings remain ordered by:
-
-```text
-rule order
--> repository-relative path ordinal
--> source span start
--> deterministic local discriminator
-```
-
-Finding IDs are assigned only after final ordering.
-
-Profile findings participate in normal ordering but cannot be ignored.
-
-## Check output and exits
-
-Existing text/JSON `hygiene check` schema/version and finding/review-batch separation remain compatible unless the M0005 milestone explicitly requires an additive public field.
-
-Findings, including mandatory profile findings, do not by themselves change successful exit code `0`.
-
-Malformed profile/config/state and unsupported profile versions use product exit `3`.
-
-## Explain
-
-`hygiene explain` continues to operate on latest-run findings. Mandatory profile findings can be explained normally even though `ignore` rejects them.
-
-## Rules/configuration
-
-`hygiene rules` exposes at least:
-
-- rule ID/version;
-- output kind/classification;
-- whether the rule is configurable.
-- whether it participates in diagnosis, format remediation, normalize remediation, profile remediation, and EditorConfig projection.
-
-`enable`/`disable` remain idempotent for configurable rules.
-
-Attempting to disable/enable a mandatory profile rule as if it were configurable returns exit `3`.
-
-A persisted `disabledRules` entry naming a mandatory profile rule is invalid product configuration.
-
-## Ignore behavior
-
-Existing finding ignore/stale behavior remains for configurable deterministic findings.
-
-`ignore` rejects a mandatory profile finding with exit `3`.
-
-Rule-version matching remains part of occurrence identity. `docs.summary.required` changes from v1 to v2 in M0005, so old v1 ignore decisions are not silently treated as v2 ignores.
-
-## Target behavior
-
-Existing M0002/M0004 repository discovery, project-aware Roslyn context, target de-duplication, broad exclusions, and explicit target containment remain unchanged. `--changed` is supported by the read-only semantic `check` command. Transitional `format` and `normalize` mutate directly and accept explicit paths only; manual invocations require a valid commit-valued Git `HEAD` plus a clean worktree/index before mutation. They do not expose formatter `--check` or `--changed` options.
-
-Bootstrap/update are repository-wide profile commands and do not accept source targets or `--changed`.
-
-Readability rule contracts are defined in `docs/specs/READABILITY.md`.
-
-## Persistence
-
-Committed product state includes:
-
-```text
-.hygiene/config.json
-.hygiene/decisions.json
-.hygiene/profile.json
-```
-
-Namespaced profile-generated artifacts live under:
-
-```text
-.hygiene/profile/
-```
-
-Existing local latest-run state remains under `.hygiene/.state/` and Git-ignored.
-
-Review handoff artifacts remain `.hygiene/reviews/` and are not profile state.
-
-## Exhaustive read-only audit
-
-`dotnet hygiene --yolo-all` is separate from the autonomous correction lifecycle and bounded `check --review-all`. Without `--attest-explicit-task`, it reports `authorization-required` and starts no scan; `--deny-explicit-task` reports `authorization-denied`. An affirmative flag is a calling-agent assertion, not user authentication. A valid initialized supported profile and valid accepted baseline are required; missing, pending, stale, or malformed baseline state stops the audit without preparing or approving a baseline. The audit does not bootstrap/update profile or tool state, run formatting/normalization, change source, Git/index, ignored decisions, normal latest-run/gate-review state, or request remediation.
-
-An authorized audit diagnoses all enabled deterministic rules over the complete eligible repository population. Existing ignore records annotate but do not suppress deterministic findings. Enabled semantic rules enumerate all eligible rule/subject pairs, regardless of normal sampling limits or accepted-review history. Semantic outcomes come only from external caller judgment: `acceptable`, `problem`, or `uncertain`; problem/uncertain require rationale. The CLI never calls an AI provider or writes normal review acceptance.
-
-Deterministic audit output reports findings emitted by deterministic rules; it does not report hypothetical formatter/normalizer source deltas or `rewriteProposals`. The audit does not invoke Autoformat, simulate canonicalization, or measure formatter drift. This is an intentional pre-1.0 contract change authorized by M0031: the exhaustive audit is for semantic obligations and deterministic-rule findings, not a formatter verifier. M0019's original criteria and evidence remain historical and unchanged.
-
-The report-local protocol is:
-
-```text
-dotnet hygiene --yolo-all
-dotnet hygiene --yolo-all --attest-explicit-task [--report-dir <local-path>]
-dotnet hygiene audit next --run <audit-dir>
-dotnet hygiene audit record --run <audit-dir> --file <judgments.json>
-dotnet hygiene audit finish --run <audit-dir>
-```
-
-The default artifact directory is `.hygiene/audits/<audit-id>/`. Each run has one finite inventory and report-local judgment records; work orders are bounded and embed source context. Completed valid judgments remain available after interruption. The audit does not watch source changes, invalidate judgments, or rescan. Reports distinguish `report-complete` from quality and `incomplete` from authorization/prerequisite failures; they report per-rule semantic coverage, deterministic findings, disabled rules and zero-work rules. Source text can be present in reports/work orders, so the caller must choose and protect the local destination appropriately.
+A differential check launches exactly four Git processes regardless of changed-file count (ref resolution, raw name-status, zero-context unified patch, untracked listing); rename detection is off. A full scan launches none.

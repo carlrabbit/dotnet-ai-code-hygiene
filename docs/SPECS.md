@@ -27,30 +27,20 @@ gate-local semantic review/handoff
 - Commands may choose whether to execute available remediation.
 - Mandatory profile rules cannot be disabled or ignored.
 - Configurable source/review rules retain enable/disable behavior.
-- The 17 focused general semantic-review rules share one ten-obligation gate budget (including at most two context-affected obligations); the nine modernization families retain a separate five-package budget.
+- Hygiene retains 20 rules with no gate budget or sampling (M0052).
 - The engine does not dynamically resolve contradictions between arbitrary third-party analyzers.
 
-## Public CLI
-
-Core public command surfaces include:
+## Public CLI (dormant Hygiene)
 
 ```text
-dotnet hygiene bootstrap [--output text|json]
-dotnet hygiene update [--output text|json]
-dotnet hygiene format ...
-dotnet hygiene normalize ...
-dotnet hygiene check ...
-dotnet hygiene review expand <batch-handle>
-dotnet hygiene review handoff <batch-handle> [--file <path>]
-dotnet hygiene review accept <batch-handle> <item-id>...
-dotnet hygiene review accept <batch-handle> --all
+dotnet hygiene check [--base <commit>] [--rule <id> ...] [--output json|text]
+dotnet hygiene rules [--output json|text]
+dotnet hygiene help --agent
 ```
 
-`review accept` records only explicit acceptable semantic-review observations. It does not infer reviewer judgment and it does not add a fail/uncertain result-import protocol.
+See [HYGIENE](specs/HYGIENE.md). Bootstrap, update, format, normalize, review, explain, ignore, baseline and audit commands were removed by M0052.
 
-Existing explain/ignore/rules/help surfaces remain.
-
-## Supported profile
+## Supported profile (historical, removed by M0052)
 
 The current hygiene profile remains:
 

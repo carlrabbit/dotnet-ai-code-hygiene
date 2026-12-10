@@ -1,5 +1,7 @@
 # Gate-local semantic review selection
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 ## Production model
 
 The 17 general semantic-review rules share one deterministic gate budget. The nine modernization rules retain a separate shared package budget. A gate is one explicit `dotnet hygiene check` opportunity identified by repository, mode, resolved Git base/head/worktree, reporting paths, rule versions, and eligible populations. Ranking uses no wall-clock or process-random input.

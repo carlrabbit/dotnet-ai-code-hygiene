@@ -1,5 +1,7 @@
 # Semantic review contracts
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 The deterministic engine discovers candidates; it does not decide whether a candidate is defective. Each semantic rule is an independent, fixed contract with one primary question, a mechanically observable candidate signal, a legitimate-case boundary, and its own escalation policy. Rules can be enabled or disabled only as whole contracts. The CLI invokes no model/provider and applies no semantic correction.
 
 ## General semantic portfolio
@@ -36,13 +38,13 @@ Selected obligations include rule question, legitimate-case boundary, observed s
 
 The question/rule version and material primary/related evidence participate in identities/fingerprints. Related evidence changes invalidate a prior acceptance. An accepted observation applies only to the same rule, subject, and relevant evidence. Explicit acceptance is required; no signal auto-accepts or auto-remediates.
 
-## Gate selection and acceptance
+## Gate selection and acceptance (historical, M0052: no gate budget, sampling or acceptance remains)
 
 See [Gate-local semantic review selection](SAMPLING.md) for deterministic selection and invalidation. Normal bare full checks and source-clean gates select zero general semantic obligations. Changed-anchor subjects rank first. A changed related anchor may admit at most two unchanged context-affected subjects, and unrelated background never fills ordinary gates. Explicit paths and `--review-all` use the same ten-obligation total without the context allowance. Full audit is a separately authorized, read-only exhaustive operation.
 
 `dotnet hygiene review accept` accepts only selected obligations after current scope, population, ticket, and fingerprints are revalidated. Partial acceptance never refills the same gate. `expand` and `handoff` revalidate the stored gate; unavailable or truncated context is visible to the reviewer. Legacy `architecture.boringness.review`, `readability.type-responsibility.review`, and `tests.quality.review` acceptance is never translated into a new rule approval. Preserve a copy of old state before removing retired records; the tool reports actionable migration guidance without rewriting legacy bytes.
 
-## Modernization reviews
+## Modernization reviews (historical: removed by M0052)
 
 The nine modernization families retain a separate shared budget of five packages per ordinary gate. Packages contain independently addressable bounded occurrence previews; those details do not spend general semantic slots. Preferred modernization is a source edit. Valid retention uses a narrow source-local suppression, and uncertain work stays outstanding. Modernization verdicts are not persisted as semantic acceptance.
 

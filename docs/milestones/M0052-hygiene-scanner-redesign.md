@@ -94,4 +94,14 @@ Use existing hook-first AgentTrace recording where installed/trusted; do not man
 
 ## Completion note
 
-Pending implementation.
+Implemented on PR #81. Hygiene remains dormant (not reactivated, released or deployed).
+
+**Result.** `dotnet hygiene check [--base <commit>] [--rule <id> ...] [--output json|text]`, `rules`, `help --agent` and the skill form a read-only scanner: bare check is a full scan; `--base` compares the exact commit with the working tree. Acquisition uses exactly four Git processes for any changed-file count (none for full scans). All 20 rules decide admission by comparing syntax projections with the old counterpart reconstructed from the hunks; candidates are unsampled and uncapped, with evidence bounded per candidate. The profile, baseline, review, audit, formatter-delegation, modernization and CodeStyle-host machinery was removed.
+
+**Validation (final, once each).** Unit 43/43 (Core 36, CLI 7), Interop 6/6, Gate 1/1; `eng/validate-readme.ps1` and `eng/check-diff-whitespace.ps1` passed. No Stress or root aggregate.
+
+**Performance (Windows 11, Release, same disposable fixture: 2 projects, 50 C# files).** Baseline commit 62de92a: Unit wrapper 85.8 s wall including build, 147 tests (Core runner about 22.2 s, CLI 10.9 s); old CLI full 14.0 s, `--changed` 1 file 13.8 s (10 processes), 20 files 16.0 s (29 processes). After: Unit wrapper about 15 s wall with warm build, 43 tests (runner 4.1 s plus 2.8 s); new CLI full 15.2 s (unsampled, 762 candidates), no-C# delta 4.1 s (no project load), 1 file 6.1 s, 20 files 6.1 s, each with 4 Git processes. The rule and test portfolios changed and the Unit after-time excludes a cold build, so comparison is descriptive. Residual cost: full scans pay the MSBuild project load and semantic analysis (about 12 s here); differential scans pay runtime startup plus one project load (about 5 s).
+
+**Decisions.** Symbol identities use `CSharpErrorMessageFormat` (the fully qualified format collided on bare method names). A delta without added or modified C# loads no project. Removed commands fail as invalid invocations (exit 2). Config is read-only with `enabledRules` for the German rule.
+
+**Deviations and limitations.** Renames are delete plus add; project/config-only changes do not select C#; deletion effects on other files are not attributed; only changed documents are scanned (an unchanged forwarder whose callee changed elsewhere is not reached); old-side signals are syntactic approximations; project load is all-or-nothing; the metrics report has one span plus Git launch spans (no finer project-load/rule breakdown). Historical research and milestone records were left as written. Qualification script `eng/release/qualify-hygiene.ps1` is historical and was not run.
