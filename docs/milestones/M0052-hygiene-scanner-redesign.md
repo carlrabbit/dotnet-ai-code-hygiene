@@ -1,11 +1,11 @@
 # Milestone — Hygiene scanner redesign and performance simplification
 
 **ID:** M0052-hygiene-scanner-redesign
-**State:** corrections required — C3 ready (2026-12-10)
+**State:** COMPLETE — owner accepted after final independent C3 review (2026-12-10), PR #81.
 **Type:** migration
 **Planning baseline:** main 425f4c3c3a8d69b9270cee47b2542f9c90f98a95; pinned Guide 1.3.0, base + cli-tool; Windows 11 executor.
 
-**Effective corrections:** [C1 — Correct differential locality and relationship analysis](M0052-hygiene-scanner-redesign-C1.md) and [C2 — Close residual locality and relationship identity defects](M0052-hygiene-scanner-redesign-C2.md). Read with this milestone and [C3 — Caller-index reuse and conservative deleted-file ownership](M0052-hygiene-scanner-redesign-C3.md). C3 defines the final outstanding work and the owner-accepted analytical limitations.
+**Effective corrections:** [C1 — Correct differential locality and relationship analysis](M0052-hygiene-scanner-redesign-C1.md) and [C2 — Close residual locality and relationship identity defects](M0052-hygiene-scanner-redesign-C2.md). Read with this milestone and [C3 — Caller-index reuse and conservative deleted-file ownership](M0052-hygiene-scanner-redesign-C3.md). C3 records the final corrections and the owner-accepted analytical limitations.
 
 ## Implementation responsibility
 
@@ -167,3 +167,7 @@ Implemented on PR #81 on top of reviewed head 834ed10 (planning amendments throu
 - **AgentTrace:** hook-first recording only. `agenttrace report --session claude:e09d9bb8-8120-42db-9bf6-7aa330057e38` showed 25 paired hook-observed commands and 3 declared tool events in the observed window (command hashes are sensitive-redacted). The window began after the session started, and file edits made through editing tools are not command events, so the report does not attribute those; unattributed gaps are not interpreted as thinking time.
 
 **Remaining limitations (accepted by the owner for C3).** Deleted-file ownership is a directory heuristic and declines when ambiguous; no historical solution or caller relationship of a deleted provider is reconstructed; old source is rebound transiently against the current compilation; deleted-test attribution covers direct compiler-resolved references of recognized tests; a note limits attribution and is not proof of no relationship.
+
+### Final planner acceptance — 2026-12-10
+
+Reviewed implementation: `f2a3f5341ff78829e023c3bbaec6f5cd92ec567d` (PR #81). C3 caller indexing and conservative deleted-file ownership accepted; both consumers skip ambiguous owners. Inspected six focused regressions and the completion evidence. Unit 72/72 reported after scoped normalization; Interop 7/7 from C2 and Gate 1/1 from C1 accepted for unchanged boundaries; README and whitespace passed at implementation head. C1 performance evidence accepted without repetition. AgentTrace report inspected by implementer with attribution limitations disclosed. Planner independently reviewed source and tests, not Windows execution. Owner authorized acceptance and merge. Planner reconciled obsolete statements in HYGIENE.md and milestone records only; no production code changes. All material obligations accepted at agreed scope; analytical limitations in C3 remain authoritative. Hygiene remains dormant; no deployment, publication, reactivation or further speculative work authorized.
