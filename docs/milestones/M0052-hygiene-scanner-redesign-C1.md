@@ -1,7 +1,7 @@
 # M0052 C1 — Correct differential locality and relationship analysis
 
-**State:** ready — correction required following planner review, 2026-12-10  
-**Reviewed implementation:** d59c5bf92207aa3bdf2415a1bf498cbe9eb92ab0, PR #81  
+**State:** ready — correction required following planner review, 2026-12-10
+**Reviewed implementation:** d59c5bf92207aa3bdf2415a1bf498cbe9eb92ab0, PR #81
 **Authority:** [M0052](M0052-hygiene-scanner-redesign.md) and its [technical seeds](M0052-hygiene-scanner-redesign-technical-seeds.md). This correction clarifies and enforces existing obligations; it does not introduce new product features.
 
 ## Implementation responsibility
