@@ -1,207 +1,272 @@
 using System.Diagnostics;
 using DotNetAiCodeHygiene.Core;
-using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
-/// Real Git interoperability through one disposable repository: a base commit, a feature branch that diverges from a
-/// main-only commit, a staged change, a working-tree change, an untracked file, a deletion, a rename and a spaced path.
-/// The real Git adapter supplies every fact; the SDK boundary is controlled and not used, so the fixture starts no MSBuild.
-/// Expectations are independent: commit identities are captured from Git at setup, and line numbers and paths are the
-/// ones the fixture writes. Product policy stays in Unit tests; this class checks only what Git itself reports.
+/// Real Git through disposable repositories. Expectations are independent: the files and edits are written by the test, so the
+/// exact paths, kinds and line ranges are known, and the consolidated acquisition must report them with exactly four processes.
 /// </summary>
 [Category("Interop")]
 public sealed class GitInteropTests
 {
+    private sealed class Repo : IDisposable
+    {
+        internal string Root { get; } = Path.Combine(Path.GetTempPath(), "hygiene-git-" + Guid.NewGuid().ToString("N"));
+
+        internal int GitCalls;
+
+        internal Repo()
+        {
+            Directory.CreateDirectory(Root);
+            Git("init", "-q", "-b", "main");
+            Git("config", "user.email", "fixture@example.invalid");
+            Git("config", "user.name", "Fixture");
+            Git("config", "core.autocrlf", "false");
+        }
+
+        internal string Git(params string[] arguments)
+        {
+            ProcessStartInfo start = new("git") {
+                WorkingDirectory = Root,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
+
+            foreach (string argument in arguments)
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using Process process = Process.Start(start)!;
+            string output = process.StandardOutput.ReadToEnd();
+            string error = process.StandardError.ReadToEnd();
+
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException("git " + string.Join(' ', arguments) + " failed: " + error);
+            }
+
+            return output.Trim();
+        }
+
+        internal void Write(string path, string text)
+        {
+            string full = Path.Combine(Root, path);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, text);
+        }
+
+        internal string Commit(string message)
+        {
+            Git("add", "-A");
+            Git("commit", "-q", "-m", message);
+            return Git("rev-parse", "HEAD");
+        }
+
+        /// <summary>The production Git adapter, counting every launch.</summary>
+        internal GitCommandRunner Runner() => (cwd, arguments) =>
+        {
+            Interlocked.Increment(ref GitCalls);
+            return ExternalCommandAdapters.Git(cwd, arguments);
+        };
+
+        internal ChangeSet Read(string reference) => GitChangeReader.Read(Runner(), Root, reference);
+
+        public void Dispose() => ControlledDependencies.DeleteTree(Root);
+    }
+
+    private static string Lines(int count, string prefix = "line") =>
+        string.Concat(Enumerable.Range(1, count).Select(index => $"{prefix}{index}\n"));
+
     [Test]
-    public async Task RealGitFactsMatchTheIndependentlyKnownFixtureState()
+    public async Task DifferentialBaseIsTheExactCommitNotTheMergeBaseOfDivergedHistory()
     {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-git-interop-" + Guid.NewGuid().ToString("N"));
-        string unborn = Path.Combine(Path.GetTempPath(), "hygiene-git-unborn-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            string baseCommit = BuildRepository(repo);
-            string featureCommit = Git(repo, "rev-parse", "HEAD");
+        using Repo repo = new();
 
-            using var session = new RepositorySession(repo, ControlledDependencies.WithGit(ExternalCommandAdapters.Git));
+        repo.Write("src/A.cs", Lines(3));
 
-            // Dirty state against HEAD: modified, staged, untracked and the rename target; the deleted files are not targets.
-            string[] dirty = session.ChangedPaths(true, null);
-            await Assert.That(dirty).IsEquivalentTo(new[] { "src/A.cs", "src/NewName.cs", "src/Spaced Name.cs", "src/nested/B.cs", "src/nested/Untracked.cs" });
+        string root = repo.Commit("base");
 
-            // Committed base: the merge base with the diverged main-only commit is the base commit, so main's own file is absent,
-            // while the feature commit and the working-tree changes since that base are present.
-            await Assert.That(session.MergeBase("main")).IsEqualTo(baseCommit);
-            await Assert.That(session.ChangedPaths(false, "main")).IsEquivalentTo(new[] { "src/A.cs", "src/Feature.cs", "src/NewName.cs", "src/Spaced Name.cs", "src/nested/B.cs", "src/nested/Untracked.cs" });
+        repo.Git("checkout", "-q", "-b", "feature");
+        repo.Write("src/A.cs", Lines(3).Replace("line2", "feature2"));
+        repo.Commit("feature edit");
+        repo.Git("checkout", "-q", "main");
+        repo.Write("src/MainOnly.cs", "class MainOnly { }\n");
 
-            string invalidBaseMessage = string.Empty;
-            try { _ = session.MergeBase("no-such-ref"); }
-            catch (ProductException error) { invalidBaseMessage = error.Message; }
-            await Assert.That(invalidBaseMessage).Contains("no-such-ref");
+        string main = repo.Commit("main only");
 
-            // Hunks against HEAD: a single modified line, and every line of an untracked file.
-            Dictionary<string, HashSet<int>> hunks = session.ChangedLineNumbers(["src/A.cs", "src/nested/Untracked.cs"], true, null);
-            await Assert.That(hunks["src/A.cs"].Order().ToArray()).IsEquivalentTo(new[] { 3 });
-            await Assert.That(hunks["src/nested/Untracked.cs"].Order().ToArray()).IsEquivalentTo(new[] { 1, 2, 3 });
+        repo.Git("checkout", "-q", "feature");
 
-            // Reread: HEAD is the feature commit from setup, and a new real commit is observed by the next read.
-            await Assert.That(session.HeadId()).IsEqualTo(featureCommit);
-            Git(repo, "add", "-A");
-            Git(repo, "commit", "-q", "-m", "checkpoint");
-            string checkpoint = Git(repo, "rev-parse", "HEAD");
-            await Assert.That(session.HeadId()).IsEqualTo(checkpoint);
-            await Assert.That(checkpoint == featureCommit).IsFalse();
+        ChangeSet set = repo.Read("main");
 
-            // Unborn repository: HEAD is reported as unborn, distinct from a missing ref or a missing Git executable.
-            Directory.CreateDirectory(unborn);
-            Git(unborn, "init", "-q");
-            using var unbornSession = new RepositorySession(unborn, ControlledDependencies.WithGit(ExternalCommandAdapters.Git));
-            await Assert.That(unbornSession.HeadId()).IsEqualTo("UNBORN");
-        }
-        finally
-        {
-            DeleteTree(repo);
-            DeleteTree(unborn);
-        }
+        await Assert.That(set.BaseCommit).IsEqualTo(main);
+
+        await Assert.That(set.Files.Select(file => (file.Path, file.Kind)).ToArray()).IsEquivalentTo(
+            new[] { ("src/A.cs", ChangeKind.Modified), ("src/MainOnly.cs", ChangeKind.Deleted) }
+        );
+
+        ChangeHunk hunk = set.Find("src/A.cs")!.Hunks.Single();
+
+        await Assert.That(hunk.New).IsEqualTo(new LineRange(2, 1));
+        await Assert.That(hunk.AddedLines).IsEquivalentTo(new[] { "feature2" });
+        await Assert.That(hunk.RemovedLines).IsEquivalentTo(new[] { "line2" });
+        await Assert.That(root).IsNotEqualTo(main);
     }
 
-    /// <summary>Creates base, main-only and feature commits, then the dirty working-tree state; returns the base commit.</summary>
-    /// <summary>
-    /// Real Git interpretation of the state-ignore rule Hygiene uses: runtime state under <c>.hygiene/.state</c> is ignored, while the
-    /// durable review handoff directory is not. Verified with real <c>git check-ignore</c> in a fresh disposable repository.
-    /// </summary>
     [Test]
-    public async Task StateIgnoreRuleIsInterpretedByGitAndHandoffsRemainVisible()
+    public async Task WorkingTreeDeltaCombinesStagedUnstagedUntrackedDeletedAndRenamedPathsAsNetChanges()
     {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-git-ignore-interop-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(repo);
-        try
-        {
-            Git(repo, "init", "-q", "-b", "main");
-            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "**/bin/\n**/obj/\n**/.hygiene/.state/\n");
-            await Assert.That(GitExitCode(repo, "check-ignore", "--quiet", ".hygiene/.state/latest-run.json")).IsEqualTo(0);
-            await Assert.That(GitExitCode(repo, "check-ignore", "--quiet", ".hygiene/reviews/B-34/request.json")).IsEqualTo(1);
-        }
-        finally { DeleteTree(repo); }
+        using Repo repo = new();
+
+        repo.Write("src/Staged.cs", Lines(3));
+        repo.Write("src/Cancelled.cs", Lines(3));
+        repo.Write("src/Gone.cs", Lines(2));
+        repo.Write("src/Old Name.cs", Lines(2));
+        repo.Write("src/Binary.cs", "text\n");
+        repo.Write("src/NoNewline.cs", "a\nb");
+        repo.Write("src/Mode.cs", Lines(1));
+
+        string commit = repo.Commit("base");
+
+        repo.Write("src/Staged.cs", Lines(3).Replace("line3", "staged3"));
+        repo.Git("add", "src/Staged.cs");
+        repo.Write("src/Staged.cs", Lines(3).Replace("line3", "staged3").Replace("line1", "unstaged1"));
+        repo.Write("src/Cancelled.cs", Lines(3).Replace("line2", "temp"));
+        repo.Git("add", "src/Cancelled.cs");
+        repo.Write("src/Cancelled.cs", Lines(3));
+        repo.Git("rm", "-q", "src/Gone.cs");
+        repo.Git("mv", "src/Old Name.cs", "src/Ünïcode Name.cs");
+        repo.Write("src/-dash.cs", "class Dash { }\n");
+        repo.Write("src/Empty.cs", "");
+        repo.Write("src/Untracked.cs", "class U { }\n");
+        File.WriteAllBytes(Path.Combine(repo.Root, "src", "Binary.cs"), [0, 1, 2, 0, 255]);
+        repo.Write("src/NoNewline.cs", "a\nc");
+        repo.Git("update-index", "--chmod=+x", "src/Mode.cs");
+
+        ChangeSet set = repo.Read("HEAD");
+
+        (string, ChangeKind) Entry(string path) => (path, set.Find(path)!.Kind);
+
+        await Assert.That(set.BaseCommit).IsEqualTo(commit);
+        await Assert.That(set.Find("src/Cancelled.cs")).IsNull();
+        await Assert.That(Entry("src/Staged.cs")).IsEqualTo(("src/Staged.cs", ChangeKind.Modified));
+
+        await Assert.That(set.Find("src/Staged.cs")!.Hunks.Select(hunk => hunk.New.Start).Order().ToArray()).IsEquivalentTo(
+            new[] { 1, 3 }
+        );
+
+        await Assert.That(Entry("src/Gone.cs")).IsEqualTo(("src/Gone.cs", ChangeKind.Deleted));
+        await Assert.That(Entry("src/Old Name.cs")).IsEqualTo(("src/Old Name.cs", ChangeKind.Deleted));
+        await Assert.That(Entry("src/Ünïcode Name.cs")).IsEqualTo(("src/Ünïcode Name.cs", ChangeKind.Added));
+        await Assert.That(Entry("src/-dash.cs")).IsEqualTo(("src/-dash.cs", ChangeKind.Added));
+        await Assert.That(set.Find("src/-dash.cs")!.Untracked).IsTrue();
+        await Assert.That(set.Find("src/Empty.cs")!.Hunks).IsEmpty();
+
+        await Assert.That(set.Find("src/Untracked.cs")!.Hunks.Single().AddedLines).IsEquivalentTo(
+            new[] { "class U { }" }
+        );
+
+        await Assert.That(set.Find("src/Binary.cs")!.HasTextualChange).IsFalse();
+        await Assert.That(set.Find("src/Mode.cs")!.HasTextualChange).IsFalse();
+
+        ChangeHunk noNewline = set.Find("src/NoNewline.cs")!.Hunks.Single();
+
+        await Assert.That(noNewline.RemovedLines).IsEquivalentTo(new[] { "b" });
+        await Assert.That(noNewline.AddedLines).IsEquivalentTo(new[] { "c" });
     }
 
-    /// <summary>
-    /// Checkpoint reread through the real adapter: HEAD and the staged identity are read again after a real index change and a
-    /// real commit. The autonomous checkpoint depends on these facts being live, not captured once at the start of a run.
-    /// </summary>
     [Test]
-    public async Task CheckpointFactsAreRereadAfterRealIndexAndHeadChanges()
+    public async Task StagedDeletionRecreatedAsAnUntrackedFileIsOneWholeFileModification()
     {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-git-reread-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(repo);
-        try
-        {
-            Git(repo, "init", "-q", "-b", "main");
-            Git(repo, "config", "user.email", "fixture@example.invalid");
-            Git(repo, "config", "user.name", "Git Interop");
-            await File.WriteAllTextAsync(Path.Combine(repo, "Api.cs"), "public class Api { }\n");
-            Git(repo, "add", "-A");
-            Git(repo, "commit", "-q", "-m", "checkpoint");
-            RepositoryBoundary boundary = GitRepositoryAdapter.For(ExternalCommandAdapters.Git, repo);
-            string head = boundary.Head();
-            await Assert.That(boundary.StagedIdentity()).IsEmpty();
+        using Repo repo = new();
 
-            await File.WriteAllTextAsync(Path.Combine(repo, "Api.cs"), "public class Api { public int Value => 1; }\n");
-            Git(repo, "add", "Api.cs");
-            await Assert.That(boundary.StagedIdentity()).IsNotEmpty();
-            await Assert.That(boundary.Head()).IsEqualTo(head);
+        repo.Write("src/A.cs", "class Old1 { }\nclass Old2 { }\n");
+        repo.Commit("base");
+        repo.Git("rm", "-q", "--cached", "src/A.cs");
+        repo.Write("src/A.cs", "class Recreated { }\n");
 
-            Git(repo, "commit", "-q", "-m", "staged change");
-            await Assert.That(boundary.Head()).IsNotEqualTo(head);
-            await Assert.That(boundary.StagedIdentity()).IsEmpty();
-        }
-        finally { DeleteTree(repo); }
+        SourceChange change = repo.Read("HEAD").Find("src/A.cs")!;
+
+        await Assert.That(change.Kind).IsEqualTo(ChangeKind.Modified);
+
+        await Assert.That(change.Hunks.Single().RemovedLines).IsEquivalentTo(
+            new[] { "class Old1 { }", "class Old2 { }" }
+        );
+
+        await Assert.That(change.Hunks.Single().AddedLines).IsEquivalentTo(new[] { "class Recreated { }" });
     }
 
-    private static int GitExitCode(string directory, params string[] arguments)
+    [Test]
+    public async Task ProcessCountStaysFourWhenTheChangedFileCountGrowsAndACleanDeltaIsEmpty()
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string argument in arguments)
+        using Repo repo = new();
+
+        for (int index = 0; index < 25; index++)
         {
-            start.ArgumentList.Add(argument);
+            repo.Write($"src/F{index}.cs", Lines(5));
         }
 
-        using Process process = Process.Start(start)!;
-        process.StandardOutput.ReadToEnd();
-        process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        return process.ExitCode;
+        repo.Commit("base");
+
+        _ = repo.Read("HEAD");
+        await Assert.That(repo.GitCalls).IsEqualTo(4);
+        await Assert.That(repo.Read("HEAD").IsEmpty).IsTrue();
+
+        repo.GitCalls = 0;
+
+        for (int index = 0; index < 3; index++)
+        {
+            repo.Write($"src/F{index}.cs", Lines(5).Replace("line3", "edited"));
+        }
+
+        ChangeSet few = repo.Read("HEAD");
+        int fewCalls = repo.GitCalls;
+
+        repo.GitCalls = 0;
+
+        for (int index = 0; index < 25; index++)
+        {
+            repo.Write($"src/F{index}.cs", Lines(5).Replace("line3", "edited"));
+        }
+
+        ChangeSet many = repo.Read("HEAD");
+
+        await Assert.That(few.Files.Count).IsEqualTo(3);
+        await Assert.That(many.Files.Count).IsEqualTo(25);
+        await Assert.That(fewCalls).IsEqualTo(4);
+        await Assert.That(repo.GitCalls).IsEqualTo(4);
     }
 
-    private static string BuildRepository(string repo)
+    [Test]
+    public async Task InvalidRefFailsWithoutFallbackAndALeadingDashRefIsNeverTreatedAsAnOption()
     {
-        Directory.CreateDirectory(Path.Combine(repo, "src", "nested"));
-        Git(repo, "init", "-q", "-b", "main");
-        Git(repo, "config", "user.email", "fixture@example.invalid");
-        Git(repo, "config", "user.name", "Git Interop Fixture");
-        File.WriteAllText(Path.Combine(repo, "src", "A.cs"), "public class A\n{\n    public void Stable() { }\n}\n");
-        File.WriteAllText(Path.Combine(repo, "src", "nested", "B.cs"), "public class B { }\n");
-        File.WriteAllText(Path.Combine(repo, "src", "Deleted.cs"), "public class Deleted { }\n");
-        File.WriteAllText(Path.Combine(repo, "src", "OldName.cs"), "public class Renamed { }\n");
-        File.WriteAllText(Path.Combine(repo, "src", "Spaced Name.cs"), "public class Spaced { }\n");
-        Git(repo, "add", "-A");
-        Git(repo, "commit", "-q", "-m", "base");
-        string baseCommit = Git(repo, "rev-parse", "HEAD");
+        using Repo repo = new();
 
-        Git(repo, "checkout", "-q", "-b", "feature");
-        File.WriteAllText(Path.Combine(repo, "src", "Feature.cs"), "public class Feature { }\n");
-        Git(repo, "add", "-A");
-        Git(repo, "commit", "-q", "-m", "feature");
+        repo.Write("src/A.cs", Lines(1));
+        repo.Commit("base");
 
-        Git(repo, "checkout", "-q", "main");
-        File.WriteAllText(Path.Combine(repo, "src", "MainOnly.cs"), "public class MainOnly { }\n");
-        Git(repo, "add", "-A");
-        Git(repo, "commit", "-q", "-m", "main diverged");
-        Git(repo, "checkout", "-q", "feature");
-
-        // Working-tree state on the feature branch.
-        File.WriteAllText(Path.Combine(repo, "src", "A.cs"), "public class A\n{\n    public void Changed() { }\n}\n");
-        File.WriteAllText(Path.Combine(repo, "src", "nested", "B.cs"), "public class B { public void Staged() { } }\n");
-        Git(repo, "add", Path.Combine("src", "nested", "B.cs"));
-        File.WriteAllText(Path.Combine(repo, "src", "nested", "Untracked.cs"), "public class Untracked\n{\n}\n");
-        File.Delete(Path.Combine(repo, "src", "Deleted.cs"));
-        File.Move(Path.Combine(repo, "src", "OldName.cs"), Path.Combine(repo, "src", "NewName.cs"));
-        File.WriteAllText(Path.Combine(repo, "src", "Spaced Name.cs"), "public class Spaced { public void Edited() { } }\n");
-        return baseCommit;
-    }
-
-    private static string Git(string directory, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string argument in arguments)
+        foreach (string reference in new[] { "no-such-ref", "--version", "refs/remotes/origin/missing" })
         {
-            start.ArgumentList.Add(argument);
-        }
+            repo.GitCalls = 0;
 
-        using Process process = Process.Start(start)!;
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string> error = process.StandardError.ReadToEndAsync();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException("git " + string.Join(' ', arguments) + ": " + error.Result);
-        }
-        return output.Result.Trim();
-    }
+            ProductException? error = null;
 
-    /// <summary>Git writes read-only object files on Windows; clear the attribute before removing each entry.</summary>
-    private static void DeleteTree(string path)
-    {
-        if (!Directory.Exists(path))
-        {
-            return;
-        }
+            try
+            {
+                _ = repo.Read(reference);
+            }
+            catch (ProductException e)
+            {
+                error = e;
+            }
 
-        foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
+            await Assert.That(error).IsNotNull();
+            await Assert.That(repo.GitCalls).IsEqualTo(1);
         }
-        Directory.Delete(path, true);
     }
 }

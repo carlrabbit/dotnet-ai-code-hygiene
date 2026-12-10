@@ -216,6 +216,8 @@ A focused selection proves only the tests it ran and is never complete-suite evi
 
 Dormant development reference; do not run Hygiene tests for ordinary active-tool changes.
 
+M0052 update: the Hygiene suite was simplified for the read-only scanner. Unit: `LocalityTests` (per-rule locality on in-memory projects via `Scenario`, including cross-file relationship, deletion, occurrence and shared-relationship-fact cases in `LocalityTests.Relationships.cs`), `RuleBehaviorTests`, `ChangeAcquisitionUnitTests` (scripted Git, constant four processes), `ConfigurationUnitTests`, `ExternalCommandObservationTests` and CLI `CliUnitTests`. Interop: `GitInteropTests` (real divergent-history Git with observed process counts) and `SdkInteropTests` (real project references and a real-Git deletion-only delta). Gate: one built-CLI process on a disposable SDK repository. Descriptions below that mention lifecycle, audit, gate-local review, modernization or scripted-repository tests are historical.
+
 Hygiene tests carry one primary native TUnit category: `[Category("Unit")]`, `[Category("Interop")]`, `[Category("Gate")]`, or `[Category("Stress")]` with `[Explicit]`. A homogeneous class may declare its category at class level; otherwise each method declares its own.
 
 - **Unit** runs product logic on controlled external outcomes. `ControlledDependencies` (Core.Tests, linked into Cli.Tests) scripts the Git outcomes a fixture needs, fails any unscripted Git command or SDK evaluation, and supplies real in-memory Roslyn projects whose analyzer-config documents come from the fixture's `.editorconfig` files. Unit tests do not start a process.
@@ -356,6 +358,7 @@ Recovery: fix the reported cause and rerun the same command with the same manife
 - Metrics recorder contracts (exclusive time under overlap, incomplete closure of open children, the hyphenated-label regression, disabled parity): `tests/DotNetAiWorkbench.AgentSkills.Tests/ExecutionMetricsContractTests.cs`; run with `eng/agentskills/validate.ps1`.
 - Autoformat orchestration: `CorrectionContractTests` covers the restore-mutation stop, restore ordering with `--no-restore` phases, the failed-restore stop, fail-closed tracked-state inspection when a checkpoint exists, reparse-point exclusion from discovery (junction to an outside directory) and nested explicit-file ownership; run with `eng/autoformat/validate.ps1 -Class CorrectionContractTests`.
 - Process lifetimes: `ExecutionMetricsContractTests` includes a real child process whose output drains after exit; run with `eng/agentskills/validate.ps1 -Class ExecutionMetricsContractTests`.
+- M0052 Hygiene Gate: `GateTests` runs the built CLI against a disposable repository with stale pre-redesign `.hygiene` state.
 - Hygiene production launch observation: `ExternalCommandObservationTests` covers observed Git exits (success and nonzero), production wiring, and controlled runners never appearing as launches; run with `eng/hygiene/validate.ps1 -Project Core -Class ExternalCommandObservationTests`.
 - Hygiene and AgentTrace command paths with metrics: `eng/hygiene/validate.ps1 -Category Unit` and `eng/agenttrace/validate.ps1`.
 - The authoritative `eng/*/validate.ps1` scripts are the evidence source; do not substitute raw `dotnet test` commands.

@@ -1,13 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.0.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeStyle" Version="5.0.0" PrivateAssets="all" IncludeAssets="none" GeneratePathProperty="true" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.0.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0" />
     <PackageReference Include="Microsoft.Build.Locator" Version="1.7.8" />
-    <!-- The shipped Roslyn CodeStyle analyzers bind Microsoft.Bcl.AsyncInterfaces 9.0.0.0; net11 restore omits the netstandard2.0-only dependency, so it is declared here for the copied analyzers. -->
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="9.0.0" />
-    <Content Include="$(PkgMicrosoft_CodeAnalysis_CSharp_CodeStyle)\analyzers\dotnet\cs\*.dll" Link="RoslynAnalyzers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="tools/net11.0/any/RoslynAnalyzers/" />
   </ItemGroup>
-  <ItemGroup><ProjectReference Include="..\DotNetAiWorkbench.Autoformat.Core\DotNetAiWorkbench.Autoformat.Core.csproj" /><ProjectReference Include="..\DotNetAiWorkbench.ExecutionMetrics\DotNetAiWorkbench.ExecutionMetrics.csproj" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\DotNetAiWorkbench.ExecutionMetrics\DotNetAiWorkbench.ExecutionMetrics.csproj" /></ItemGroup>
 </Project>

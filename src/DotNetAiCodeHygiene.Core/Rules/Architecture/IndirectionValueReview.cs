@@ -7,74 +7,248 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "architecture.indirection.value";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed forwarding methods and delegation chains for owned behavior.", true);
-    private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", "Does the intermediary own meaningful transformation, policy, integration or isolation?")];
-    public Rule Descriptor => RuleDescriptor; public int BatchNumber => 21; public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
+
+    private static readonly Rule RuleDescriptor = new(
+        RuleId,
+        4,
+        "review-candidate",
+        "review-candidate",
+        "Review changed forwarding methods and delegation chains for owned behavior."
+    );
+
+    private static readonly ReviewQuestion[] RuleQuestions = [
+        new("Q1", "Does the intermediary own meaningful transformation, policy, integration or isolation?")
+    ];
+
+    public Rule Descriptor => RuleDescriptor;
+
+    public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
+
     public string EscalationCondition => "Escalate only when a material ownership or boundary decision cannot be resolved from current authority.";
-    public string EscalatedReviewerClass => "planner";
+
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var subjects = new List<ReviewSubject>(); var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Document document in context.ReportingDocuments)
+        List<ReviewSubject> subjects = new();
+
+        context.NoteDeletedMethods(RuleId);
+
+        // A forwarder in an unchanged document is in scope when the contract of the method it forwards to changed, so every eligible
+        // document is enumerated syntactically; only a call whose name matches a changed contract is resolved semantically.
+        foreach (Document document in context.Documents)
         {
-            if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
-            string path = context.RelativePath(document), source = context.Text(document).ToString(); var root = context.Root(document); var model = context.SemanticModel(document); var tree = context.Tree(document);
+            if (!RuleContext.IsEligibleSourceDocument(document))
+            {
+                continue;
+            }
+
+            string path = context.RelativePath(document);
+            var root = context.Root(document);
+            var tree = context.Tree(document);
+            SemanticModel? model = null;
+
             foreach (MethodDeclarationSyntax method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
-                ISymbol? symbol = model.GetDeclaredSymbol(method);
-                if (symbol is null || !IsForwarder(method)) { continue; }
+                if (!IsForwarder(method))
+                {
+                    continue;
+                }
+
                 InvocationExpressionSyntax? call = ForwardedInvocation(method);
-                if (call is null) { continue; }
+
+                if (call is null)
+                {
+                    continue;
+                }
+
+                if (context.IsDifferential
+                    && !context.Facts!.IsChanged(document)
+                    && !context.ChangedMethodContractNames().Contains(RuleContext.InvokedName(call)))
+                {
+                    continue;
+                }
+
+                model ??= context.SemanticModel(document);
+
+                ISymbol? symbol = model.GetDeclaredSymbol(method);
+
+                if (symbol is null)
+                {
+                    continue;
+                }
+
                 IMethodSymbol? target = model.GetSymbolInfo(call).Symbol as IMethodSymbol;
-                string relation = target?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "unresolved call target";
-                string key = context.ProjectIdentity(document) + "\0" + path + "\0" + symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+                // The forwarder itself (header and forwarded call) or the contract of the declaration it forwards to changed.
+                string? reason = context.Admit(
+                    document,
+                    method,
+                    "forwarding method changed",
+                    node => Projections.Tokens(node)
+                );
+
+                bool viaCallee = reason is null && context.ContractChanged(target);
+
+                if (viaCallee)
+                {
+                    reason = "forwarded callee contract changed (" + target!.Name + ")";
+                }
+
+                if (reason is null)
+                {
+                    continue;
+                }
+
+                string relation = target?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat) ?? "unresolved call target";
+
+                string key = context.ProjectIdentity(document) + "\0" + path + "\0" + symbol.ToDisplayString(
+                    SymbolDisplayFormat.CSharpErrorMessageFormat
+                );
+
                 var line = tree.GetLineSpan(method.Span).StartLinePosition;
                 const string signal = "Method body contains one invocation and no other executable statement";
                 const string legitimate = "A cross-boundary adapter or authorization boundary can legitimately forward.";
-                var item = new ReviewItem("", path, line.Line + 1, line.Character + 1, symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "Candidate signal: " + signal + ". Callee: " + relation, symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
-                string content = method.WithoutLeadingTrivia().ToFullString() + "\0callee:" + relation;
-                subjects.Add(new(key, content, item,
-                    DirectChange: context.HasChangedLine(path, line.Line + 1, tree.GetLineSpan(method.Span).EndLinePosition.Line + 1),
-                    ObservedSignal: signal + "; resolved callee: " + relation, LegitimateCase: legitimate,
-                    PrimaryAnchor: new(context.ProjectIdentity(document), path, line.Line + 1, line.Character + 1, symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "changed-intermediary-method"),
-                    Enrich: (_, selected) => Enrich(selected, symbol, target)));
 
-                ReviewSubject Enrich(ReviewSubject subject, ISymbol intermediary, IMethodSymbol? resolvedCallee)
+                ReviewItem item = new(
+                    path,
+                    line.Line + 1,
+                    line.Character + 1,
+                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                    "Candidate signal: " + signal + ". Callee: " + relation,
+                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+                );
+
+                subjects.Add(
+                    new(
+                        key,
+                        item,
+                        reason,
+                        ObservedSignal: signal + "; resolved callee: " + relation,
+                        LegitimateCase: legitimate,
+                        PrimaryAnchor: viaCallee
+                            ? ReviewRelationshipFacts.Declarations(context, target, "changed-callee-contract").FirstOrDefault()
+                            : new ReviewAnchor(
+                                context.ProjectIdentity(document),
+                                path,
+                                line.Line + 1,
+                                line.Character + 1,
+                                symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                                "changed-intermediary-method"
+                            ),
+                        Enrich: (_, selected) => Enrich(
+                            selected,
+                            symbol,
+                            target,
+                            viaCallee
+                                ? new ReviewAnchor(
+                                    context.ProjectIdentity(document),
+                                    path,
+                                    line.Line + 1,
+                                    line.Character + 1,
+                                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                                    "unchanged-forwarding-subject"
+                                )
+                                : null
+                        )
+                    )
+                );
+
+                ReviewSubject Enrich(
+                    ReviewSubject subject,
+                    ISymbol intermediary,
+                    IMethodSymbol? resolvedCallee,
+                    ReviewAnchor? subjectAnchor
+                )
                 {
-                    var related = new List<ReviewAnchor>();
+                    List<ReviewAnchor> related = new();
+
+                    if (subjectAnchor is not null)
+                    {
+                        related.Add(subjectAnchor);
+                    }
+
                     related.AddRange(ReviewRelationshipFacts.Callers(context, (IMethodSymbol)intermediary));
-                    if (resolvedCallee is not null) { related.AddRange(ReviewRelationshipFacts.Declarations(context, resolvedCallee, "compiler-resolved-callee-of-intermediary")); }
-                    return subject with { RelatedAnchors = related.Distinct().ToArray(),
-                        ObservedSignal = signal + "; intermediary identity: " + intermediary.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) +
-                            "; callee: " + (resolvedCallee?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "unresolved; no callee relationship asserted") +
-                            "; caller relationship: " + (related.Any(anchor => anchor.Relation == "compiler-resolved-caller-of-intermediary") ? "resolved" : "none resolved"),
-                        EvidenceLimitation = resolvedCallee is null || !related.Any(anchor => anchor.Relation == "compiler-resolved-caller-of-intermediary")
-                            ? "Caller/intermediary/callee chain is incomplete in loaded source context; unresolved or external call paths are not inferred." : null };
+
+                    if (resolvedCallee is not null)
+                    {
+                        related.AddRange(
+                            ReviewRelationshipFacts.Declarations(
+                                context,
+                                resolvedCallee,
+                                "compiler-resolved-callee-of-intermediary"
+                            )
+                        );
+                    }
+
+                    return subject with
+                    {
+                        RelatedAnchors = related.Distinct().ToArray(),
+                        ObservedSignal = signal + "; intermediary identity: " + intermediary.ToDisplayString(
+                            SymbolDisplayFormat.CSharpErrorMessageFormat
+                        ) +
+                            "; callee: " + (resolvedCallee?.ToDisplayString(
+                                SymbolDisplayFormat.CSharpErrorMessageFormat
+                            ) ?? "unresolved; no callee relationship asserted") +
+                            "; caller relationship: " + (related.Any(
+                                anchor => anchor.Relation == "compiler-resolved-caller-of-intermediary"
+                            )
+                                ? "resolved"
+                                : "none resolved"),
+                        EvidenceLimitation = resolvedCallee is null
+                            || !related.Any(anchor => anchor.Relation == "compiler-resolved-caller-of-intermediary")
+                            ? "Caller/intermediary/callee chain is incomplete in loaded source context; unresolved or external call paths are not inferred."
+                            : null
+                    };
                 }
             }
-            if (subjects.Any(x => x.Item.Path == path)) { sources[path] = source; }
         }
-        return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [] };
+
+        return RuleModuleResult.Subjects(subjects);
     }
+
     private static bool IsForwarder(MethodDeclarationSyntax method)
     {
-        if (method.ExpressionBody is not null) { return method.ExpressionBody.Expression is InvocationExpressionSyntax; }
-        if (method.Body is null) { return false; }
-        StatementSyntax[] executable = method.Body.Statements.Where(s => s is not LocalFunctionStatementSyntax).ToArray();
-        return executable.Length == 1 && executable[0] switch
+        if (method.ExpressionBody is not null)
         {
-            ReturnStatementSyntax { Expression: InvocationExpressionSyntax } => true,
-            ExpressionStatementSyntax { Expression: InvocationExpressionSyntax } => true,
-            _ => false
-        };
+            return method.ExpressionBody.Expression is InvocationExpressionSyntax;
+        }
+
+        if (method.Body is null)
+        {
+            return false;
+        }
+
+        StatementSyntax[] executable = method.Body.Statements.Where(s => s is not LocalFunctionStatementSyntax).ToArray();
+
+        return executable.Length == 1
+            && executable[0] switch
+            {
+                ReturnStatementSyntax { Expression: InvocationExpressionSyntax } => true,
+                ExpressionStatementSyntax { Expression: InvocationExpressionSyntax } => true,
+                _ => false
+            };
     }
 
     private static InvocationExpressionSyntax? ForwardedInvocation(MethodDeclarationSyntax method)
     {
-        if (method.ExpressionBody?.Expression is InvocationExpressionSyntax expressionCall) { return expressionCall; }
-        if (method.Body is null) { return null; }
-        StatementSyntax[] executable = method.Body.Statements.Where(statement => statement is not LocalFunctionStatementSyntax).ToArray();
-        if (executable.Length != 1) { return null; }
+        if (method.ExpressionBody?.Expression is InvocationExpressionSyntax expressionCall)
+        {
+            return expressionCall;
+        }
+
+        if (method.Body is null)
+        {
+            return null;
+        }
+
+        StatementSyntax[] executable = method.Body.Statements.Where(
+            statement => statement is not LocalFunctionStatementSyntax
+        ).ToArray();
+
+        if (executable.Length != 1)
+        {
+            return null;
+        }
+
         return executable[0] switch
         {
             ReturnStatementSyntax { Expression: InvocationExpressionSyntax returnedCall } => returnedCall,

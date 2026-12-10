@@ -1,5 +1,7 @@
 # Autonomous Hygiene Workflow
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 ## Status and authority
 
 M0018 planning authority for the target autonomous user/agent workflow. The M0018 milestone controls implementation scope and acceptance; the existing rule and review specifications continue to control individual rule semantics until this workflow is implemented. The CLI must not advertise commands as implemented before they exist.

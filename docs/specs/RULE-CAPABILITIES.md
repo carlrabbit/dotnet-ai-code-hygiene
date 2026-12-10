@@ -1,5 +1,7 @@
 # Hygiene Rule Capabilities
 
+> **M0052 update.** Hygiene no longer has profile, review or formatter-delegation capabilities; `dotnet hygiene check` and `rules` are read-only (see [HYGIENE](HYGIENE.md)). Statements below about profile commands, review acceptance and rewrites are historical.
+
 `dotnet hygiene` owns source-backed findings and semantic-review workflow. It does not own source formatting or modernization rewrites. The independent `dotnet autoformat` executable owns mechanical `.editorconfig` policy, SDK formatting, and opinionated C# canonicalization. See [Autoformat rewrite behavior](REWRITES.md), [readability policy](READABILITY.md), and [M0027](../milestones/M0027-opinionated-autoformat-canonicalization.md) for those contracts.
 
 ## Hygiene rules

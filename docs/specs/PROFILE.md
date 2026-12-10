@@ -1,5 +1,7 @@
 # Supported .NET Hygiene Profile
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 Hygiene is dormant as of M0049. This specification is retained for future explicitly authorized development, not an active Workbench installation or test gate.
 
 ## Current contract: `dotnet-11 v3`

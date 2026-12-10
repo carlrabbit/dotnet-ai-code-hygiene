@@ -1,75 +1,41 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
-using DotNetAiCodeHygiene.Core;
 using DotNetAiCodeHygiene.Core.Tests;
-using TUnit.Core;
 
 namespace DotNetAiCodeHygiene.Cli.Tests;
 
 /// <summary>
-/// The one representative composed source path: the built Hygiene CLI runs as a real process, once, against a disposable
-/// committed SDK repository. Real Git and project acquisition serve the process; the valid current profile is written in-process
-/// with controlled SDK evaluation, so setup runs no CLI lifecycle, normalization or repeated SDK evaluation. The check targets a
-/// deliberate eligible source, whose review item the test states independently, and must leave source, HEAD and index unchanged.
+/// The composed source path: the built CLI runs as a real process against one disposable committed SDK repository that has no
+/// Hygiene profile, a stale pre-redesign <c>.hygiene</c> state and a deliberate edit. Real Git and real project acquisition serve
+/// the process. The expectations are stated independently: the one edited member is the only candidate, nothing in the repository
+/// changes besides the edit, and failures and incomplete analyses are never read as clean.
 /// </summary>
 [Category("Gate")]
 public sealed class GateTests
 {
-    private static readonly string CliAssemblyPath = GetCliAssemblyPath();
+    private static readonly string CliAssemblyPath = typeof(GateTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(
+            attribute => attribute.Key == "CliAssemblyPath"
+        ).Value!;
 
-    [Test]
-    public async Task BuiltCliChecksTargetedSourceOnCommittedSdkRepositoryWithoutMutatingSourceOrHistory()
+    private sealed record Outcome(
+        int ExitCode,
+        string Output,
+        string Error
+    );
+
+    private static async Task<Outcome> Cli(string workingDirectory, params string[] arguments)
     {
-        string repo = Path.Combine(Path.GetTempPath(), "hygiene-gate-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(repo, "src"));
-        try
-        {
-            await Git(repo, "init", "-q");
-            await Git(repo, "config", "user.email", "gate@example.invalid");
-            await Git(repo, "config", "user.name", "Gate Fixture");
-            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "**/bin/\n**/obj/\n**/.hygiene/.state/\n");
-            await File.WriteAllTextAsync(Path.Combine(repo, "src", "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
-            string undocumented = Path.Combine(repo, "src", "Undocumented.cs");
-            await File.WriteAllTextAsync(undocumented, "public class Undocumented { }\n");
-            string api = Path.Combine(repo, "src", "Api.cs");
-            await File.WriteAllTextAsync(api, "/// <summary>Provides a stable API for callers.</summary>\npublic sealed class Api { public int Value => 1; }\n");
+        ProcessStartInfo start = new("dotnet") {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
-            // The profile is a current supported state written in-process with controlled evaluation; no CLI lifecycle runs here.
-            _ = new ProfileManager(repo, null, ControlledDependencies.Bootstrapped().EffectiveFor(repo)).Bootstrap();
-            await Git(repo, "add", "-A");
-            await Git(repo, "commit", "-q", "-m", "fixture source and profile");
-            string headBefore = await Git(repo, "rev-parse", "HEAD");
-            string sourceBefore = await File.ReadAllTextAsync(api);
-
-            // The deliberate, eligible targeted source: the one process invocation of the gate.
-            CliOutcome check = await Cli(repo, "check", "src/Api.cs", "--output", "json");
-
-            await Assert.That(check.ExitCode).IsEqualTo(0);
-            await Assert.That(check.StandardError).IsEmpty();
-            using JsonDocument json = JsonDocument.Parse(check.StandardOutput);
-            // Independent oracle: the targeted file declares one documented type, so the review population and sample are that
-            // one symbol; the undocumented file is outside the target and must not be reported.
-            JsonElement quality = json.RootElement.GetProperty("reviewBatches").EnumerateArray()
-                .Single(batch => batch.GetProperty("ruleId").GetString() == "docs.summary.quality.review");
-            await Assert.That(quality.GetProperty("sampleCount").GetInt32()).IsEqualTo(1);
-            await Assert.That(quality.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("symbol").GetString()).ToArray()).IsEquivalentTo(new[] { "Api" });
-            await Assert.That(json.RootElement.GetProperty("findings").EnumerateArray().Any(finding => finding.GetProperty("path").GetString() == "src/Undocumented.cs")).IsFalse();
-
-            await Assert.That(await Git(repo, "rev-parse", "HEAD")).IsEqualTo(headBefore);
-            await Assert.That(await Git(repo, "status", "--porcelain")).IsEmpty();
-            await Assert.That(await File.ReadAllTextAsync(api)).IsEqualTo(sourceBefore);
-        }
-        finally
-        {
-            DeleteTree(repo);
-        }
-    }
-
-    private static async Task<CliOutcome> Cli(string workingDirectory, params string[] arguments)
-    {
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         start.ArgumentList.Add(CliAssemblyPath);
+
         foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
@@ -78,13 +44,20 @@ public sealed class GateTests
         using Process process = Process.Start(start)!;
         Task<string> output = process.StandardOutput.ReadToEndAsync();
         Task<string> error = process.StandardError.ReadToEndAsync();
+
         await process.WaitForExitAsync();
-        return new CliOutcome(process.ExitCode, await output, await error);
+        return new Outcome(process.ExitCode, await output, await error);
     }
 
-    private static async Task<string> Git(string workingDirectory, params string[] arguments)
+    private static async Task<string> Git(string root, params string[] arguments)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        ProcessStartInfo start = new("git") {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+
         foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
@@ -92,38 +65,116 @@ public sealed class GateTests
 
         using Process process = Process.Start(start)!;
         Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string> error = process.StandardError.ReadToEndAsync();
+
         await process.WaitForExitAsync();
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException("git " + string.Join(' ', arguments) + ": " + await error);
-        }
         return (await output).Trim();
     }
 
-    private static string GetCliAssemblyPath()
+    [Test]
+    public async Task BuiltCliScansTheExactCommitDeltaReadOnlyAndNeverTreatsFailuresOrIncompleteAnalysisAsClean()
     {
-        string configuredPath = typeof(GateTests).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(attribute => attribute.Key == "CliAssemblyPath")
-            .Value!;
-        return Path.GetFullPath(configuredPath);
-    }
+        string repo = Path.Combine(Path.GetTempPath(), "hygiene-gate-" + Guid.NewGuid().ToString("N"));
 
-    /// <summary>Git writes read-only object files on Windows; clear the attribute before removing each entry.</summary>
-    private static void DeleteTree(string path)
-    {
-        if (!Directory.Exists(path))
+        Directory.CreateDirectory(Path.Combine(repo, "src"));
+        Directory.CreateDirectory(Path.Combine(repo, ".hygiene", ".state"));
+
+        try
         {
-            return;
-        }
+            await Git(repo, "init", "-q", "-b", "main");
+            await Git(repo, "config", "user.email", "gate@example.invalid");
+            await Git(repo, "config", "user.name", "Gate Fixture");
+            await Git(repo, "config", "core.autocrlf", "false");
+            await File.WriteAllTextAsync(Path.Combine(repo, ".gitignore"), "bin/\nobj/\n");
 
-        foreach (string file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            await File.WriteAllTextAsync(
+                Path.Combine(repo, "src", "App.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"
+            );
+
+            const string original = "public class Svc\n{\n    public int Helper(int v) { return v + 1; }\n    public int Other(int v) { return v + 2; }\n}\n";
+
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Svc.cs"), original);
+
+            // Pre-redesign state is committed as consumer data and must be neither read nor rewritten.
+            await File.WriteAllTextAsync(
+                Path.Combine(repo, ".hygiene", "profile.json"),
+                "{\"profile\":\"dotnet-11\",\"version\":3}"
+            );
+
+            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", ".state", "baseline.json"), "{}");
+            await Git(repo, "add", "-A");
+            await Git(repo, "add", "-f", ".hygiene/.state/baseline.json");
+            await Git(repo, "commit", "-q", "-m", "fixture");
+
+            string head = await Git(repo, "rev-parse", "HEAD");
+
+            // A clean delta needs no project load and reports nothing.
+            Outcome clean = await Cli(repo, "check", "--base", "HEAD", "--output", "json");
+
+            await Assert.That(clean.ExitCode).IsEqualTo(0);
+
+            using (JsonDocument cleanJson = JsonDocument.Parse(clean.Output))
+            {
+                await Assert.That(cleanJson.RootElement.GetProperty("candidates").GetArrayLength()).IsEqualTo(0);
+                await Assert.That(cleanJson.RootElement.GetProperty("findings").GetArrayLength()).IsEqualTo(0);
+            }
+
+            // The one deliberate edit: only the edited member is a test-contract candidate, in this one scan.
+            await File.WriteAllTextAsync(Path.Combine(repo, "src", "Svc.cs"), original.Replace("v + 1", "v + 10"));
+
+            string statusBefore = await Git(repo, "status", "--porcelain");
+
+            Outcome edited = await Cli(
+                repo,
+                "check",
+                "--base",
+                "HEAD",
+                "--rule",
+                "tests.change-contract.coverage",
+                "--output",
+                "json"
+            );
+
+            await Assert.That(edited.ExitCode).IsEqualTo(0);
+            await Assert.That(edited.Error).IsEmpty();
+
+            using (JsonDocument json = JsonDocument.Parse(edited.Output))
+            {
+                await Assert.That(json.RootElement.GetProperty("baseCommit").GetString()).IsEqualTo(head);
+                await Assert.That(json.RootElement.GetProperty("complete").GetBoolean()).IsTrue();
+
+                JsonElement candidate = json.RootElement.GetProperty("candidates").EnumerateArray().Single().GetProperty(
+                    "item"
+                );
+
+                await Assert.That(candidate.GetProperty("symbol").GetString()).Contains("Helper");
+                await Assert.That(candidate.GetProperty("line").GetInt32()).IsEqualTo(3);
+            }
+
+            await Assert.That(await Git(repo, "status", "--porcelain")).IsEqualTo(statusBefore);
+            await Assert.That(await Git(repo, "rev-parse", "HEAD")).IsEqualTo(head);
+
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(repo, ".hygiene", "profile.json"))).IsEqualTo(
+                "{\"profile\":\"dotnet-11\",\"version\":3}"
+            );
+
+            // A changed C# file that no project includes cannot be analyzed: the result is incomplete (exit 5), not clean.
+            await File.WriteAllTextAsync(Path.Combine(repo, "Loose.cs"), "public class Loose { }\n");
+
+            Outcome incomplete = await Cli(repo, "check", "--base", "HEAD", "--output", "json");
+
+            await Assert.That(incomplete.ExitCode).IsEqualTo(5);
+
+            // Malformed configuration fails before analysis with a product error.
+            await File.WriteAllTextAsync(Path.Combine(repo, ".hygiene", "config.json"), "{ not json");
+
+            Outcome malformed = await Cli(repo, "check");
+
+            await Assert.That(malformed.ExitCode).IsEqualTo(3);
+        }
+        finally
         {
-            File.SetAttributes(file, FileAttributes.Normal);
+            ControlledDependencies.DeleteTree(repo);
         }
-        Directory.Delete(path, true);
     }
-
-    private sealed record CliOutcome(int ExitCode, string StandardOutput, string StandardError);
 }

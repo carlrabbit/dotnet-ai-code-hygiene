@@ -1,5 +1,7 @@
 # Autoformat Canonicalization
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 ## Opt-in Biome selection (M0042)
 
 M0049: `dotnet autoformat init --biome` creates the opinionated embedded root `biome.json` only if neither root configuration exists. Existing single root `biome.json` or `biome.jsonc` is project-owned and preserved byte-for-byte, even if malformed; a real native run reports native configuration errors. Both root names are ambiguous and refused before mutation. Native Biome determines eligibility using ordinary configuration discovery, including native patterns, nested configuration, overrides, VCS ignores, per-language settings and size bounds. No custom selection parser. Without root opt-in, an implicit run skips Biome candidates with notice; explicit supported Biome candidate requests fail.

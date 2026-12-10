@@ -1,5 +1,7 @@
 # Semantic Review Handoffs
 
+> **Historical (M0052).** Hygiene is now a read-only `check` scanner with no profile, baseline, review tickets, sampling, audit or formatter delegation; see [HYGIENE](HYGIENE.md). Sections below that describe those mechanisms are retained records, not current contract.
+
 ## Purpose
 
 A semantic review handoff is a durable, transport-neutral request for the rule's escalated reviewer class (`frontier` or `planner`).

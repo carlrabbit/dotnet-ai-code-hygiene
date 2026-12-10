@@ -1,0 +1,51 @@
+# M0052 C2 — Close residual locality and relationship identity defects
+
+**State:** ready — focused correction following independent C1 review, 2026-12-10
+
+**Reviewed implementation:** 6387d58eec1dc995ac934cf15dd27fd27535fd23, PR #81.
+
+**Authority:** [M0052](M0052-hygiene-scanner-redesign.md), [C1](M0052-hygiene-scanner-redesign-C1.md), and this correction. C2 narrows outstanding work, not the previously agreed product contract.
+
+## Implementation responsibility
+
+You remain the detached implementer, responsible for completing the milestone on the existing PR. Preserve accepted outcomes and choose the simplest correct implementation; adapt recommendations where evidence supports it. No live planner session required. Report genuine unresolved product decisions or technical limitations rather than silently accepting a new product restriction.
+
+## Accepted foundation
+
+The read-only scanner, exact-commit acquisition (four Git processes), removal of historical workflow/modernization infrastructure, occurrence-aware signal matching at reviewed scope, lightweight in-memory tests and invocation-local relationship enumeration are accepted. C1 reported Unit 56/56, Interop 7/7, Gate 1/1; full scan 15.5 to 11.7 seconds at equal candidate/finding counts. Retain this evidence. Do not redesign architecture, repeat baseline/performance experiments or introduce a generalized dependency graph, historical workspace, persistent index, transitive rechecks or new test framework. No new rule families.
+
+## C2-01 — Boundary ownership must reach unchanged consumers (AC-03)
+
+Source finding: BoundaryOwnershipReview.cs lines 33 and 95–102 on reviewed head. Its outer ScanDocuments iteration excludes unchanged caller documents before ContractChanged(target) can admit an affected call. Fix this concrete contradiction, following the C1 indirection pattern where appropriate. A changed provider contract must admit the actual cross-project caller relationship even when its source is unchanged; provider body-only changes and unrelated caller/provider relationships must not. Direct changed public declaration and changed cross-project call signals remain supported. Use the actual changed provider as primary change anchor for an unchanged consumer and retain the consumer location as the review subject/evidence; no false changed-side label. Use compiler-resolved source project/target identity, including referenced compilation symbols. Avoid repeated whole-solution scans per candidate; use existing shared facts or a single cheap syntactic enumeration and narrowly resolved candidate calls. An identical textual call alone is not proof of changed relationship.
+
+Regression: separate Provider and Consumer projects with a real in-memory ProjectReference; unchanged consumer calls Provider.Api.Work(int). Add optional parameter to Work; expect candidate for this consumer with correct provider/change and consumer anchors. Include another consumer of an unrelated method and assert exclusion; change Work body only and assert no unchanged-caller candidate. Test actual cross-project binding, not merely two files in one project. Preserve the direct boundary candidate tests.
+
+## C2-02 — Abstraction relationship identity and deleted source (AC-03)
+
+Source finding: AbstractionNecessityReview.cs lines 230–267, 341–442. DeletedEntryKeys uses only implementing type's simple name and textual base entry; deletion survival similarly checks any same-simple-name type. Deleted qualified base names are reduced to simple name/arity before lookup, sometimes preferring an unrelated local type over explicitly qualified referenced type.
+
+- Correlate a move/rename only if the implementing declaration and abstraction relationship can be established as the same identities: owning project, namespace, containing types, name and arity; resolve actual target identity. Do not globally suppress additions/deletions based on simple names or textual equality. Use existing syntax declaration keys and project facts where appropriate. If a move cannot be established, retain independently established add/remove causes; no speculative rename matching required.
+- Preserve qualification, namespace, nesting, generic arity and relevant old using/alias context when resolving removed base-list entries or deleted-file relationships. Use existing Roslyn APIs where appropriate, e.g. a transient old syntax tree bound in the known owning project's current compilation for the specific removed declaration if feasible, or conservative lookup honoring the actual qualified name. This is not a request for a historical solution compilation or per-file Git invocation. Do not pick a candidate just because its simple name is unique in the wrong scope. Ambiguous/unavailable ownership or binding: disclose explicitly and do not invent a relationship. Keep current source as the review subject for deleted-only causes.
+- Check surviving type identity when suppressing a relationship removal; another same-named implementation is not proof that the original relationship moved. Compare actual individual relationships, including partial types. Keep C1's positive rename/move case when identity is genuinely established.
+
+Focused regressions: remove ComponentA.Worker : IStore while adding ComponentB.Worker : IStore (same or different projects); do not suppress both events as a rename. A same-named surviving Worker in another namespace/project must not suppress a deleted implementation's removal. Delete a type listing Contracts.IStore while an unrelated IStore exists; resolve the explicitly qualified target or report inability, never select the unrelated abstraction. Preserve the existing positive true-move regression. Assert project, actual abstraction and cause/anchor, not just counts.
+
+## C2-03 — Shared relationship identity isolation (AC-03, AC-06)
+
+Source finding: ReviewRelationshipFacts.KeyOf uses ContainingAssembly.Name + documentation-comment ID. Assembly simple name is not a unique source-project identifier. TestChangeContractCoverageReview also consumes this key. Keep the existing invocation-local indexes and lazy enumeration strategy; correct only identity construction/resolution and its consumers.
+
+Use owning project identity plus compiler-resolved symbol identity for source-backed relationships; bridge symbols obtained through ProjectReference to the actual originating project, not a global lookup by assembly name. Existing syntax reference/tree ownership and project reference graph may be used. For metadata-only symbols use full assembly identity and appropriate symbol identity only where sufficient; avoid fabricating source ownership. If multiple projects cannot be unambiguously resolved, do not merge their evidence; expose uncertainty. Full assembly identity alone is insufficient if identical assembly names/versions occur in independent project graphs. Keep existing original-definition normalization and one-enumeration-per-family evidence.
+
+Regression: two independent source projects produce same assembly name and same namespace/type/method signature, with distinct consumers or tests. Expect distinct relationship evidence without cross-contamination. Also show that a real ProjectReference resolves to its correct provider rather than losing all evidence. Extend existing Scenario or ControlledProjects inputs minimally if needed to set AssemblyName. No new service, persistent cache, generic graph or performance benchmark.
+
+## C2-04 — Residual locality limitations and completion reconciliation (AC-03, AC-05, DOC-01)
+
+C1 completion explicitly acknowledges missing deleted-test coverage relationships, deleted provider/callee relationships and changed-document-only rules. Do not turn these into blanket accepted product limitations. Review these specific residual cases against existing rule contracts: if surviving current subject and actual directly affected relationship can be established from available old/current syntax and current semantic context, admit it under that rule; if not, disclose what cannot be attributed, why, and which rule/scope is affected. For example, deleted test source may name a surviving production contract; a removed provider may leave an unresolved call. Do not assert a compiler-resolved relationship solely from a name match. Do not invent a new deleted-subject rule, perform arbitrary dependency propagation, or solve general historical semantic reconstruction. If a material case truly requires new product policy or disproportionate machinery, record it as an explicit residual blocker for planner review rather than silently lowering the contract. Add focused contrasting cases for corrected paths and honest limitation disclosure; no exhaustive new matrix.
+
+Update only directly affected HYGIENE spec, help/skill and completion/ledger as needed to describe actual behavior. Preserve C1's historical measurements and test outcomes. The planner fixes the two trailing-whitespace lines in C1 directly; do not treat them as implementer work.
+
+## Focused validation and operations
+
+Use existing eng/hygiene/validate.ps1 -Project Core -Class/-Method selections (actual names) for affected locality/relationship tests during development; one final Unit category run and one representative affected Interop/Gate selection if shared project acquisition or scanner entry behavior changes. If no external boundary or CLI behavior changes, reuse C1 Interop/Gate evidence and explain why; do not rerun them by reflex. Run eng/check-diff-whitespace.ps1 and README check if affected. Verify actual same-assembly-name and cross-project reference cases, not mock keys alone. Keep existing no-write, clean-delta, generated exclusions and process-count guarantees. No root aggregate, Stress, package/release, new performance measurements or deployment. Record commands, counts and limitations.
+
+Use existing hook-first AgentTrace, no manual start/stop or duplicate events. Scoped Autoformat on changed C# after clean committed checkpoint, inspect diff, then final affected validation. Commit/push to PR #81. No merge or host changes. Update existing C2 rows and original obligations, preserving earlier evidence. C2 tracking rows clarify existing obligations, not additional product features.
