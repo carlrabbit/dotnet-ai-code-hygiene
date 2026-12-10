@@ -407,7 +407,7 @@ Planner-seeded ledger: `.execution/M0051-agenttrace-analytical-reporting.md`.
 Amendment A1: `docs/milestones/M0051-agenttrace-analytical-reporting-A1.md`.
 
 ## M0052 — Hygiene scanner redesign and performance simplification
-**State:** CORRECTIONS REQUIRED — C2 ready after independent C1 review of PR #81 (2026-12-10).
+**State:** CORRECTIONS REQUIRED — final C3 ready after independent C2 review and owner agreement on analytical limitations (2026-12-10).
 **Mode:** AI-executed; ordinary independent PR review
 
 Read-only full/exact-commit differential scanning with rule-specific locality, no sampling or review persistence, retained 20 rules, consolidated Git acquisition, simpler tests and comparative performance evidence. Hygiene remains outside active distribution and routine validation.
@@ -417,3 +417,4 @@ Planner-seeded ledger: `.execution/M0052-hygiene-scanner-redesign.md`.
 Technical implementation seeds: `docs/milestones/M0052-hygiene-scanner-redesign-technical-seeds.md`.
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C1.md`.
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C2.md`.
+Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C3.md`.
