@@ -85,6 +85,20 @@ internal sealed class ChangeFacts(RuleContext context, ChangeSet changes)
         );
     }
 
+    private IReadOnlyList<DeletedSource>? deleted;
+
+    /// <summary>Deleted eligible C# files with their reconstructed text. The old text comes from the exact-commit hunks, never from a historical compilation.</summary>
+    internal IReadOnlyList<DeletedSource> DeletedSources => deleted ??= Set.Files.Where(
+        file => file.Kind == ChangeKind.Deleted
+            && file.Hunks.Count > 0
+            && RuleContext.IsSourcePathEligible(file.Path.Replace('/', System.IO.Path.DirectorySeparatorChar))
+    ).Select(
+        file => new DeletedSource(
+            file.Path,
+            new OldFile(file, CSharpSyntaxTree.ParseText(string.Join("\n", file.Hunks.SelectMany(hunk => hunk.RemovedLines).Select(line => line.TrimEnd('\r'))), path: file.Path))
+        )
+    ).ToArray();
+
     internal OldFile? Old(Document document) => olds.GetOrAdd(
         document.Id,
         _ => new Lazy<OldFile?>(() => BuildOld(document))
@@ -441,3 +455,6 @@ internal static class Projections
     /// <summary>All code tokens of a declaration including its body.</summary>
     internal static string Full(SyntaxNode node) => Tokens(node);
 }
+
+/// <summary>A deleted C# file: its removed text, parsed without a project, is the only remaining source of its declarations and relationships.</summary>
+internal sealed record DeletedSource(string Path, OldFile Old);

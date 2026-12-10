@@ -10,7 +10,7 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        3,
+        4,
         "review-candidate",
         "review-candidate",
         "Review changed forwarding methods and delegation chains for owned behavior."
@@ -30,7 +30,11 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
     {
         List<ReviewSubject> subjects = new();
 
-        foreach (Document document in context.ScanDocuments)
+        // A forwarder in an unchanged document is in scope when the contract of the method it forwards to changed, so every eligible
+        // document is enumerated syntactically; only a call whose name matches a changed contract is resolved semantically.
+        HashSet<string>? changedContracts = null;
+
+        foreach (Document document in context.Documents)
         {
             if (!RuleContext.IsEligibleSourceDocument(document))
             {
@@ -56,6 +60,13 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
                     continue;
                 }
 
+                if (context.IsDifferential
+                    && !context.Facts!.IsChanged(document)
+                    && !(changedContracts ??= ChangedContractNames(context)).Contains(InvokedName(call)))
+                {
+                    continue;
+                }
+
                 model ??= context.SemanticModel(document);
 
                 ISymbol? symbol = model.GetDeclaredSymbol(method);
@@ -73,8 +84,14 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
                     method,
                     "forwarding method changed",
                     node => Projections.Tokens(node)
-                )
-                    ?? (context.ContractChanged(target) ? "forwarded callee contract changed" : null);
+                );
+
+                bool viaCallee = reason is null && context.ContractChanged(target);
+
+                if (viaCallee)
+                {
+                    reason = "forwarded callee contract changed (" + target!.Name + ")";
+                }
 
                 if (reason is null)
                 {
@@ -107,25 +124,47 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
                         reason,
                         ObservedSignal: signal + "; resolved callee: " + relation,
                         LegitimateCase: legitimate,
-                        PrimaryAnchor: new(
-                            context.ProjectIdentity(document),
-                            path,
-                            line.Line + 1,
-                            line.Character + 1,
-                            symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
-                            "changed-intermediary-method"
-                        ),
-                        Enrich: (_, selected) => Enrich(selected, symbol, target)
+                        PrimaryAnchor: viaCallee
+                            ? ReviewRelationshipFacts.Declarations(context, target, "changed-callee-contract").FirstOrDefault()
+                            : new ReviewAnchor(
+                                context.ProjectIdentity(document),
+                                path,
+                                line.Line + 1,
+                                line.Character + 1,
+                                symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                                "changed-intermediary-method"
+                            ),
+                        Enrich: (_, selected) => Enrich(
+                            selected,
+                            symbol,
+                            target,
+                            viaCallee
+                                ? new ReviewAnchor(
+                                    context.ProjectIdentity(document),
+                                    path,
+                                    line.Line + 1,
+                                    line.Character + 1,
+                                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+                                    "unchanged-forwarding-subject"
+                                )
+                                : null
+                        )
                     )
                 );
 
                 ReviewSubject Enrich(
                     ReviewSubject subject,
                     ISymbol intermediary,
-                    IMethodSymbol? resolvedCallee
+                    IMethodSymbol? resolvedCallee,
+                    ReviewAnchor? subjectAnchor
                 )
                 {
                     List<ReviewAnchor> related = new();
+
+                    if (subjectAnchor is not null)
+                    {
+                        related.Add(subjectAnchor);
+                    }
 
                     related.AddRange(ReviewRelationshipFacts.Callers(context, (IMethodSymbol)intermediary));
 
@@ -165,6 +204,32 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
 
         return RuleModuleResult.Subjects(subjects);
     }
+
+    private static HashSet<string> ChangedContractNames(RuleContext context)
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+
+        foreach (Document document in context.ChangedDocuments.Where(RuleContext.IsEligibleSourceDocument))
+        {
+            foreach (MethodDeclarationSyntax method in context.Root(document).DescendantNodes().OfType<MethodDeclarationSyntax>())
+            {
+                if (context.Admit(document, method, "contract changed", Projections.Header) is not null)
+                {
+                    names.Add(method.Identifier.ValueText);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    private static string InvokedName(InvocationExpressionSyntax invocation) => invocation.Expression switch
+    {
+        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+        GenericNameSyntax generic => generic.Identifier.ValueText,
+        _ => ""
+    };
 
     private static bool IsForwarder(MethodDeclarationSyntax method)
     {

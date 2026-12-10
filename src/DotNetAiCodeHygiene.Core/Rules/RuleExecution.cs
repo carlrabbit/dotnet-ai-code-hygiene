@@ -76,6 +76,39 @@ internal sealed class RuleContext
 
     internal bool IsDifferential => Changes is not null;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> relationshipEnumerations = new(StringComparer.Ordinal);
+
+    /// <summary>How many times each relationship family (implementations, consumers, callers, test-references) was enumerated over the loaded projects in this command.</summary>
+    internal IReadOnlyDictionary<string, int> RelationshipEnumerations => relationshipEnumerations;
+
+    internal void CountRelationshipEnumeration(string family) =>
+        relationshipEnumerations.AddOrUpdate(family, 1, (_, count) => count + 1);
+
+    private readonly List<string> notes = [];
+
+    /// <summary>Rule-disclosed limitations that do not make the analysis incomplete (for example, a deletion whose relationships cannot be attributed).</summary>
+    internal IReadOnlyList<string> Notes
+    {
+        get
+        {
+            lock (incompleteLock)
+            {
+                return notes.ToArray();
+            }
+        }
+    }
+
+    internal void AddNote(string note)
+    {
+        lock (incompleteLock)
+        {
+            if (!notes.Contains(note))
+            {
+                notes.Add(note);
+            }
+        }
+    }
+
     internal IReadOnlyList<string> IncompleteReasons
     {
         get
@@ -229,9 +262,13 @@ internal sealed class RuleContext
     }
 
     /// <summary>
-    /// Admits one signal node (a catch clause, an acquisition, a mechanism call) inside its owning member. The signal is in scope
-    /// when it is new or modified relative to the old owner, or when the owner lost a comparable signal that the old owner had
-    /// (the surviving signals of an owner whose comparable path was removed are affected, with an explicit reason).
+    /// Admits one signal node (a catch clause, an acquisition, a mechanism call) inside its owning member by occurrence, not by text
+    /// membership. Occurrences of the old and current owner are paired: an occurrence whose lines no hunk touched pairs with the old
+    /// occurrence at the mapped position; an edited occurrence pairs with the old occurrence it overlaps when only whitespace or comments
+    /// changed, or with an otherwise unpaired old occurrence of identical content (a move). An unpaired current occurrence is new or
+    /// modified, so an identical second occurrence is admitted exactly where it was written. A removed old occurrence admits a surviving
+    /// paired occurrence only when the rule supplies <paramref name="removalAffects"/> and it establishes the relationship; a removal alone
+    /// never admits independent siblings.
     /// </summary>
     internal string? AdmitSignal(
         Document document,
@@ -240,7 +277,8 @@ internal sealed class RuleContext
         Func<SyntaxNode, bool> syntacticSignal,
         string changedReason,
         string removedReason,
-        Func<SyntaxNode, string>? text = null
+        Func<SyntaxNode, string>? text = null,
+        Func<SyntaxNode, SyntaxNode, bool>? removalAffects = null
     )
     {
         if (Facts is null)
@@ -264,33 +302,125 @@ internal sealed class RuleContext
         }
 
         SyntaxNode? oldOwner = owner is null ? null : Facts.OldCounterpart(document, owner);
+        OldFile? old = Facts.Old(document);
 
-        if (oldOwner is null)
+        if (oldOwner is null
+            || old is null)
         {
             return change.Kind == ChangeKind.Added || Facts.HasEdit(change, source, signal.Span) ? changedReason : null;
         }
 
-        string[] oldSignals = oldOwner.DescendantNodesAndSelf().Where(syntacticSignal).Select(project).ToArray();
-        string[] currentSignals = owner!.DescendantNodesAndSelf().Where(syntacticSignal).Select(project).ToArray();
+        SyntaxNode[] oldSignals = oldOwner.DescendantNodesAndSelf().Where(syntacticSignal).ToArray();
+        SyntaxNode[] currentSignals = owner!.DescendantNodesAndSelf().Where(syntacticSignal).ToArray();
+        string[] oldText = oldSignals.Select(project).ToArray();
+        string[] currentText = currentSignals.Select(project).ToArray();
+        int?[] pairOfCurrent = new int?[currentSignals.Length];
+        bool[] consumed = new bool[oldSignals.Length];
 
-        if (!oldSignals.Contains(project(signal), StringComparer.Ordinal))
+        (int First, int Last) OldLines(SyntaxNode node)
+        {
+            int first = old.Text.Lines.GetLineFromPosition(Math.Min(node.SpanStart, Math.Max(0, old.Text.Length - 1))).LineNumber + 1;
+            int last = old.Text.Lines.GetLineFromPosition(Math.Min(Math.Max(node.Span.End - 1, node.SpanStart), Math.Max(0, old.Text.Length - 1))).LineNumber + 1;
+
+            return (first, last);
+        }
+
+        (int First, int Last) NewLines(SyntaxNode node)
+        {
+            int first = source.Lines.GetLineFromPosition(node.SpanStart).LineNumber + 1;
+            int last = source.Lines.GetLineFromPosition(Math.Max(node.Span.End - 1, node.SpanStart)).LineNumber + 1;
+
+            return (first, last);
+        }
+
+        bool[] edited = currentSignals.Select(node => Facts.HasEdit(change, source, node.Span)).ToArray();
+
+        // Pass 1: untouched occurrences pair with the old occurrence at the mapped start line.
+        for (int i = 0; i < currentSignals.Length; i++)
+        {
+            if (edited[i])
+            {
+                continue;
+            }
+
+            int line = ChangeFacts.MapNewLineToOld(change, NewLines(currentSignals[i]).First);
+
+            for (int j = 0; j < oldSignals.Length; j++)
+            {
+                if (!consumed[j] && OldLines(oldSignals[j]).First == line && oldText[j] == currentText[i])
+                {
+                    consumed[j] = true;
+                    pairOfCurrent[i] = j;
+                    break;
+                }
+            }
+        }
+
+        // Pass 2: edited occurrences whose content is unchanged (whitespace or comment edits) pair with the overlapped old occurrence.
+        for (int i = 0; i < currentSignals.Length; i++)
+        {
+            if (pairOfCurrent[i] is not null)
+            {
+                continue;
+            }
+
+            (int first, int last) = NewLines(currentSignals[i]);
+            int mappedFirst = ChangeFacts.MapNewLineToOld(change, first), mappedLast = Math.Max(mappedFirst, ChangeFacts.MapNewLineToOld(change, last));
+
+            for (int j = 0; j < oldSignals.Length; j++)
+            {
+                (int oldFirst, int oldLast) = OldLines(oldSignals[j]);
+
+                if (!consumed[j] && oldText[j] == currentText[i] && oldFirst <= mappedLast && oldLast >= mappedFirst)
+                {
+                    consumed[j] = true;
+                    pairOfCurrent[i] = j;
+                    break;
+                }
+            }
+        }
+
+        // Pass 3: an edited occurrence of identical content pairs with an old occurrence whose own lines were removed (a move).
+        for (int i = 0; i < currentSignals.Length; i++)
+        {
+            if (pairOfCurrent[i] is not null)
+            {
+                continue;
+            }
+
+            for (int j = 0; j < oldSignals.Length; j++)
+            {
+                (int oldFirst, int oldLast) = OldLines(oldSignals[j]);
+
+                if (!consumed[j] && oldText[j] == currentText[i] && change.Hunks.Any(hunk => hunk.Old.Count > 0 && hunk.Old.Overlaps(oldFirst, oldLast)))
+                {
+                    consumed[j] = true;
+                    pairOfCurrent[i] = j;
+                    break;
+                }
+            }
+        }
+
+        int index = Array.FindIndex(currentSignals, node => ReferenceEquals(node, signal));
+
+        if (index < 0)
+        {
+            return null;
+        }
+
+        if (pairOfCurrent[index] is null)
         {
             return changedReason;
         }
 
-        var remaining = currentSignals.GroupBy(value => value, StringComparer.Ordinal).ToDictionary(
-            group => group.Key,
-            group => group.Count(),
-            StringComparer.Ordinal
-        );
-
-        foreach (string old in oldSignals)
+        if (removalAffects is null)
         {
-            if (remaining.TryGetValue(old, out int left) && left > 0)
-            {
-                remaining[old] = left - 1;
-            }
-            else
+            return null;
+        }
+
+        for (int j = 0; j < oldSignals.Length; j++)
+        {
+            if (!consumed[j] && removalAffects(oldSignals[j], signal))
             {
                 return removedReason;
             }
@@ -325,6 +455,17 @@ internal sealed class RuleContext
         return false;
     }
 
+    /// <summary>The loaded project whose directory most closely contains a repository-relative path (used for deleted files, which no project loads), or null.</summary>
+    internal Project? OwningProject(string relativePath)
+    {
+        string full = Path.GetFullPath(Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        return Session.Projects.Where(
+            project => project.FilePath is string file
+                && full.StartsWith(Path.GetDirectoryName(file)! + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+        ).OrderByDescending(project => Path.GetDirectoryName(project.FilePath)!.Length).FirstOrDefault();
+    }
+
     internal Document? DocumentOf(SyntaxTree tree)
     {
         if (tree.FilePath is not { Length: > 0 } path)
@@ -357,7 +498,7 @@ internal sealed class RuleContext
         return !HasGeneratedHeader(document.GetTextAsync().GetAwaiter().GetResult().ToString());
     }
 
-    private static bool IsSourcePathEligible(string path)
+    internal static bool IsSourcePathEligible(string path)
     {
         if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
         {

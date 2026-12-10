@@ -11,7 +11,7 @@ internal sealed class BehaviorResourceOwnershipReviewRuleModule : ISemanticRevie
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        3,
+        4,
         "review-candidate",
         "review-candidate",
         "Review changed acquisition, subscription, cancellation and cleanup paths."
@@ -34,9 +34,40 @@ internal sealed class BehaviorResourceOwnershipReviewRuleModule : ISemanticRevie
                 "Borrowed resources must not necessarily be disposed by their consumer.",
                 IsResourceSignal,
                 IsSyntacticSignal,
-                refine: Refine
+                refine: Refine,
+                removalAffects: ReleaseRemovedFromOwner
             )
         );
+
+    // A removed release (disposal, unsubscription, using) affects a surviving acquisition only when it released that same resource:
+    // the receiver or event expression names the surviving allocation target or subscription.
+    private static bool ReleaseRemovedFromOwner(SyntaxNode removed, SyntaxNode surviving)
+    {
+        string? released = removed switch
+        {
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } call when member.Name.Identifier.ValueText is "Dispose" or "DisposeAsync" or "Cancel" => member.Expression.ToString(),
+            AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.SubtractAssignmentExpression) => assignment.Left.ToString(),
+            UsingStatementSyntax scope => scope.Declaration?.Variables.FirstOrDefault()?.Identifier.ValueText ?? scope.Expression?.ToString(),
+            LocalDeclarationStatementSyntax declaration when declaration.UsingKeyword != default => declaration.Declaration.Variables.FirstOrDefault()?.Identifier.ValueText,
+            _ => null
+        };
+
+        if (released is null)
+        {
+            return false;
+        }
+
+        string? acquired = surviving switch
+        {
+            AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.AddAssignmentExpression) => assignment.Left.ToString(),
+            ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax => surviving.Ancestors().OfType<VariableDeclaratorSyntax>().FirstOrDefault()?.Identifier.ValueText
+                ?? (surviving.Parent as AssignmentExpressionSyntax)?.Left.ToString(),
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } when member.Name.Identifier.ValueText == "Register" => member.Expression.ToString(),
+            _ => null
+        };
+
+        return acquired is not null && acquired == released;
+    }
 
     private static bool IsSyntacticSignal(SyntaxNode node) => node switch
     {

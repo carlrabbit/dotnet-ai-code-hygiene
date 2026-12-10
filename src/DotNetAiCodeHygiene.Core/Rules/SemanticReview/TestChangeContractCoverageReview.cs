@@ -211,80 +211,36 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
             List<ReviewAnchor> sameTypeOtherMember = new();
             List<ReviewAnchor> containingTypeOnly = new();
 
-            foreach (Project project in context.Session.Projects)
+            string changedKey = ReviewRelationshipFacts.KeyOf(changedSymbol);
+            string? containerKey = changedSymbol.ContainingType is null ? null : ReviewRelationshipFacts.KeyOf(changedSymbol.ContainingType);
+
+            // The recognized tests and their resolved references are enumerated once per command, then looked up for every candidate.
+            foreach (TestReferenceFact test in TestReferenceFacts(context))
             {
-                Compilation compilation = context.Session.GetCompilation(project);
+                bool exact = test.References.Contains(changedKey);
+                bool sibling = !exact && containerKey is not null && test.ReferencedContainers.Contains(containerKey);
+                bool typeOnly = !exact && !sibling && containerKey is not null && test.ReferencedTypes.Contains(containerKey);
 
-                foreach (SyntaxTree tree in compilation.SyntaxTrees)
+                if (!exact
+                    && !sibling
+                    && !typeOnly)
                 {
-                    SemanticModel model = compilation.GetSemanticModel(tree);
-
-                    foreach (MethodDeclarationSyntax testMethod in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
-                    {
-                        if (model.GetDeclaredSymbol(testMethod) is not IMethodSymbol test
-                            || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
-                        {
-                            continue;
-                        }
-
-                        ISymbol[] references = References(testMethod, model);
-
-                        bool exact = references.Any(
-                            reference => SymbolEqualityComparer.Default.Equals(
-                                reference.OriginalDefinition,
-                                changedSymbol.OriginalDefinition
-                            )
-                        );
-
-                        bool sibling = !exact
-                            && references.Any(
-                                reference => reference.ContainingType is not null
-                                    && changedSymbol.ContainingType is not null
-                                    && SymbolEqualityComparer.Default.Equals(
-                                        reference.ContainingType.OriginalDefinition,
-                                        changedSymbol.ContainingType.OriginalDefinition
-                                    )
-                            );
-
-                        bool typeOnly = !exact
-                            && !sibling
-                            && changedSymbol.ContainingType is not null
-                            && references.Any(
-                                reference => reference is INamedTypeSymbol type
-                                    && SymbolEqualityComparer.Default.Equals(
-                                        type.OriginalDefinition,
-                                        changedSymbol.ContainingType.OriginalDefinition
-                                    )
-                            );
-
-                        if (!exact
-                            && !sibling
-                            && !typeOnly)
-                        {
-                            continue;
-                        }
-
-                        string relation = exact
-                            ? "direct-exact-changed-symbol-reference"
-                            : sibling
-                                ? "same-containing-type-other-member-reference-not-exact"
-                                : "containing-type-reference-only-indirect";
-
-                        ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(
-                            context,
-                            tree,
-                            testMethod.Span,
-                            test,
-                            relation
-                        );
-
-                        (exact
-                            ? direct
-                            : sibling
-                                ? sameTypeOtherMember
-                                : containingTypeOnly).Add(anchor);
-                    }
+                    continue;
                 }
+
+                string relation = exact
+                    ? "direct-exact-changed-symbol-reference"
+                    : sibling
+                        ? "same-containing-type-other-member-reference-not-exact"
+                        : "containing-type-reference-only-indirect";
+
+                ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(context, test.Tree, test.Span, test.Symbol, relation);
+
+                (exact
+                    ? direct
+                    : sibling
+                        ? sameTypeOtherMember
+                        : containingTypeOnly).Add(anchor);
             }
 
             ReviewAnchor[] all = direct.Concat(sameTypeOtherMember).Concat(containingTypeOnly).Distinct().ToArray();
@@ -298,6 +254,61 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
             };
         }
     }
+
+    private sealed record TestReferenceFact(
+        SyntaxTree Tree,
+        Microsoft.CodeAnalysis.Text.TextSpan Span,
+        IMethodSymbol Symbol,
+        HashSet<string> References,
+        HashSet<string> ReferencedContainers,
+        HashSet<string> ReferencedTypes
+    );
+
+    private static IReadOnlyList<TestReferenceFact> TestReferenceFacts(RuleContext context) =>
+        context.Session.GetFact(
+            ("relationship-index", "test-references"),
+            () =>
+            {
+                context.CountRelationshipEnumeration("test-references");
+                List<TestReferenceFact> facts = new();
+
+                foreach (Project project in context.Session.Projects)
+                {
+                    Compilation compilation = context.Session.GetCompilation(project);
+
+                    foreach (SyntaxTree tree in compilation.SyntaxTrees)
+                    {
+                        SemanticModel model = compilation.GetSemanticModel(tree);
+
+                        foreach (MethodDeclarationSyntax testMethod in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+                        {
+                            if (model.GetDeclaredSymbol(testMethod) is not IMethodSymbol test
+                                || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
+                            {
+                                continue;
+                            }
+
+                            ISymbol[] references = References(testMethod, model);
+
+                            facts.Add(
+                                new TestReferenceFact(
+                                    tree,
+                                    testMethod.Span,
+                                    test,
+                                    references.Select(ReviewRelationshipFacts.KeyOf).ToHashSet(StringComparer.Ordinal),
+                                    references.Where(reference => reference.ContainingType is not null).Select(
+                                        reference => ReviewRelationshipFacts.KeyOf(reference.ContainingType)
+                                    ).ToHashSet(StringComparer.Ordinal),
+                                    references.OfType<INamedTypeSymbol>().Select(ReviewRelationshipFacts.KeyOf).ToHashSet(StringComparer.Ordinal)
+                                )
+                            );
+                        }
+                    }
+                }
+
+                return (IReadOnlyList<TestReferenceFact>)facts;
+            }
+        );
 
     private static ISymbol[] References(MethodDeclarationSyntax method, SemanticModel model) =>
         method.DescendantNodes().OfType<IdentifierNameSyntax>()

@@ -7,7 +7,7 @@ namespace DotNetAiCodeHygiene.Core.Tests;
 /// subject expected, so a rule that admits the whole touched file (or misses the edited subject) fails independently.
 /// </summary>
 [Category("Unit")]
-public sealed class LocalityTests
+public sealed partial class LocalityTests
 {
     private static string[] Symbols(ScanResult result, string ruleId) =>
         result.Candidates.Where(candidate => candidate.RuleId == ruleId).Select(candidate => candidate.Item.Symbol).ToArray();
@@ -43,25 +43,6 @@ public sealed class LocalityTests
         await Assert.That(
             Symbols(scenario.Full(rule), rule).Any(symbol => symbol.Contains("IFoo", StringComparison.Ordinal))
         ).IsTrue();
-    }
-
-    [Test]
-    public async Task ChangedBaseListSelectsTheUnchangedAbstractionAtItsImplementation()
-    {
-        const string old = "public interface IFoo { int Run(); }\npublic class Foo : IFoo { public int Run() { return 1; } }\n";
-
-        using Scenario scenario = Scenario.Create(
-            "public interface IFoo { int Run(); }\npublic class Foo : IFoo, System.ICloneable { public int Run() { return 1; } }\n"
-        );
-
-        ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "architecture.abstraction.necessity");
-
-        ReviewCandidate candidate = delta.Candidates.Single(
-            c => c.Item.Symbol.Contains("IFoo", StringComparison.Ordinal)
-                && !c.Item.Symbol.Contains("Run", StringComparison.Ordinal)
-        );
-
-        await Assert.That(candidate.Item.LocalityReason).Contains("base list changed (Foo)");
     }
 
     [Test]
@@ -105,34 +86,6 @@ public sealed class LocalityTests
         using Scenario scenario = Scenario.Create(old.Replace("return v; }", "return v + 1; }"));
 
         await Assert.That(scenario.Delta(scenario.Edited("src/Code.cs", old), "behavior.error.contract").Candidates).IsEmpty();
-    }
-
-    [Test]
-    public async Task RemovedSiblingSignalSelectsTheSurvivingCatchWithAnExplicitReason()
-    {
-        string old = """
-            public class Svc
-            {
-                public int Run(int v)
-                {
-                    try { return v; }
-                    catch (System.ArgumentException) { return -1; }
-                    catch (System.InvalidOperationException) { return -2; }
-                }
-            }
-
-            """.ReplaceLineEndings("\n");
-
-        using Scenario scenario = Scenario.Create(
-            old.Replace("    catch (System.InvalidOperationException) { return -2; }\n", "")
-        );
-
-        ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "behavior.error.contract");
-
-        ReviewCandidate survivor = delta.Candidates.Single();
-
-        await Assert.That(survivor.Item.Line).IsEqualTo(6);
-        await Assert.That(survivor.Item.LocalityReason).Contains("lost a comparable");
     }
 
     [Test]

@@ -11,7 +11,7 @@ internal sealed class BehaviorErrorContractReviewRuleModule : ISemanticReviewRul
 
     private static readonly Rule RuleDescriptor = new(
         RuleId,
-        3,
+        4,
         "review-candidate",
         "review-candidate",
         "Review changed failure-to-outcome paths using compiler-backed source signals."
@@ -33,7 +33,8 @@ internal sealed class BehaviorErrorContractReviewRuleModule : ISemanticReviewRul
                 "failure/outcome path",
                 "Intentional domain fallbacks and handled expected errors may be correct.",
                 IsFailureOutcomeSignal,
-                IsSyntacticSignal
+                IsSyntacticSignal,
+                removalAffects: RemovedHandlerAffects
             )
         );
 
@@ -59,6 +60,29 @@ internal sealed class BehaviorErrorContractReviewRuleModule : ISemanticReviewRul
             or "HandleException",
         _ => false
     };
+
+    // A removed catch affects a surviving one only through the same old try: the survivor is a broader handler that followed it,
+    // so failures the removed clause used to handle now flow into the survivor. An unrelated removed catch affects nothing.
+    private static bool RemovedHandlerAffects(SyntaxNode removed, SyntaxNode surviving)
+    {
+        if (removed is not CatchClauseSyntax { Parent: TryStatementSyntax oldTry } removedCatch
+            || surviving is not CatchClauseSyntax survivor
+            || !IsBroadHandler(survivor))
+        {
+            return false;
+        }
+
+        string survivorText = Projections.Tokens(survivor);
+        int removedIndex = oldTry.Catches.IndexOf(removedCatch);
+
+        return oldTry.Catches.Select((handler, index) => (handler, index)).Any(
+            pair => pair.index > removedIndex && Projections.Tokens(pair.handler) == survivorText
+        );
+    }
+
+    private static bool IsBroadHandler(CatchClauseSyntax handler) =>
+        handler.Declaration is null
+            || handler.Declaration.Type.ToString() is "Exception" or "System.Exception" or "object" or "System.Object";
 
     private static string InvokedName(InvocationExpressionSyntax invocation) => invocation.Expression switch
     {

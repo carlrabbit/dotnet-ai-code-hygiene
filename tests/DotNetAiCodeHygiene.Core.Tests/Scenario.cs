@@ -114,6 +114,45 @@ internal sealed class Scenario : IDisposable
         );
     }
 
+    /// <summary>A full scan that also reports how often each relationship family was enumerated over the loaded projects.</summary>
+    internal (ScanResult Result, IReadOnlyDictionary<string, int> Enumerations) FullObserved(params string[] ruleIds)
+    {
+        IReadOnlyList<IRuleModule> selected = RuleCatalog.Modules.Where(module => ruleIds.Contains(module.Descriptor.Id)).ToArray();
+
+        using RepositorySession session = new(Root, Dependencies());
+        RuleContext context = new(session);
+
+        RuleModuleExecution[] executions = selected.Select(
+            module => new RuleModuleExecution(module.Descriptor, module.Evaluate(context))
+        ).ToArray();
+
+        ScanResult result = HygieneScanner.Materialize(
+            context,
+            "full",
+            null,
+            selected.Select(module => module.Descriptor).ToArray(),
+            [],
+            executions,
+            RuleCatalog.Modules
+        );
+
+        return (result, new Dictionary<string, int>(context.RelationshipEnumerations));
+    }
+
+    /// <summary>The change of one existing path edited from <paramref name="oldText"/> to its current text.</summary>
+    internal SourceChange Modify(string path, string oldText) =>
+        LineDiff.Modified(path, oldText, File.ReadAllText(Path.Combine(Root, path)));
+
+    /// <summary>The change of a path that no longer exists: its whole old text is the removed hunk.</summary>
+    internal static SourceChange Delete(string path, string oldText)
+    {
+        string[] removed = oldText.TrimEnd('\n').Split('\n');
+
+        return new SourceChange(path, ChangeKind.Deleted, [new ChangeHunk(new LineRange(1, removed.Length), new LineRange(0, 0), removed, [])]);
+    }
+
+    internal static ChangeSet Set(params SourceChange[] files) => new("0000000000000000000000000000000000000000", files);
+
     /// <summary>The change model for one path edited from <paramref name="oldText"/> to its current text (one zero-context hunk).</summary>
     internal ChangeSet Edited(string path, string oldText) => new(
         "0000000000000000000000000000000000000000",

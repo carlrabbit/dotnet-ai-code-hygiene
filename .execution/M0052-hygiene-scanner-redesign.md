@@ -1,17 +1,17 @@
 # Execution Obligation Ledger — M0052-hygiene-scanner-redesign
 
 **Milestone:** docs/milestones/M0052-hygiene-scanner-redesign.md
-**Updated:** 2026-12-10 (planner review; C1 ready)
+**Updated:** 2026-12-10 (C1 implemented)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
 | AC-01 | Read-only full/exact-commit differential CLI, rule selection/config/help | done | `check [--base] [--rule] [--output]`, `rules`, `help --agent`, skill; validation before any Git/project work; exit codes 0/2/3/4/5. `CliUnitTests`, `ConfigurationUnitTests`, Gate. |
 | AC-02 | Consolidated Git acquisition and real Git boundary | done | Exactly 4 Git processes for any changed-file count, none for full scans; `GitInteropTests` (divergent history, staged/unstaged cancellation, untracked, delete, rename, spaces/non-ASCII, leading dash, invalid ref, clean delta, growing counts with observed process counts). |
-| AC-03 | 20 retained rules, rule-specific locality, unsampled results | correction required | All 20 rules use `RuleContext` projection-based admission with `localityReason`; no sampling or candidate cap; per-candidate 8 excerpts / 24,000 bytes. `LocalityTests` (16), `RuleBehaviorTests`, `SdkInteropTests`. |
+| AC-03 | 20 retained rules, rule-specific locality, unsampled results | done (C1) | C1 corrected: rule-owned relationship locality, individual abstraction relationships, occurrence matching. Original evidence: All 20 rules use `RuleContext` projection-based admission with `localityReason`; no sampling or candidate cap; per-candidate 8 excerpts / 24,000 bytes. `LocalityTests` (16), `RuleBehaviorTests`, `SdkInteropTests`. |
 | AC-04 | Remove obsolete profile/workflow/audit/modernization machinery | done | Removed engine, profile, audit, formatter delegation, baseline/review/tickets/sampling, modernization and code-style rules, CodeStyle host and dependencies; old `.hygiene` consumer files untouched and ignored. |
-| AC-05 | Simplified tests and retained meaningful coverage | correction required | 147 Unit tests replaced by 43 Unit + 6 Interop + 1 Gate, preserving documentation semantics (EC17–EC21), observation, Git, SDK, CLI and gate guarantees; lifecycle/audit/modernization suites deleted with their code. |
-| AC-06 | Comparable performance measurements and residual cost analysis | correction required | See milestone Completion note. |
-| DOC-01 | Reconcile direct product authority and agent help | correction required | HYGIENE spec rewritten; dormant reference, AGENT-HELP, SPECS, ENGINEERING, ARCHITECTURE updated; sampling/profile/review/rewrite/workflow specs marked historical; skill and `help --agent` rewritten. |
+| AC-05 | Simplified tests and retained meaningful coverage | done (C1) | C1 added 13 locality tests and one real-Git deletion case. Original evidence: 147 Unit tests replaced by 43 Unit + 6 Interop + 1 Gate, preserving documentation semantics (EC17–EC21), observation, Git, SDK, CLI and gate guarantees; lifecycle/audit/modernization suites deleted with their code. |
+| AC-06 | Comparable performance measurements and residual cost analysis | done (C1) | C1 relationship facts shared; comparative measurements in the milestone Completion note (C1 section). Original: See milestone Completion note. |
+| DOC-01 | Reconcile direct product authority and agent help | done (C1) | C1 reconciled PROJECT-GUIDANCE, DOCUMENTATION, HYGIENE, agent help, skill and dormant reference. Original: HYGIENE spec rewritten; dormant reference, AGENT-HELP, SPECS, ENGINEERING, ARCHITECTURE updated; sampling/profile/review/rewrite/workflow specs marked historical; skill and `help --agent` rewritten. |
 
 ## C1 — Planner correction tracking
 
@@ -19,9 +19,9 @@ Reviewed head: d59c5bf92207aa3bdf2415a1bf498cbe9eb92ab0. Earlier implementation 
 
 | ID | Parent obligations | Required correction | Status / evidence |
 |---|---|---|---|
-| C1-01 | AC-03 | Rule-owned cross-file/deletion locality | pending |
-| C1-02 | AC-03 | Individual abstraction relationships and changed-side anchors | pending |
-| C1-03 | AC-03, AC-05 | Occurrence-aware signal matching and rule-specific removal relevance | pending |
-| C1-04 | AC-06 | Shared relationship facts and focused comparative measurements | pending |
-| C1-05 | AC-05 | Discriminating compact locality regressions | pending |
-| C1-06 | DOC-01 | Reconcile operative authority and completion evidence | pending |
+| C1-01 | AC-03 | Rule-owned cross-file/deletion locality | done: scanner no longer skips deletion-only C# deltas; ChangeFacts.DeletedSources; indirection enumerates all documents and admits unchanged forwarders by changed callee contract (anchor = changed callee); direct-rule audit documented in HYGIENE spec. Tests: UnchangedForwarder…, DeletionOnlyDelta… (scripted scanner) and real-Git SdkInteropTests deletion case. |
+| C1-02 | AC-03 | Individual abstraction relationships and changed-side anchors | done: AbstractionNecessity v4 compares individual base-list entries, resolves removed entries in context, handles deleted files (owning project, then references; ambiguity noted), rename survival, project-qualified identity, partial parts. 7 tests. |
+| C1-03 | AC-03, AC-05 | Occurrence-aware signal matching and rule-specific removal relevance | done: AdmitSignal pairs occurrences (position, content, move) and admits a removal only through a rule predicate (broader catch after removed catch; release of the same resource); ordinals assigned to every confirmed signal so identities match between modes. 4 tests; RemovedSibling test replaced. |
+| C1-04 | AC-06 | Shared relationship facts and focused comparative measurements | done: implementations, consumers, callers and test-reference families are enumerated once per command in a symbol-keyed index (assembly + doc-comment ID); counter asserted in two tests with per-candidate evidence. Measurements: milestone Completion note. |
+| C1-05 | AC-05 | Discriminating compact locality regressions | done: extended Scenario/LocalityTests; positive and negative admission with expected subject, project, anchor and reason. |
+| C1-06 | DOC-01 | Reconcile operative authority and completion evidence | done: PROJECT-GUIDANCE, DOCUMENTATION, HYGIENE, AGENT-HELP, ENGINEERING, skill, help and dormant reference. |

@@ -19,7 +19,8 @@ internal static class BehaviorReviewSupport
         Func<SyntaxNode, SemanticModel, bool> isSignal,
         Func<SyntaxNode, bool> syntactic,
         Func<SyntaxNode, string>? project = null,
-        Func<RuleContext, Document, SemanticModel, SyntaxNode, ISymbol?, ReviewSubject, ReviewSubject>? refine = null
+        Func<RuleContext, Document, SemanticModel, SyntaxNode, ISymbol?, ReviewSubject, ReviewSubject>? refine = null,
+        Func<SyntaxNode, SyntaxNode, bool>? removalAffects = null
     )
     {
         List<ReviewSubject> subjects = new();
@@ -46,14 +47,19 @@ internal static class BehaviorReviewSupport
                     continue;
                 }
 
+                // Every confirmed signal takes its duplicate ordinal before admission, so identities match between full and differential scans.
+                ISymbol? owner = DeclaredOwner(context, document, node);
+                ReviewSubject subject = Create(context, document, node, owner, label, legitimateCase, ordinals, "");
+
                 string? reason = context.AdmitSignal(
                     document,
                     node,
                     OwnerNode(node),
                     syntactic,
                     "new or changed " + label,
-                    "the owner lost a comparable " + label,
-                    project
+                    "the owner lost a related " + label,
+                    project,
+                    removalAffects
                 );
 
                 if (reason is null)
@@ -61,8 +67,7 @@ internal static class BehaviorReviewSupport
                     continue;
                 }
 
-                ISymbol? owner = DeclaredOwner(context, document, node);
-                ReviewSubject subject = Create(context, document, node, owner, label, legitimateCase, ordinals, reason);
+                subject = subject with { LocalityReason = reason };
 
                 subjects.Add(refine is null ? subject : refine(context, document, model, node, owner, subject));
             }

@@ -68,7 +68,7 @@ The rule does not recursively resolve an inheritdoc target or inspect ancestor d
 
 `<inheritdoc/>` only excuses missing inherited summary material. Explicit documentation written beside it is still subject to structural and sentence rules.
 
-Version 1 ignore occurrences do not silently migrate to version 2. Existing v1 ignore decisions naturally become stale under the existing rule-version matching model.
+Version 1 ignore occurrences were an earlier mechanism; ignore decisions no longer exist (M0052).
 
 ## `docs.xml.consistent`
 
@@ -201,9 +201,9 @@ It does not apply to `<inheritdoc/>`, `<remarks>`, `<example>`, `<code>`, `<c>`,
 
 ## Summary quality review
 
-`docs.summary.quality.review` is version `7`; `docs.summary.language.german.review` is version `5`. Each rule uses the shared gate-local semantic budget over the summary-carrier population. Gate admission and priority are defined in `docs/specs/SEMANTIC-REVIEWS.md` and `docs/specs/SAMPLING.md`.
+`docs.summary.quality.review` is version `7`; `docs.summary.language.german.review` is version `5`. Each rule reviews the summary-carrier population; in a differential scan only added or changed explicit summary prose (or a changed documented contract affecting accuracy for the quality rule) is in scope, and there is no budget, sampling or acceptance (M0052; [HYGIENE](HYGIENE.md)).
 
-Both rules remain independently toggleable, but selected obligations consume the same ten-obligation budget as the other general semantic rules. The language-neutral quality rubric remains separate from the optional German review policy. Accepted observations are recorded only through explicit review acceptance.
+Both rules remain independently toggleable (the German rule is off by default and enabled by configuration or explicit `--rule` selection). The language-neutral quality rubric remains separate from the optional German review policy. Candidates are never recorded as accepted.
 
 Population changes from literal `<summary>` elements to explicit non-empty documentation summaries resolved through the summary-carrier model:
 
@@ -212,13 +212,13 @@ Population changes from literal `<summary>` elements to explicit non-empty docum
 
 An inheritdoc-only subject has no local prose and is excluded from the semantic review population.
 
-Optional method/constructor parameter documentation is not a summary subject and is not sampled merely because a `<param>` exists.
+Optional method/constructor parameter documentation is not a summary subject and is not a candidate merely because a `<param>` exists.
 
 Subject identity remains the API subject identity; content fingerprint uses the normalized local summary-carrier content.
 
 ## Canonical normal-rule order
 
-The current runtime catalog and all rule versions are listed in `docs/specs/RULE-CAPABILITIES.md`. The summary-review subjects and policy are specified above; their selected obligations participate in the shared ten-obligation budget defined in `docs/specs/SAMPLING.md`.
+The current runtime catalog and all rule versions are listed in `docs/specs/RULE-CAPABILITIES.md`. The summary-review subjects and policy are specified above; their candidates are returned unsampled and uncapped.
 
 Structural documentation findings are evaluated before semantic summary review.
 

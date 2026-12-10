@@ -14,7 +14,7 @@ dotnet <built>/DotNetAiCodeHygiene.Cli.dll rules
 dotnet <built>/DotNetAiCodeHygiene.Cli.dll help --agent
 ```
 
-`--base` resolves the supplied commit exactly (no merge-base, no network) and compares it with the working tree including staged, unstaged and untracked C# files; fetch or choose the commit yourself. A clean delta reports nothing. Exit 5 means the analysis was incomplete and must not be read as clean.
+`--base` resolves the supplied commit exactly (no merge-base, no network) and compares it with the working tree including staged, unstaged and untracked C# files; fetch or choose the commit yourself. A clean delta reports nothing. A deleted C# file is not ignored: it can end a relationship of a surviving subject (a deleted implementation admits the abstractions it listed), and relationships no rule can attribute are disclosed in the notes. An unchanged forwarder is admitted when the contract of the method it forwards to changed. Relationship evidence is gathered once per command, not per candidate. Exit 5 means the analysis was incomplete and must not be read as clean.
 
 Findings are deterministic. Review candidates carry the rule's question, legitimate-case boundary, the observed signal, why the delta admitted them (`localityReason`), anchors and bounded evidence; the calling agent judges them. Nothing is recorded, accepted, sampled or capped. Use Autoformat for formatting and normalization.
 

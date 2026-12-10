@@ -116,4 +116,34 @@ public sealed class SdkInteropTests
             ControlledDependencies.DeleteTree(root);
         }
     }
+    [Test]
+    public async Task DeletionOnlyDeltaOnARealRepositoryAttributesTheRemovedRelationshipToSurvivingAbstractions()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "hygiene-sdk-del-" + Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\n");
+            File.WriteAllText(Path.Combine(root, "App.csproj"), string.Format(ProjectXml, ""));
+            File.WriteAllText(Path.Combine(root, "Contracts.cs"), "public interface IKept { void A(); }\npublic interface IAlso { void B(); }\npublic interface IUnrelated { void C(); }\n");
+            File.WriteAllText(Path.Combine(root, "Worker.cs"), "public class Worker : IKept, IAlso\n{\n    public void A() { }\n    public void B() { }\n}\n");
+            Git(root, "init", "-q", "-b", "main");
+            Git(root, "config", "user.email", "fixture@example.invalid");
+            Git(root, "config", "user.name", "Fixture");
+            Git(root, "config", "core.autocrlf", "false");
+            Git(root, "add", "-A");
+            Git(root, "commit", "-q", "-m", "base");
+            Git(root, "rm", "-q", "Worker.cs");
+
+            ScanResult result = new HygieneScanner(root).Check("HEAD", ["architecture.abstraction.necessity"]);
+
+            await Assert.That(result.Complete).IsTrue();
+            await Assert.That(result.Notes.Any(note => note.Contains("no project was loaded", StringComparison.Ordinal))).IsFalse();
+            await Assert.That(result.Candidates.Select(candidate => candidate.Item.Symbol).Where(symbol => symbol.StartsWith('I')).Where(symbol => !symbol.Contains('.', StringComparison.Ordinal)).Order().ToArray())
+                .IsEquivalentTo(new[] { "IAlso", "IKept" });
+            await Assert.That(result.Candidates.Any(candidate => candidate.Item.Symbol == "IUnrelated")).IsFalse();
+        }
+        finally { ControlledDependencies.DeleteTree(root); }
+    }
 }

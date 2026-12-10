@@ -22,7 +22,7 @@ Run it from inside the target Git repository. Options and rule selection are val
 - A bare `check` is a **full scan** of all eligible source. No diff is acquired.
 - `check --base <commit>` is a **differential scan**. It compares the exact resolved local commit with the working tree, including staged, unstaged and untracked eligible files. There is no merge-base, no network and no fallback to a full scan: an invalid ref is an error. Choose the base commit yourself (for example the PR base).
 - A clean delta returns nothing. A rename is reported as a deleted path plus an added file, so the new path counts as added.
-- A differential scan reports a subject only when its own rule-relevant syntax is new or changed relative to the old commit (or it lost a comparable signal), not every subject in a touched file. Where the old text cannot be reconciled with the diff, the result is marked incomplete and falls back to line overlap.
+- A differential scan reports a subject only when its own rule-relevant syntax is new or changed relative to the old commit , or when a relationship its rule establishes was affected (an unchanged forwarder whose callee's contract changed; an abstraction gaining or losing an implementation entry, including through a deleted file), not every subject in a touched file. The primary anchor is the actual change; the affected subject is separate evidence. A deleted C# file is never itself a finding; relationships that no rule can attribute are disclosed in the result notes. Where the old text cannot be reconciled with the diff, the result is marked incomplete and falls back to line overlap.
 
 ## Reading a result
 

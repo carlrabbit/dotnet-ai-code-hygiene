@@ -194,11 +194,12 @@ public sealed class HygieneScanner
 
         if (changes is not null
             && !changes.Files.Any(
-                file => file.Kind != ChangeKind.Deleted && file.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                file => file.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
             ))
         {
-            // No C# source exists on the changed side, so no project needs loading and nothing can be in scope.
-            notes.Add("No added or modified C# source file in the delta; no project was loaded.");
+            // No C# file was added, modified or deleted, so no project needs loading and nothing can be in scope. A deleted C# file is
+            // potentially relevant (it can end a relationship of a surviving subject) and therefore still loads the projects.
+            notes.Add("No added, modified or deleted C# source file in the delta; no project was loaded.");
             return new ScanResult(mode, changes.BaseCommit, true, [], notes, executed, [], []);
         }
 
@@ -346,7 +347,16 @@ public sealed class HygieneScanner
 
         string[] reasons = context.IncompleteReasons.ToArray();
 
-        return new ScanResult(mode, baseCommit, reasons.Length == 0, reasons, notes, executed, findings, candidates);
+        return new ScanResult(
+            mode,
+            baseCommit,
+            reasons.Length == 0,
+            reasons,
+            notes.Concat(context.Notes).ToArray(),
+            executed,
+            findings,
+            candidates
+        );
     }
 
     /// <summary>Creates a finding at a source offset. Findings carry no persisted identity.</summary>
