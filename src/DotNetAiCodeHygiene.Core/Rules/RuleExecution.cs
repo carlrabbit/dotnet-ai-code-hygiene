@@ -600,7 +600,10 @@ internal sealed class RuleContext
         AddNote(
             plausible.Length == 0
                 ? $"Deleted C# file '{relativePath}' lies outside every loaded project; {unattributed} could not be attributed."
-                : $"Deleted C# file '{relativePath}' has ambiguous project ownership (directory heuristic; plausible projects: {string.Join(", ", plausible.Select(ProjectIdentity))}); {unattributed} was not attributed to any of them."
+                : $"Deleted C# file '{relativePath}' has ambiguous project ownership (directory heuristic; plausible projects: {string.Join(
+                    ", ",
+                    plausible.Select(ProjectIdentity)
+                )}); {unattributed} was not attributed to any of them."
         );
 
         return null;

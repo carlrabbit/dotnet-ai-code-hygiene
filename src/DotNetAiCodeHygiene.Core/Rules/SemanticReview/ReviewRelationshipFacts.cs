@@ -291,7 +291,10 @@ internal static class ReviewRelationshipFacts
                         _ => null
                     };
 
-                    add(called, Anchor(context, tree, owner.Span, ownerSymbol, "compiler-resolved-caller-of-intermediary"));
+                    add(
+                        called,
+                        Anchor(context, tree, owner.Span, ownerSymbol, "compiler-resolved-caller-of-intermediary")
+                    );
                 }
             }
         ).Get(

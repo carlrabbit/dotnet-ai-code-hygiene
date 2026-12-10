@@ -62,7 +62,10 @@ public sealed partial class LocalityTests
             foreach (ReviewAnchor anchor in found)
             {
                 await Assert.That(anchor.Project).IsEqualTo(project);
-                await Assert.That(anchor.Path).IsEqualTo(project.Contains("App") ? "src/App/App.cs" : "src/Other/Other.cs");
+
+                await Assert.That(anchor.Path).IsEqualTo(
+                    project.Contains("App") ? "src/App/App.cs" : "src/Other/Other.cs"
+                );
             }
         }
     }
@@ -74,7 +77,9 @@ public sealed partial class LocalityTests
             "public class Counter\n{\n    private int count;\n    public void Add() { count += 1; }\n}\n"
         );
 
-        (_, IReadOnlyDictionary<string, int> enumerations) = scenario.FullObserved("architecture.responsibility.cohesion");
+        (_, IReadOnlyDictionary<string, int> enumerations) = scenario.FullObserved(
+            "architecture.responsibility.cohesion"
+        );
 
         await Assert.That(enumerations.GetValueOrDefault("callers")).IsEqualTo(0);
     }
@@ -84,7 +89,10 @@ public sealed partial class LocalityTests
     private static Scenario TwoProjectsInOneDirectory() =>
         Scenario.Create(
             Project("src/Shared/A.csproj", new Dictionary<string, string> { ["src/Shared/Contracts.cs"] = Contracts }),
-            Project("src/Shared/B.csproj", new Dictionary<string, string> { ["src/Shared/Other.cs"] = "public class Unused { }\n" })
+            Project(
+                "src/Shared/B.csproj",
+                new Dictionary<string, string> { ["src/Shared/Other.cs"] = "public class Unused { }\n" }
+            )
         );
 
     [Test]
@@ -92,7 +100,10 @@ public sealed partial class LocalityTests
     {
         using Scenario scenario = TwoProjectsInOneDirectory();
 
-        ScanResult result = scenario.Delta(Scenario.Set(Scenario.Delete("src/Shared/Worker.cs", Ambiguous)), AbstractionRule);
+        ScanResult result = scenario.Delta(
+            Scenario.Set(Scenario.Delete("src/Shared/Worker.cs", Ambiguous)),
+            AbstractionRule
+        );
 
         await Assert.That(result.Candidates).IsEmpty();
 
@@ -100,7 +111,9 @@ public sealed partial class LocalityTests
             "Deleted C# file 'src/Shared/Worker.cs' has ambiguous project ownership (directory heuristic; plausible projects: src/Shared/A.csproj, src/Shared/B.csproj); the relationships of its types was not attributed to any of them."
         );
 
-        await Assert.That(result.Notes.Any(note => note.Contains("outside every loaded project", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(
+            result.Notes.Any(note => note.Contains("outside every loaded project", StringComparison.Ordinal))
+        ).IsFalse();
     }
 
     [Test]
@@ -141,7 +154,10 @@ public sealed partial class LocalityTests
     {
         using Scenario scenario = Scenario.Create(
             Project("src/Outer/Outer.csproj", new Dictionary<string, string> { ["src/Outer/Contracts.cs"] = Contracts }),
-            Project("src/Outer/Inner/Inner.csproj", new Dictionary<string, string> { ["src/Outer/Inner/X.cs"] = "public class X { }\n" })
+            Project(
+                "src/Outer/Inner/Inner.csproj",
+                new Dictionary<string, string> { ["src/Outer/Inner/X.cs"] = "public class X { }\n" }
+            )
         );
 
         ScanResult nested = scenario.Delta(
@@ -175,7 +191,10 @@ public sealed partial class LocalityTests
             Project("src/Lib/Lib.csproj", new Dictionary<string, string> { ["src/Lib/Contracts.cs"] = Contracts })
         );
 
-        ScanResult result = scenario.Delta(Scenario.Set(Scenario.Delete("elsewhere/Worker.cs", Ambiguous)), AbstractionRule);
+        ScanResult result = scenario.Delta(
+            Scenario.Set(Scenario.Delete("elsewhere/Worker.cs", Ambiguous)),
+            AbstractionRule
+        );
 
         await Assert.That(result.Candidates).IsEmpty();
 
