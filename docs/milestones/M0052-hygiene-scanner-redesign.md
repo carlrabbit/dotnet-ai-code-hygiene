@@ -1,11 +1,11 @@
 # Milestone — Hygiene scanner redesign and performance simplification
 
 **ID:** M0052-hygiene-scanner-redesign
-**State:** corrections required — C1 ready (2026-12-10)
+**State:** corrections required — C2 ready (2026-12-10)
 **Type:** migration
 **Planning baseline:** main 425f4c3c3a8d69b9270cee47b2542f9c90f98a95; pinned Guide 1.3.0, base + cli-tool; Windows 11 executor.
 
-**Effective correction:** [C1 — Correct differential locality and relationship analysis](M0052-hygiene-scanner-redesign-C1.md). Read with this milestone; prior completion note is historical implementation evidence pending C1 review.
+**Effective corrections:** [C1 — Correct differential locality and relationship analysis](M0052-hygiene-scanner-redesign-C1.md) and [C2 — Close residual locality and relationship identity defects](M0052-hygiene-scanner-redesign-C2.md). Read with this milestone; C2 defines outstanding work and preserves the accepted C1 foundation.
 
 ## Implementation responsibility
 
