@@ -1,17 +1,17 @@
 # Execution Obligation Ledger — M0052-hygiene-scanner-redesign
 
 **Milestone:** docs/milestones/M0052-hygiene-scanner-redesign.md
-**Updated:** 2026-12-10 (C2 implemented)
+**Updated:** 2026-12-10 (C2 reviewed; C3 ready)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
 | AC-01 | Read-only full/exact-commit differential CLI, rule selection/config/help | done | `check [--base] [--rule] [--output]`, `rules`, `help --agent`, skill; validation before any Git/project work; exit codes 0/2/3/4/5. `CliUnitTests`, `ConfigurationUnitTests`, Gate. |
 | AC-02 | Consolidated Git acquisition and real Git boundary | done | Exactly 4 Git processes for any changed-file count, none for full scans; `GitInteropTests` (divergent history, staged/unstaged cancellation, untracked, delete, rename, spaces/non-ASCII, leading dash, invalid ref, clean delta, growing counts with observed process counts). |
-| AC-03 | 20 retained rules, rule-specific locality, unsampled results | done (C1, C2) | C1 corrected: rule-owned relationship locality, individual abstraction relationships, occurrence matching. Original evidence: All 20 rules use `RuleContext` projection-based admission with `localityReason`; no sampling or candidate cap; per-candidate 8 excerpts / 24,000 bytes. `LocalityTests` (16), `RuleBehaviorTests`, `SdkInteropTests`. |
+| AC-03 | 20 retained rules, rule-specific locality, unsampled results | accepted subject to C3 ownership correction | C1 corrected: rule-owned relationship locality, individual abstraction relationships, occurrence matching. Original evidence: All 20 rules use `RuleContext` projection-based admission with `localityReason`; no sampling or candidate cap; per-candidate 8 excerpts / 24,000 bytes. `LocalityTests` (16), `RuleBehaviorTests`, `SdkInteropTests`. |
 | AC-04 | Remove obsolete profile/workflow/audit/modernization machinery | done | Removed engine, profile, audit, formatter delegation, baseline/review/tickets/sampling, modernization and code-style rules, CodeStyle host and dependencies; old `.hygiene` consumer files untouched and ignored. |
-| AC-05 | Simplified tests and retained meaningful coverage | done (C1, C2) | C1 added 15 locality tests and one real-Git deletion case. Original evidence: 147 Unit tests replaced by 43 Unit + 6 Interop + 1 Gate, preserving documentation semantics (EC17–EC21), observation, Git, SDK, CLI and gate guarantees; lifecycle/audit/modernization suites deleted with their code. |
-| AC-06 | Comparable performance measurements and residual cost analysis | done (C1, C2) | C1 relationship facts shared; comparative measurements in the milestone Completion note (C1 section). Original: See milestone Completion note. |
-| DOC-01 | Reconcile direct product authority and agent help | done (C1, C2) | C1 reconciled PROJECT-GUIDANCE, DOCUMENTATION, HYGIENE, agent help, skill and dormant reference. Original: HYGIENE spec rewritten; dormant reference, AGENT-HELP, SPECS, ENGINEERING, ARCHITECTURE updated; sampling/profile/review/rewrite/workflow specs marked historical; skill and `help --agent` rewritten. |
+| AC-05 | Simplified tests and retained meaningful coverage | accepted; C3 focused regressions pending | C1 added 15 locality tests and one real-Git deletion case. Original evidence: 147 Unit tests replaced by 43 Unit + 6 Interop + 1 Gate, preserving documentation semantics (EC17–EC21), observation, Git, SDK, CLI and gate guarantees; lifecycle/audit/modernization suites deleted with their code. |
+| AC-06 | Comparable performance measurements and residual cost analysis | measurements accepted; C3 caller reuse pending | C1 relationship facts shared; comparative measurements in the milestone Completion note (C1 section). Original: See milestone Completion note. |
+| DOC-01 | Reconcile direct product authority and agent help | accepted; C3 limitation clarification pending | C1 reconciled PROJECT-GUIDANCE, DOCUMENTATION, HYGIENE, agent help, skill and dormant reference. Original: HYGIENE spec rewritten; dormant reference, AGENT-HELP, SPECS, ENGINEERING, ARCHITECTURE updated; sampling/profile/review/rewrite/workflow specs marked historical; skill and `help --agent` rewritten. |
 
 ## C1 — Planner correction tracking
 
@@ -36,3 +36,12 @@ Reviewed head: 6387d58eec1dc995ac934cf15dd27fd27535fd23. C1-03 and performance a
 | C2-02 | AC-03 | Qualified abstraction/deletion/move identity | done: old base entries and deleted files bound transiently in the owning project (qualification/usings/aliases kept); move needs project + declaration identity + resolved abstraction; ambiguity and unbound names disclosed. 4 tests. |
 | C2-03 | AC-03, AC-06 | Isolate relationship evidence by actual project/symbol identity | done: KeyOf = owning source project (from declaring tree) + doc-comment ID, assembly identity for metadata; Callers compared by key; AssemblyName added to controlled projects; same-assembly-name and ProjectReference tests. |
 | C2-04 | AC-03, AC-05, DOC-01 | Residual relationship scope, focused regressions and reconciliation | done: deleted tests select surviving production contracts (test-coverage v5); deleted provider/callee callers disclosed, not invented; HYGIENE spec and agent help updated; 2 tests. |
+
+## C3 — Final planner correction tracking
+
+Reviewed head: 834ed10c69042c68bc63560d10ba5fa97643c779. C2 outcomes accepted at reviewed scope, subject to conservative deleted-file ownership and caller enumeration reuse. C1/C2 performance and validation evidence retained. Earlier claims that Callers was indexed were inaccurate: source review confirms per-target traversal remained. Owner accepted the bounded analytical trade-offs in C3; no historical solution reconstruction required.
+
+| ID | Parent obligations | Required correction | Status / evidence |
+|---|---|---|---|
+| C3-01 | AC-06, AC-05 | Reuse existing lazy caller index and verify distinct evidence | pending |
+| C3-02 | AC-03, AC-05, DOC-01 | Decline ambiguous deleted-file ownership, disclose and test | pending |
