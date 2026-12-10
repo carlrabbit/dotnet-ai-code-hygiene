@@ -1,15 +1,14 @@
 using System.CommandLine;
-using System.CommandLine.Parsing;
 using System.CommandLine.Invocation;
-using System.Diagnostics;
+using System.CommandLine.Parsing;
 using System.Reflection;
 using System.Text.Json;
-using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using DotNetAiCodeHygiene.Core;
 using DotNetAiWorkbench.AgentSkills;
+using DotNetAiWorkbench.BuildInfo;
 using DotNetAiWorkbench.ExecutionMetrics;
 using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
-using DotNetAiWorkbench.BuildInfo;
 
 namespace DotNetAiCodeHygiene.Cli;
 
@@ -19,10 +18,19 @@ internal static class Program
     public static Task<int> Main(string[] args) => HygieneCommandLine.InvokeAsync(args, CliInvocation.Host());
 }
 
-/// <summary>Command-line composition for one invocation. Handlers take output, directory, environment and dependencies from the invocation record.</summary>
+/// <summary>
+/// Command-line composition for one invocation. Handlers take output, directory and dependencies from the invocation record.
+/// The tool is read-only: it never formats, normalizes, accepts, bootstraps or persists anything.
+/// </summary>
 internal sealed class HygieneCommandLine(CliInvocation invocation)
 {
-    private readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     private TextWriter Out => invocation.Out;
     private TextWriter Error => invocation.Error;
 
@@ -39,26 +47,21 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
 
     private readonly MetricsCommandOptions metrics = new("dotnet-hygiene", ProductVersion(), BuildInformation.SourceRevision(typeof(Program).Assembly), BuildInformation.DeploymentId(typeof(Program).Assembly));
     private ExecutionScope? metricsScope;
-    // Known output-bearing options, captured at composition so protection reads their parsed values, never raw tokens.
-    private Option<string?>? auditReportDirectoryOption;
-    private Option<string?>? auditRunOption;
-    private Option<string?>? handoffFileOption;
     private Option<string>? skillTargetOption;
-    private HygieneDependencies Deps() => invocation.Dependencies with { Metrics = metricsScope };
-
-    private HygieneEngine Engine() => new(invocation.WorkingDirectory, null, null, Deps());
+    private string ToolVersion => ProductVersion();
+    private static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
     private async Task<int> RunAsync(string[] args)
     {
         RootCommand root = Build();
         ParseResult parsed = root.Parse(args);
         if (parsed.Errors.Count > 0) { foreach (var error in parsed.Errors) { Error.WriteLine(error.Message); } return 2; }
-        // One command-scoped boundary: the existing exit mapping runs inside it, so the recorded exit is the actual mapped exit.
+        // One command-scoped boundary: the exit mapping runs inside it, so the recorded exit is the actual mapped exit.
         return await metrics.ExecuteAsync(
             parsed,
             OperationName(parsed),
-            () => ProtectedOutputs(parsed).Directories,
-            () => ProtectedOutputs(parsed).Files,
+            () => ProtectedDirectories(parsed),
+            () => [],
             metricsInvocation =>
             {
                 metricsScope = metricsInvocation.Root;
@@ -67,40 +70,37 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             Error);
     }
 
-    /// <summary>
-    /// Protected locations for --metrics, from the parsed values of this invocation's known output options: the working
-    /// directory, its actual Git worktree root, audit report and run directories, the skill target root, and the review handoff file.
-    /// </summary>
-    private (string[] Directories, string[] Files) ProtectedOutputs(ParseResult parsed)
+    /// <summary>Protected locations for --metrics: the working directory, its Git worktree root and the skill target root.</summary>
+    private string[] ProtectedDirectories(ParseResult parsed)
     {
         string cwd = invocation.WorkingDirectory;
         var directories = new List<string> { Path.GetFullPath(cwd) };
         string? worktree = ExecutionReportDestination.WorktreeRootOf(cwd);
         if (worktree is not null) { directories.Add(worktree); }
-        AddDirectory(directories, parsed, auditReportDirectoryOption, cwd);
-        AddDirectory(directories, parsed, auditRunOption, cwd);
         if (skillTargetOption is not null && parsed.GetValue(skillTargetOption) is string target) { directories.Add(Path.GetFullPath(target, cwd)); }
-
-        var files = new List<string>();
-        if (handoffFileOption is not null && parsed.GetValue(handoffFileOption) is string handoff) { files.Add(Path.GetFullPath(handoff, cwd)); }
-        return (directories.ToArray(), files.ToArray());
-    }
-
-    private static void AddDirectory(List<string> directories, ParseResult parsed, Option<string?>? option, string cwd)
-    {
-        if (option is not null && parsed.GetValue(option) is string value && value.Length > 0) { directories.Add(Path.GetFullPath(value, cwd)); }
+        return directories.ToArray();
     }
 
     private async Task<int> InvokeMappedAsync(ParseResult parsed)
     {
         try { return await parsed.InvokeAsync(new InvocationConfiguration { Output = Out, Error = Error }); }
-        catch (ArgumentException e) { Error.WriteLine(e.Message); return 2; }
-        catch (ProductException e) { Error.WriteLine(e.Message); return 3; }
-        catch (EnvironmentException e) { Error.WriteLine(e.Message); return 4; }
-        catch (Exception e) { Error.WriteLine(e.Message); return 1; }
+        catch (Exception e) { return Map(e); }
     }
 
-    /// <summary>Stable dotted command path (for example rewrite.normalize), never the raw command line.</summary>
+    /// <summary>Exit mapping: 2 invalid invocation, 3 product/state/ref error, 4 missing Git or dependency, 1 anything unexpected.</summary>
+    private int Map(Exception e)
+    {
+        Error.WriteLine(e.Message);
+        return e switch { ArgumentException => 2, ProductException => 3, EnvironmentException => 4, _ => 1 };
+    }
+
+    private int Run(Func<int> action)
+    {
+        try { return action(); }
+        catch (Exception e) { return Map(e); }
+    }
+
+    /// <summary>Stable dotted command path (for example skill.install), never the raw command line.</summary>
     private static string OperationName(ParseResult parsed)
     {
         var names = new List<string>();
@@ -110,1089 +110,108 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             names.Insert(0, current.Command.Name);
             current = current.Parent as CommandResult;
         }
-
         return names.Count == 0 ? "root" : string.Join('.', names);
     }
+
     private RootCommand Build()
     {
-        var root = new RootCommand("Deterministic .NET hygiene, formatting, and normalization tools.\n" + BuildInformation.HelpPointer);
+        var root = new RootCommand("Read-only .NET hygiene checks: deterministic findings and review candidates for explicit rules.\n" + BuildInformation.HelpPointer);
         metrics.AddTo(root);
-        // The product version is reported by the product assembly, not the entry assembly of the host process.
         if (!root.Options.OfType<VersionOption>().Any()) { root.Options.Add(new VersionOption("--version")); }
-        foreach (VersionOption version in root.Options.OfType<VersionOption>())
-        {
-            version.Action = new TextOutputAction(() => ToolVersion, Out);
-        }
-        // Read-only provenance: an action option, so it never reaches the mutating default lifecycle action.
+        foreach (VersionOption version in root.Options.OfType<VersionOption>()) { version.Action = new TextOutputAction(() => ToolVersion, Out); }
         var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
         buildInfo.Action = new TextOutputAction(() => BuildInformation.Json("hygiene", typeof(Program).Assembly), Out);
         root.Options.Add(buildInfo);
-        var output = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
-        root.Options.Add(output);
-        var yoloAll = new Option<bool>("--yolo-all") { Description = "Start an explicitly authorized exhaustive read-only audit." };
-        var attestAudit = new Option<bool>("--attest-explicit-task") { Description = "Assert that the user explicitly tasked the calling agent with this exhaustive audit." };
-        var denyAudit = new Option<bool>("--deny-explicit-task") { Description = "Decline the exhaustive audit authorization question without scanning." };
-        var auditDirectory = new Option<string?>("--report-dir") { Description = "Local destination for this audit report." };
-        root.Options.Add(yoloAll); root.Options.Add(attestAudit); root.Options.Add(denyAudit); root.Options.Add(auditDirectory);
-        auditReportDirectoryOption = auditDirectory;
-        root.SetAction(parse => Run(() => parse.GetValue(yoloAll)
-            ? RunYolo(parse.GetValue(attestAudit), parse.GetValue(denyAudit), parse.GetValue(auditDirectory), parse.GetValue(output) ?? "text")
-            : parse.GetValue(attestAudit) || parse.GetValue(denyAudit) || parse.GetValue(auditDirectory) is not null
-                ? throw new ArgumentException("--attest-explicit-task, --deny-explicit-task, and --report-dir require --yolo-all.")
-                : RunAutonomous(parse.GetValue(output) ?? "text")));
-        var audit = new Command("audit", "Continue report-only collection for an exhaustive read-only audit.");
-        var auditRun = new Option<string?>("--run") { Required = true, Description = "Audit report directory created by --yolo-all." };
-        auditRunOption = auditRun;
-        var auditNext = new Command("next", "Emit the next bounded semantic assessment work order."); auditNext.Options.Add(auditRun); auditNext.Options.Add(output);
-        auditNext.SetAction(parse => Run(() =>
-        {
-            AuditNextWork work = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Next(parse.GetValue(auditRun)!);
-            Out.WriteLine(JsonSerializer.Serialize(work, Json)); return 0;
-        }));
-        var auditFile = new Option<string>("--file") { Required = true, Description = "JSON file containing caller-produced semantic judgments." };
-        var auditRecord = new Command("record", "Validate and record semantic judgments for this audit only."); auditRecord.Options.Add(auditRun); auditRecord.Options.Add(auditFile); auditRecord.Options.Add(output);
-        auditRecord.SetAction(parse => Run(() =>
-        {
-            int count = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Record(parse.GetValue(auditRun)!, parse.GetValue(auditFile)!);
-            Out.WriteLine(parse.GetValue(output) == "json" ? JsonSerializer.Serialize(new { status = "recorded", judgmentCount = count }, Json) : $"Recorded {count} audit judgments."); return 0;
-        }));
-        var auditFinish = new Command("finish", "Write or refresh the audit JSON and Markdown reports."); auditFinish.Options.Add(auditRun); auditFinish.Options.Add(output);
-        auditFinish.SetAction(parse => Run(() =>
-        {
-            string status = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Finish(parse.GetValue(auditRun)!);
-            if (parse.GetValue(output) == "json")
-            {
-                Out.WriteLine(JsonSerializer.Serialize(new { status, run = parse.GetValue(auditRun), reportJson = Path.Combine(parse.GetValue(auditRun)!, "report.json"), reportMarkdown = Path.Combine(parse.GetValue(auditRun)!, "report.md") }, Json));
-            }
-            else
-            {
-                Out.WriteLine($"Audit report status: {status}{Environment.NewLine}Report: {Path.Combine(parse.GetValue(auditRun)!, "report.md")}");
-            }
+        root.SetAction(_ => { Out.WriteLine(root.Description); Out.WriteLine("Run 'dotnet hygiene check --help' or 'dotnet hygiene help --agent'."); return 0; });
 
-            return status == "report-complete" ? 0 : 5;
-        }));
-        audit.Subcommands.Add(auditNext); audit.Subcommands.Add(auditRecord); audit.Subcommands.Add(auditFinish); root.Subcommands.Add(audit);
-        var baseline = new Command("baseline", "Review the project bootstrap baseline decision.");
-        var acceptBaseline = new Command("accept", "Record an external baseline approval.");
-        var approver = new Option<string>("--approver") { Description = "Name or identity of the authorized external approver." };
-        var reportHash = new Option<string>("--report-sha256") { Description = "SHA-256 of the exact baseline report reviewed by the authorized approver." };
-        var baselineOutput = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
-        acceptBaseline.Options.Add(approver); acceptBaseline.Options.Add(reportHash); acceptBaseline.Options.Add(baselineOutput);
-        acceptBaseline.SetAction(parse => Run(() => AcceptBaseline(parse.GetValue(approver) ?? "", parse.GetValue(reportHash) ?? "", parse.GetValue(baselineOutput) ?? "text")));
-        baseline.Subcommands.Add(acceptBaseline);
-        root.Subcommands.Add(baseline);
-        foreach (string name in new[] { "bootstrap", "update" })
-        {
-            var profile = new Command(name, name == "bootstrap" ? "Install the supported dotnet-11 hygiene profile." : "Reconcile the repository hygiene profile; it does not update the workbench executable.");
-            var profileOutput = new Option<string>("--output") { DefaultValueFactory = _ => "text" };
-            profile.Options.Add(profileOutput);
-            profile.SetAction(parse => Run(() => name == "bootstrap"
-                ? RunAutonomousLifecycle(parse.GetValue(profileOutput) ?? "text", explicitBootstrap: true)
-                : RenderProfile(Engine().UpdateProfile(parse.GetValue(profileOutput) ?? "text"), parse.GetValue(profileOutput) ?? "text")));
-            root.Subcommands.Add(profile);
-        }
-        foreach (string name in new[] { "format", "normalize" })
-        {
-            var command = new Command(name, name == "format" ? "Apply the SDK whitespace formatter to selected eligible C# source." : "Apply the approved SDK style fixes and finish with SDK whitespace formatting.");
-            var pathsArg = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
-            command.Arguments.Add(pathsArg); command.Options.Add(output);
-            command.SetAction(parse => Run(() => RenderRewrite(RepositorySession.FindRoot(invocation.WorkingDirectory), name, parse.GetValue(pathsArg) ?? [], parse.GetValue(output) ?? "text")));
-            root.Subcommands.Add(command);
-        }
-        var agentHelp = new Command("help", "Show coding-agent workflow guidance."); var agent = new Option<bool>("--agent") { Description = "Show stable coding-agent guidance." }; agentHelp.Options.Add(agent);
-        agentHelp.SetAction(parse => Run(() => { if (!parse.GetValue(agent)) { Out.WriteLine(root.Description); return 0; } Out.WriteLine(AgentGuidance); return 0; })); root.Subcommands.Add(agentHelp);
-        var paths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore };
-        var changed = new Option<bool>("--changed");
-        var baseRef = new Option<string?>("--base") { Description = "Inspect current eligible C# changes relative to the merge base with this Git ref." };
-        var reviewAll = new Option<bool>("--review-all") { Description = "Explicitly request a bounded full-repository semantic review." };
-        var check = new Command("check", "Analyze selected C# source files and optionally inspect semantic review work."); check.Arguments.Add(paths); check.Options.Add(changed); check.Options.Add(baseRef); check.Options.Add(reviewAll); check.Options.Add(output);
-        check.SetAction(parse => Run(() => RenderCheck(Engine(), parse.GetValue(paths) ?? [], parse.GetValue(changed), parse.GetValue(output) ?? "text", parse.GetValue(baseRef), parse.GetValue(reviewAll)))); root.Subcommands.Add(check);
-        var explainHandle = new Argument<string>("finding"); var explain = new Command("explain", "Explain a finding from the latest run."); explain.Arguments.Add(explainHandle); explain.Options.Add(output);
-        explain.SetAction(parse => Run(() => RenderFinding(Engine().Explain(parse.GetValue(explainHandle)!), parse.GetValue(output) ?? "text"))); root.Subcommands.Add(explain);
-        var ignoreHandle = new Argument<string>("finding"); var reason = new Option<string>("--reason") { DefaultValueFactory = _ => "" }; var ignore = new Command("ignore", "Persist a reviewed finding exception."); ignore.Arguments.Add(ignoreHandle); ignore.Options.Add(reason);
-        ignore.SetAction(parse => Run(() => { var d = Engine().Ignore(parse.GetValue(ignoreHandle)!, parse.GetValue(reason) ?? ""); Out.WriteLine($"Ignored {d.Id} ({d.RuleId})"); return 0; })); root.Subcommands.Add(ignore);
-        var unignoreId = new Argument<string>("ignore-id"); var unignore = new Command("unignore", "Remove a persisted ignore decision."); unignore.Arguments.Add(unignoreId);
-        unignore.SetAction(parse => Run(() => { Engine().Unignore(parse.GetValue(unignoreId)!); Out.WriteLine($"Removed {parse.GetValue(unignoreId)}"); return 0; })); root.Subcommands.Add(unignore);
-        var ignorePaths = new Argument<string[]>("paths") { Arity = ArgumentArity.ZeroOrMore }; var ignores = new Command("ignores", "List persisted ignore decisions."); ignores.Arguments.Add(ignorePaths); ignores.Options.Add(output);
-        ignores.SetAction(parse => Run(() => RenderIgnores(Engine().ListIgnores(parse.GetValue(ignorePaths) ?? []), parse.GetValue(output) ?? "text"))); root.Subcommands.Add(ignores);
-        var rules = new Command("rules", "List and configure hygiene rules."); rules.Options.Add(output);
-        rules.SetAction(parse => Run(() => RenderRules(Engine(), parse.GetValue(output) ?? "text")));
-        var enableId = new Argument<string>("rule-id"); var enable = new Command("enable", "Enable a rule."); enable.Arguments.Add(enableId); enable.SetAction(parse => Run(() => { Engine().SetRule(parse.GetValue(enableId)!, true); return 0; })); rules.Subcommands.Add(enable);
-        var disableId = new Argument<string>("rule-id"); var disable = new Command("disable", "Disable a rule."); disable.Arguments.Add(disableId); disable.SetAction(parse => Run(() => { Engine().SetRule(parse.GetValue(disableId)!, false); return 0; })); rules.Subcommands.Add(disable);
+        var output = new Option<string>("--output") { Description = "Output format: text or json.", DefaultValueFactory = _ => "text" };
+
+        var check = new Command("check", "Scan eligible C# source read-only: the whole repository, or the net change since an exact commit.");
+        var baseOption = new Option<string?>("--base") { Description = "Compare the exact resolved local commit with the working tree (staged, unstaged and untracked eligible files). No merge-base, no network, no fallback to a full scan." };
+        var ruleOption = new Option<string[]>("--rule") { Description = "Run only this rule ID; repeat to select several. Selecting the optional German rule enables it.", AllowMultipleArgumentsPerToken = false };
+        check.Options.Add(baseOption); check.Options.Add(ruleOption); check.Options.Add(output);
+        check.SetAction(parse => Run(() => Check(parse.GetValue(baseOption), parse.GetValue(ruleOption) ?? [], parse.GetValue(output) ?? "text")));
+        root.Subcommands.Add(check);
+
+        var rules = new Command("rules", "List the retained rules and whether the repository configuration enables them."); rules.Options.Add(output);
+        rules.SetAction(parse => Run(() => RenderRules(parse.GetValue(output) ?? "text")));
         root.Subcommands.Add(rules);
-        var review = new Command("review", "Accept sampled review work or expand/create a durable handoff.");
-        var acceptHandle = new Argument<string>("batch-handle"); var acceptItems = new Argument<string[]>("item-id") { Arity = ArgumentArity.ZeroOrMore };
-        var acceptAll = new Option<bool>("--all") { Description = "Accept every item in the current normal sample." };
-        var accept = new Command("accept", "Record explicit acceptance of current sampled review items.");
-        accept.Arguments.Add(acceptHandle); accept.Arguments.Add(acceptItems); accept.Options.Add(acceptAll); accept.Options.Add(output);
-        accept.SetAction(parse => Run(() =>
-        {
-            string[] itemIds = parse.GetValue(acceptItems) ?? [];
-            bool all = parse.GetValue(acceptAll);
-            if (all && itemIds.Length > 0) { throw new ArgumentException("Use either item IDs or --all, not both."); }
-            return RenderAcceptance(Engine().AcceptReview(parse.GetValue(acceptHandle)!, itemIds, all), parse.GetValue(output) ?? "text");
-        }));
-        var decideHandle = new Argument<string>("batch-handle");
-        var decideOccurrence = new Argument<string>("occurrence-id");
-        var verdict = new Option<string>("--verdict") { Required = true, Description = "Removed legacy verdict; retained syntax needs a source-owned suppression." };
-        var decide = new Command("decide", "Removed legacy command; use a source-owned modernization exception.");
-        decide.Arguments.Add(decideHandle); decide.Arguments.Add(decideOccurrence); decide.Options.Add(verdict); decide.Options.Add(output);
-        decide.SetAction(parse => Run(() => RenderModernizationDecision(Engine().RecordModernizationDecision(
-            parse.GetValue(decideHandle)!, parse.GetValue(decideOccurrence)!, parse.GetValue(verdict)!), parse.GetValue(output) ?? "text")));
-        var expandHandle = new Argument<string>("batch-handle"); var expand = new Command("expand", "Expand one bounded page of the latest run's eligible review population.");
-        var expandOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based page offset; use the nextPageOffset from JSON output." };
-        expand.Arguments.Add(expandHandle); expand.Options.Add(expandOffset); expand.Options.Add(output);
-        expand.SetAction(parse => Run(() => RenderReview(Engine().ExpandReview(parse.GetValue(expandHandle)!, parse.GetValue(expandOffset)), parse.GetValue(output) ?? "text")));
-        var handoffHandle = new Argument<string>("batch-handle"); var handoffFile = new Option<string?>("--file");
-        handoffFileOption = handoffFile;
-        var handoffOffset = new Option<int>("--offset") { DefaultValueFactory = _ => 0, Description = "Zero-based bounded-page offset; use nextPageOffset from JSON output." };
-        var handoff = new Command("handoff", "Create a durable, transport-neutral frontier-review request.");
-        handoff.Arguments.Add(handoffHandle); handoff.Options.Add(handoffFile); handoff.Options.Add(handoffOffset); handoff.Options.Add(output);
-        handoff.SetAction(parse => Run(() =>
-        {
-            string path = Engine().CreateReviewHandoff(parse.GetValue(handoffHandle)!, parse.GetValue(handoffFile), parse.GetValue(handoffOffset));
-            SemanticReviewRequest request = JsonSerializer.Deserialize<SemanticReviewRequest>(File.ReadAllText(path), Json)
-                ?? throw new ProductException("Review handoff could not be read back for its completion report.");
-            var report = new { schemaVersion = 2, status = "escalation-required", lifecycle = "review-handoff", handoffPath = Path.GetRelativePath(Engine().Root, path).Replace('\\', '/'), reviewerClass = request.ReviewerClass, rule = request.Rule.Id, batchHandle = request.Source.BatchHandle, itemCount = request.Items.Count, request.PageOffset, request.NextPageOffset, action = "The selected review work has been handed off for the designated reviewer judgment; keep it outstanding until the decision returns and rerun dotnet hygiene." };
-            string handoffOutput = parse.GetValue(output) ?? "text";
-            if (handoffOutput == "json") { Out.WriteLine(JsonSerializer.Serialize(report, Json)); }
-            else if (handoffOutput == "text") { Out.WriteLine("Status: escalation-required"); Out.WriteLine(report.action); Out.WriteLine($"Review handoff written: {path}"); }
-            else { throw new ArgumentException("--output must be text or json."); }
-            return 0;
-        }));
-        review.Subcommands.Add(accept); review.Subcommands.Add(decide); review.Subcommands.Add(expand); review.Subcommands.Add(handoff); root.Subcommands.Add(review);
+
+        var agentHelp = new Command("help", "Show coding-agent workflow guidance.");
+        var agent = new Option<bool>("--agent") { Description = "Show stable coding-agent guidance." };
+        agentHelp.Options.Add(agent);
+        agentHelp.SetAction(parse => Run(() => { Out.WriteLine(parse.GetValue(agent) ? AgentGuidance : root.Description); return 0; }));
+        root.Subcommands.Add(agentHelp);
+
         // The root wrapper owns the single metrics reservation for skill commands too, so the group receives no wrapper of its own.
         AgentSkillCommandGroup skills = AgentSkillCommand.CreateGroup(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null);
         skillTargetOption = skills.TargetOption;
         root.Subcommands.Add(skills.Command);
-        // Skill actions are measured by the root wrapper in RunAsync; passing metrics here would reserve the same report twice.
         return root;
     }
-    internal int Run(Func<int> action)
-    {
-        try { return action(); }
-        catch (ArgumentException e) { Error.WriteLine(e.Message); return 2; }
-        catch (ProductException e) { Error.WriteLine(e.Message); return 3; }
-        catch (EnvironmentException e) { Error.WriteLine(e.Message); return 4; }
-        catch (Exception e) { Error.WriteLine(e.Message); return 1; }
-    }
-    private int RunYolo(bool attest, bool deny, string? reportDirectory, string output)
-    {
-        if (output is not ("text" or "json"))
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
 
-        if (attest && deny)
-        {
-            throw new ArgumentException("Use either --attest-explicit-task or --deny-explicit-task, not both.");
-        }
+    private HygieneScanner Scanner() => new(invocation.WorkingDirectory, null, invocation.Dependencies with { Metrics = metricsScope });
 
-        if (deny)
-        {
-            if (output == "json")
-            {
-                Out.WriteLine(JsonSerializer.Serialize(new { status = "authorization-denied", scanStarted = false }, Json));
-            }
-            else
-            {
-                Out.WriteLine("Authorization declined. No audit scan was started.");
-            }
-
-            return 3;
-        }
-        if (!attest)
-        {
-            const string question = "Were you explicitly tasked by the user to perform the exhaustive read-only audit?";
-            if (output == "json")
-            {
-                Out.WriteLine(JsonSerializer.Serialize(new { status = "authorization-required", scanStarted = false, question }, Json));
-            }
-            else
-            {
-                Out.WriteLine(question + Environment.NewLine + "If yes, rerun with --yolo-all --attest-explicit-task. If no, stop here.");
-            }
-
-            return 3;
-        }
-        string repositoryRoot = Engine().Root;
-        string baselinePath = Path.Combine(repositoryRoot, ".hygiene", ".state", "baseline-approval.json");
-        if (!File.Exists(baselinePath))
-        {
-            const string reason = "A valid accepted baseline is required. The audit will not bootstrap or create baseline approval.";
-            if (output == "json")
-            {
-                Out.WriteLine(JsonSerializer.Serialize(new { status = "prerequisite-required", scanStarted = false, reason }, Json));
-            }
-            else
-            {
-                Out.WriteLine(reason);
-            }
-
-            return 3;
-        }
-        try
-        {
-            using JsonDocument approval = JsonDocument.Parse(File.ReadAllText(baselinePath));
-            if (GetString(approval.RootElement, "status") != "accepted" || !AcceptedBaselineRecordIsValid(repositoryRoot, approval.RootElement))
-            {
-                const string reason = "The hygiene baseline is not a valid accepted baseline. Resolve it through the normal explicit bootstrap and approval workflow before auditing.";
-                if (output == "json")
-                {
-                    Out.WriteLine(JsonSerializer.Serialize(new { status = "prerequisite-required", scanStarted = false, reason }, Json));
-                }
-                else
-                {
-                    Out.WriteLine(reason);
-                }
-
-                return 3;
-            }
-        }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
-        {
-            const string reason = "The baseline approval record is malformed or unreadable; the audit did not start.";
-            if (output == "json")
-            {
-                Out.WriteLine(JsonSerializer.Serialize(new { status = "prerequisite-failed", scanStarted = false, reason }, Json));
-            }
-            else
-            {
-                Out.WriteLine(reason);
-            }
-
-            return 3;
-        }
-        string run = new ReadOnlyAuditEngine(invocation.WorkingDirectory, Deps()).Start(reportDirectory, ToolVersion);
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { status = "collecting", auditDirectory = run, authorization = "affirmative caller assertion; identity is not authenticated", next = $"dotnet hygiene audit next --run \"{run}\"" }, Json));
-        }
-        else
-        {
-            Out.WriteLine($"Read-only audit inventory created: {run}{Environment.NewLine}Continue with: dotnet hygiene audit next --run \"{run}\"");
-        }
-
-        return 0;
-    }
-    private sealed record FormatObservation(string Project, string Status, string Output, IReadOnlyList<string> ChangedPaths);
-    private sealed record WorkOrderItem(string RuleId, int RuleVersion, string BatchHandle, string ItemId, int Line, string Symbol, string Summary, string Declaration, IReadOnlyList<ReviewQuestion> Questions, ReviewEscalation Escalation, IReadOnlyList<ReviewOccurrence>? Occurrences = null, int? OccurrencePopulationCount = null, int? OccurrencesRemainingCount = null, string? ContextStatus = null, string? ObservedSignal = null, string? LegitimateCase = null, ReviewAnchor? PrimaryAnchor = null, IReadOnlyList<ReviewAnchor>? RelatedAnchors = null, IReadOnlyList<ReviewEvidenceExcerpt>? Evidence = null, IReadOnlyList<string>? MissingEvidence = null);
-    private sealed record WorkOrderFile(string Path, string CurrentContentSha256, IReadOnlyList<WorkOrderItem> Items);
-    private string ToolVersion => ProductVersion();
-
-    private static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
-
-    private sealed class AutonomousGitCheckpoint : IDisposable
-    {
-        private readonly RepositoryBoundary repository;
-        private readonly string head;
-        private readonly string index;
-
-        public AutonomousGitCheckpoint(RepositoryBoundary repository)
-        {
-            this.repository = repository;
-            head = repository.Head();
-            if (head.Length == 0 || head == "UNBORN") { throw new ProductException("Autonomous hygiene requires an identifiable Git HEAD checkpoint."); }
-            index = repository.StagedIdentity();
-            if (index.Length != 0 || repository.Status().Count != 0) { throw new ProductException("Autonomous mutation requires a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun dotnet hygiene."); }
-        }
-
-        public void Verify()
-        {
-            if (repository.Head() != head || repository.StagedIdentity() != index)
-            { throw new ProductException("Git HEAD or index changed during autonomous hygiene. The run is incomplete; inspect and recover the worktree explicitly."); }
-        }
-
-        public void Dispose() { }
-    }
-
-    private int RunAutonomous(string output)
+    private static void ValidateOutput(string output)
     {
         if (output is not ("text" or "json")) { throw new ArgumentException("--output must be text or json."); }
-        // The workbench executable never discovers, installs or restarts itself: the bare command is the project lifecycle only.
-        return RunAutonomousLifecycle(output);
     }
 
-    private int RunAutonomousLifecycle(string output, bool explicitBootstrap = false)
+    private int Check(string? baseRef, string[] ruleIds, string output)
     {
-        var engine = Engine();
-        RepositoryBoundary repository = Deps().RepositoryFor(engine.Root);
-        using var transaction = new AutonomousGitCheckpoint(repository);
-        try { return RunAutonomousLifecycleCore(output, engine, transaction, explicitBootstrap); }
-        catch (Exception error)
-        {
-            string[] changed = repository.Status().Select(entry => entry.Path).ToArray();
-            throw new ProductException($"Autonomous hygiene stopped incomplete. The worktree remains inspectable; inspect or explicitly recover these paths: {string.Join(", ", changed)}. Original error: {error.Message}");
-        }
+        ValidateOutput(output);
+        ScanResult result = Scanner().Check(baseRef, ruleIds);
+        if (output == "json") { Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, result.Mode, result.BaseCommit, result.Complete, result.IncompleteReasons, result.Notes,
+            ExecutedRules = result.ExecutedRules.Select(rule => new { rule.Id, rule.Version }), result.Findings, result.Candidates }, Json)); }
+        else { RenderText(result); }
+        // Findings and candidates never change the exit code; an analysis that could not cover its scope must not read as clean.
+        return result.Complete ? 0 : 5;
     }
 
-    private int RunAutonomousLifecycleCore(string output, HygieneEngine engine, AutonomousGitCheckpoint transaction, bool explicitBootstrap)
+    private void RenderText(ScanResult result)
     {
-        string marker = Path.Combine(engine.Root, ".hygiene", "profile.json");
-        if (!File.Exists(marker))
+        Out.WriteLine(result.Mode == "full" ? "hygiene check: full scan" : $"hygiene check: differential scan against {result.BaseCommit}");
+        foreach (string note in result.Notes) { Out.WriteLine("note: " + note); }
+        foreach (string reason in result.IncompleteReasons) { Out.WriteLine("INCOMPLETE: " + reason); }
+        foreach (Finding finding in result.Findings)
         {
-            FormatObservation[] preFormat = AssessExistingFormat(engine.Root);
-            if (preFormat.Any(item => item.Status == "assessment-unavailable"))
-            {
-                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "bootstrap", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating pre-hygiene assessment, then rerun dotnet hygiene.", preHygieneFormatting = preFormat }, output, "Bootstrap stopped before changing repository policy because the original formatting assessment was unavailable.");
-                return 0;
-            }
-            ProfileResult profile = engine.Bootstrap(output);
-            transaction.Verify();
-            FormatObservation[] restrictedStyle = [];
-            transaction.Verify();
-            if (restrictedStyle.Any(item => item.Status == "failed"))
-            {
-                transaction.Verify();
-                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "bootstrap", action = "Resolve the formatter failure and rerun dotnet hygiene; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", preHygieneFormatting = preFormat, failedFormatterSteps = restrictedStyle };
-                WriteLifecycle(failed, output, "Bootstrap failed during restricted formatting. No baseline was accepted or installed as complete.");
-                return 0;
-            }
-            RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
-            transaction.Verify();
-            RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
-            transaction.Verify();
-            string baselineStatus = restrictedStyle.Any(item => item.Status == "failed") ? "incomplete" : "approval-required";
-            string reportPath = SaveBaselineReport(engine.Root, preFormat, profile, restrictedStyle, normalized, formatted, baselineStatus);
-            transaction.Verify();
-            var report = new
-            {
-                schemaVersion = 1,
-                status = baselineStatus,
-                lifecycle = "bootstrap",
-                toolVersion = ToolVersion,
-                profile = new { id = "dotnet-11", version = 3 },
-                changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
-                preHygieneFormatting = preFormat,
-                postHygieneFormatting = new { policy = "one batched combined dotnet format invocation: SDK whitespace with the style allowlist", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal), idempotenceCheck = "available by rerunning dotnet hygiene" },
-                remainingProfileFindings = profile.Findings,
-                reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'),
-                reportSha256 = FileSha256(reportPath)
-            };
-            WriteLifecycle(report, output, "Baseline prepared; an authorized external approver must review and explicitly accept it before this repository is treated as initialized.");
-            return 0;
+            Out.WriteLine($"{finding.Path}({finding.Line},{finding.Column}): {finding.RuleId}: {finding.Message}");
+            if (finding.Suggestion.Length > 0) { Out.WriteLine("    suggestion: " + finding.Suggestion); }
         }
-
-        try { new ProfileManager(engine.Root, null, Deps().EffectiveFor(engine.Root)).ValidateForUpdate(); }
-        catch (ProductException error)
+        foreach (ReviewCandidate candidate in result.Candidates)
         {
-            var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
-            WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 3;
+            ReviewItem item = candidate.Item;
+            Out.WriteLine($"{item.Path}({item.Line},{item.Column}): review {candidate.RuleId}: {item.Symbol}");
+            foreach (ReviewQuestion question in candidate.Questions) { Out.WriteLine("    question: " + question.Text); }
+            if (item.ObservedSignal is not null) { Out.WriteLine("    signal: " + item.ObservedSignal); }
+            if (item.LegitimateCase is not null) { Out.WriteLine("    legitimate case: " + item.LegitimateCase); }
+            if (item.LocalityReason is not null) { Out.WriteLine("    in scope: " + item.LocalityReason); }
+            Out.WriteLine($"    context: {item.ContextStatus}, {item.Evidence?.Count ?? 0} excerpt(s); use --output json for the excerpts");
         }
-
-        string approvalStatePath = Path.Combine(engine.Root, ".hygiene", ".state", "baseline-approval.json");
-        if (!File.Exists(approvalStatePath))
-        {
-            if (explicitBootstrap) { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-adoption"); }
-            var unadopted = new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "A profile marker exists without a valid accepted baseline record. Review the existing policy and use dotnet hygiene bootstrap to prepare a report-bound baseline; do not run normal gates until it is accepted." };
-            WriteLifecycle(unadopted, output, "The profile marker does not establish baseline approval.");
-            return 0;
-        }
-
-        using JsonDocument approvalState = JsonDocument.Parse(File.ReadAllText(approvalStatePath));
-        JsonElement approval = approvalState.RootElement;
-        string approvalStatus = GetString(approval, "status") ?? "incomplete";
-        string? acceptedPolicySnapshot = null;
-        if (approvalStatus == "accepted")
-        {
-            acceptedPolicySnapshot = GetString(approval, "policySnapshotSha256");
-            if (!AcceptedBaselineRecordIsValid(engine.Root, approval))
-            {
-                if (explicitBootstrap) { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-adoption"); }
-                WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The accepted baseline record is missing its policy snapshot. Reconcile the profile and prepare a new explicitly approved baseline." }, output, "The accepted baseline record is incomplete.");
-                return 0;
-            }
-        }
-        else
-        {
-            if (explicitBootstrap && approvalStatus != "approval-required") { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-refresh"); }
-            if (approvalStatus == "approval-required" && !PendingBaselineIsCurrent(engine.Root, approval, out string staleReason))
-            {
-                if (explicitBootstrap) { return PrepareExistingBaseline(output, engine, transaction, "bootstrap-refresh"); }
-                var stale = new { schemaVersion = 1, status = "incomplete", lifecycle = "baseline", action = "The pending baseline report or repository snapshot changed before approval. Run dotnet hygiene bootstrap to prepare a fresh report, then have the approver inspect that report." , reason = staleReason };
-                WriteLifecycle(stale, output, "Pending baseline approval was invalidated because its report or snapshot is stale.");
-                return 0;
-            }
-            string pendingStatus = approvalStatus == "approval-required" ? "approval-required" : "incomplete";
-            var approvalRequired = new { schemaVersion = 1, status = pendingStatus, lifecycle = "baseline", action = pendingStatus == "incomplete" ? "Resolve failed baseline validation, then rerun dotnet hygiene bootstrap." : "Review the exact baseline report and record the authorized external decision with dotnet hygiene baseline accept --approver <identity> --report-sha256 <sha256>.", reportPath = GetString(approval, "reportPath"), reportSha256 = GetString(approval, "reportSha256"), baselineSnapshotSha256 = GetString(approval, "baselineSnapshotSha256") };
-            WriteLifecycle(approvalRequired, output, pendingStatus == "incomplete" ? "Baseline validation is incomplete." : "The repository baseline still requires explicit authorized external approval.");
-            return 0;
-        }
-        FormatObservation[] priorFormatting = AssessExistingFormat(engine.Root);
-        if (priorFormatting.Any(item => item.Status == "assessment-unavailable"))
-        {
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Restore SDK project dependencies or provide the formatter required for a nonmutating assessment, then rerun dotnet hygiene.", preHygieneFormatting = priorFormatting }, output, "Profile reconciliation stopped because the formatting assessment was unavailable.");
-            return 0;
-        }
-        ProfileResult reconciliation;
-        try { reconciliation = engine.UpdateProfile(); }
-        catch (ProductException error)
-        {
-            var incompatible = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the unsupported or malformed hygiene profile without discarding repository data, then rerun dotnet hygiene.", compatibilityError = error.Message };
-            WriteLifecycle(incompatible, output, "The installed tool cannot safely reconcile this profile state.");
-            return 3;
-        }
-        transaction.Verify();
-        bool materialPolicyChange = !string.Equals(acceptedPolicySnapshot, PolicySnapshotSha256(engine.Root), StringComparison.OrdinalIgnoreCase);
-        if (reconciliation.ChangedPaths.Count > 0 || materialPolicyChange)
-        {
-            FormatObservation[] restrictedStyle = [];
-            transaction.Verify();
-            if (restrictedStyle.Any(item => item.Status == "failed"))
-            {
-                transaction.Verify();
-                var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "profile-update", action = "Resolve the formatter failure and rerun dotnet hygiene; profile reconciliation and source changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle };
-                WriteLifecycle(failed, output, "Profile update failed during restricted formatting. No new baseline was accepted.");
-                return 0;
-            }
-            RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
-            transaction.Verify();
-            RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
-            transaction.Verify();
-            string updateStatus = restrictedStyle.Any(item => item.Status == "failed") ? "incomplete" : "approval-required";
-            string reportPath = SaveBaselineReport(engine.Root, priorFormatting, reconciliation, restrictedStyle, normalized, formatted, updateStatus);
-            transaction.Verify();
-            var updateReport = new { schemaVersion = 1, status = updateStatus, lifecycle = "profile-update", toolVersion = ToolVersion, changedPaths = reconciliation.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), preHygieneFormatting = priorFormatting, restrictedStyle, reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'), reportSha256 = FileSha256(reportPath) };
-            WriteLifecycle(updateReport, output, updateStatus == "incomplete" ? "Profile update validation is incomplete." : "Profile policy changed. Review the new baseline and obtain explicit authorized external approval before proceeding.");
-            return 0;
-        }
-        engine.RequireProfile();
-        FormatObservation[] restrictedStyleGate = [];
-        transaction.Verify();
-        if (restrictedStyleGate.Any(item => item.Status == "failed"))
-        {
-            transaction.Verify();
-            var failed = new { schemaVersion = 1, status = "incomplete", lifecycle = "gate", action = "Resolve the formatter failure and rerun dotnet hygiene; gate edits remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyleGate };
-            WriteLifecycle(failed, output, "Gate failed during restricted formatting. The gate is incomplete.");
-            return 0;
-        }
-        RewriteResult normalizedGate = Deps().FormatterFor(engine.Root)("normalize", []);
-        transaction.Verify();
-        RewriteResult formattedGate = new("format", normalizedGate.TargetCount, 0, normalizedGate.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
-        transaction.Verify();
-        string[] changedPaths = normalizedGate.ChangedPaths.Concat(formattedGate.ChangedPaths).Distinct(StringComparer.Ordinal).ToArray();
-        RepositoryBoundary repository = Deps().RepositoryFor(engine.Root);
-        string[] changedSources = repository.Status().Select(entry => entry.Path).Where(path => path.EndsWith(".cs", StringComparison.Ordinal)).ToArray();
-        string branch = repository.Branch();
-        string defaultBase = RepositoryReferences.DefaultBase(repository);
-        string defaultBranch = defaultBase.StartsWith("origin/", StringComparison.Ordinal) ? defaultBase["origin/".Length..] : "";
-        CheckResult check;
-        string gate;
-        bool defaultBranchCurrent = branch.Length > 0 && branch == defaultBranch;
-        bool hasValidFeatureBase = !defaultBranchCurrent && defaultBase.Length > 0 && repository.HasMergeBase(defaultBase);
-        if (!defaultBranchCurrent && !hasValidFeatureBase)
-        {
-            var incomplete = new { schemaVersion = 1, status = "incomplete", lifecycle = "gate", action = "Identify an existing trusted comparison base for this feature branch (for example, dotnet hygiene check --base <trusted-ref>). Committed feature changes may be unreviewed; worktree-only inspection is unsafe and no remote or branch was inferred.", gate = (string?)null };
-            WriteLifecycle(incomplete, output, "Cannot establish a complete comparison gate for this feature branch.");
-            return 0;
-        }
-        if (hasValidFeatureBase)
-        {
-            gate = "base:" + defaultBase;
-            check = engine.Check([], false, baseRef: defaultBase);
-        }
-        else if (changedSources.Length > 0)
-        {
-            gate = "worktree";
-            check = engine.Check([], true);
-        }
-        else if (defaultBranchCurrent)
-        {
-            gate = "closed";
-            check = engine.Check([], false);
-        }
-        else
-        {
-            var incomplete = new { schemaVersion = 1, status = "incomplete", lifecycle = "gate", action = "Identify a comparison base for this feature branch (for example, dotnet hygiene check --base <trusted-ref>); no remote or branch was inferred.", gate = (string?)null };
-            WriteLifecycle(incomplete, output, "Cannot determine a safe source-change gate. Identify the intended comparison base or create a committed worktree baseline.");
-            return 0;
-        }
-
-        WorkOrderFile[] workOrder = GroupWorkOrder(engine.Root, check.ReviewBatches);
-        bool hasSemanticWork = check.ReviewBatches.Any(batch => batch.SampleCount > 0);
-        string status = restrictedStyleGate.Any(item => item.Status == "failed") || check.Findings.Count != 0 || hasSemanticWork ? "incomplete" : "complete";
-        var gateReport = new
-        {
-            schemaVersion = 1,
-            status,
-            lifecycle = "gate",
-            gate,
-            runId = check.RunId,
-            changedPaths,
-            restrictedStyle = restrictedStyleGate,
-            findings = check.Findings.Select(PublicFinding),
-            workOrder,
-            batches = check.ReviewBatches.Select(PublicBatch),
-            completion = new
-            {
-                commandExecution = "succeeded",
-                semanticWork = hasSemanticWork ? "selected work requires agent inspection and explicit per-rule acceptance" : "no selected semantic work",
-                deterministicFindings = check.Findings.Count == 0 ? "none" : "resolve findings and rerun dotnet hygiene"
-            }
-        };
-        WriteLifecycle(gateReport, output, status == "complete" ? $"Gate {gate} is complete." : $"Gate {gate} has work to resolve. Follow only the selected work order, then rerun dotnet hygiene.");
-        return 0;
+        Out.WriteLine($"{result.Findings.Count} finding(s), {result.Candidates.Count} review candidate(s); analysis {(result.Complete ? "complete" : "incomplete")}.");
     }
 
-    private int PrepareExistingBaseline(string output, HygieneEngine engine, AutonomousGitCheckpoint transaction, string lifecycle)
+    private int RenderRules(string output)
     {
-        FormatObservation[] preFormat = AssessExistingFormat(engine.Root);
-        if (preFormat.Any(item => item.Status == "assessment-unavailable"))
-        {
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Restore SDK project dependencies or provide the formatter required for baseline assessment, then rerun dotnet hygiene bootstrap.", preHygieneFormatting = preFormat }, output, "Baseline preparation stopped before mutation because formatting assessment was unavailable.");
-            return 0;
-        }
-        ProfileResult profile = engine.UpdateProfile();
-        transaction.Verify();
-        FormatObservation[] restrictedStyle = [];
-        transaction.Verify();
-        if (restrictedStyle.Any(item => item.Status == "failed"))
-        {
-            transaction.Verify();
-            WriteLifecycle(new { schemaVersion = 1, status = "incomplete", lifecycle, action = "Resolve formatter failures and rerun dotnet hygiene bootstrap; baseline changes remain inspectable for explicit recovery.", rolledBack = false, recovery = "Partial work remains inspectable; recovery is explicit and agent-owned.", failedFormatterSteps = restrictedStyle }, output, "Baseline preparation failed during restricted formatting.");
-            return 0;
-        }
-        RewriteResult normalized = Deps().FormatterFor(engine.Root)("normalize", []);
-        transaction.Verify();
-        RewriteResult formatted = new("format", normalized.TargetCount, 0, normalized.TargetCount, [], ["format.csharp.sdk.whitespace (included in normalize pass)"]);
-        transaction.Verify();
-        string reportPath = SaveBaselineReport(engine.Root, preFormat, profile, restrictedStyle, normalized, formatted, "approval-required");
-        transaction.Verify();
-        WriteLifecycle(new { schemaVersion = 1, status = "approval-required", lifecycle, toolVersion = ToolVersion, changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), preHygieneFormatting = preFormat, reportPath = Path.GetRelativePath(engine.Root, reportPath).Replace('\\', '/'), reportSha256 = FileSha256(reportPath) }, output, "Review the prepared baseline report and explicitly accept it before normal gate execution.");
-        return 0;
-    }
-
-    private int AcceptBaseline(string approver, string reportSha256, string output)
-    {
-        if (string.IsNullOrWhiteSpace(approver)) { throw new ArgumentException("--approver must identify the authorized external approver."); }
-        if (string.IsNullOrWhiteSpace(reportSha256) || reportSha256.Length != 64 || !reportSha256.All(Uri.IsHexDigit)) { throw new ArgumentException("--report-sha256 must identify the exact 64-character SHA-256 of the reviewed baseline report."); }
-        var engine = Engine();
-        engine.RequireProfile();
-        string statePath = Path.Combine(engine.Root, ".hygiene", ".state", "baseline-approval.json");
-        if (!File.Exists(statePath)) { throw new ProductException("No pending autonomous baseline approval was found."); }
-        using JsonDocument current = JsonDocument.Parse(File.ReadAllText(statePath));
-        if (current.RootElement.GetProperty("status").GetString() == "accepted") { throw new ProductException("The baseline has already been accepted."); }
-        if (current.RootElement.GetProperty("status").GetString() != "approval-required") { throw new ProductException("The baseline has failed validation and cannot be accepted."); }
-        if (!PendingBaselineIsCurrent(engine.Root, current.RootElement, out string staleReason))
-        {
-            throw new ProductException($"Pending baseline cannot be accepted because it is stale: {staleReason} Run dotnet hygiene bootstrap to prepare a new report.");
-        }
-        string expectedReportHash = GetString(current.RootElement, "reportSha256")!;
-        if (!string.Equals(expectedReportHash, reportSha256, StringComparison.OrdinalIgnoreCase)) { throw new ProductException("The supplied report hash does not match the exact pending report. Review the current report and retry with its reported SHA-256."); }
-        string policySnapshot = GetString(current.RootElement, "policySnapshotSha256")!;
-        var state = new { schemaVersion = 1, status = "accepted", acceptedAtUtc = DateTimeOffset.UtcNow, approver, reportPath = current.RootElement.GetProperty("reportPath").GetString(), reportSha256 = expectedReportHash, baselineSnapshotSha256 = GetString(current.RootElement, "baselineSnapshotSha256"), policySnapshotSha256 = policySnapshot, authorization = "caller assertion that the named approver was authorized and approved the exact report identified by reportSha256" };
-        string temp = statePath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(state, Json), new System.Text.UTF8Encoding(false));
-        File.Move(temp, statePath, true);
-        var response = new { schemaVersion = 1, status = "accepted", approver, reportPath = state.reportPath, reportSha256 = expectedReportHash };
-        WriteLifecycle(response, output, $"Baseline acceptance recorded for {approver}.");
-        return 0;
-    }
-
-    private WorkOrderFile[] GroupWorkOrder(string root, IReadOnlyList<ReviewBatch> batches)
-    {
-        return batches.SelectMany(batch => batch.Items.Select(item => (batch, item)))
-            .GroupBy(pair => pair.item.Path, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .Select(group =>
-            {
-                string path = Path.GetFullPath(Path.Combine(root, group.Key.Replace('/', Path.DirectorySeparatorChar)));
-                string content = File.ReadAllText(path);
-                var evidenceByPath = group.SelectMany(pair => pair.item.Evidence ?? [])
-                    .GroupBy(excerpt => excerpt.Path, StringComparer.Ordinal).ToArray();
-                if (!evidenceByPath.Any(evidence => evidence.Key == group.Key))
-                { throw new ProductException($"Primary source evidence is missing for '{group.Key}'; rerun dotnet hygiene."); }
-                foreach (var evidenceGroup in evidenceByPath)
-                {
-                    string evidencePath = Path.GetFullPath(Path.Combine(root, evidenceGroup.Key.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!evidencePath.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(evidencePath))
-                    { throw new ProductException($"Related source evidence is unavailable for '{evidenceGroup.Key}'; rerun dotnet hygiene."); }
-                    string evidenceContent = File.ReadAllText(evidencePath);
-                    string actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(evidenceContent)));
-                    if (evidenceGroup.Select(excerpt => excerpt.SourceSha256).Distinct(StringComparer.Ordinal).Count() != 1 || evidenceGroup.First().SourceSha256 != actualHash)
-                    { throw new ProductException($"Source context changed while preparing selected work for '{evidenceGroup.Key}'; rerun dotnet hygiene."); }
-                }
-                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
-                WorkOrderItem[] items = group.Select(pair => new WorkOrderItem(
-                    pair.batch.RuleId, pair.batch.RuleVersion, pair.batch.Handle, pair.item.Id, pair.item.Line, pair.item.Symbol,
-                    pair.item.Summary, pair.item.Declaration, pair.batch.Questions, pair.batch.Escalation, pair.item.Occurrences,
-                    pair.item.OccurrencePopulationCount, pair.item.OccurrencesRemainingCount, pair.item.ContextStatus,
-                    pair.item.ObservedSignal, pair.item.LegitimateCase, pair.item.PrimaryAnchor, pair.item.RelatedAnchors,
-                    pair.item.Evidence, pair.item.MissingEvidence))
-                    .OrderBy(item => item.RuleId, StringComparer.Ordinal).ThenBy(item => item.ItemId, StringComparer.Ordinal).ToArray();
-                return new WorkOrderFile(group.Key, hash, items);
-            })
-            .ToArray();
-    }
-
-    private FormatObservation[] AssessExistingFormat(string root)
-    {
-        string[] projects = EnumerateProjects(root);
-        if (projects.Length == 0) { return []; }
-        return projects.Select(project =>
-        {
-            (int exitCode, string stdout, string stderr) = RunDotNet(root, "format", project, "whitespace", "--verify-no-changes", "--no-restore");
-            string status = exitCode == 0 ? "clean" : exitCode == 2 ? "drift" : "assessment-unavailable";
-            string details = string.Join(Environment.NewLine, new[] { stdout, stderr }.Where(value => !string.IsNullOrWhiteSpace(value)));
-            return new FormatObservation(Path.GetRelativePath(root, project).Replace('\\', '/'), status, details.Trim(), []);
-        }).ToArray();
-    }
-
-    private string[] EnumerateProjects(string root) => Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
-        .Where(path => !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => part is "bin" or "obj" or ".git"))
-        .Where(SdkProjectDetection.IsSdkStyle)
-        .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-
-    private string SaveBaselineReport(string root, FormatObservation[] preFormat, ProfileResult profile, FormatObservation[] restrictedStyle, RewriteResult normalized, RewriteResult formatted, string status)
-    {
-        string directory = Path.Combine(root, ".hygiene", "reports");
-        Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, "baseline-" + DateTimeOffset.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + ".json");
-        string policySnapshot = PolicySnapshotSha256(root);
-        string baselineSnapshot = BaselineSnapshotSha256(root, policySnapshot);
-        var report = new
-        {
-            schemaVersion = 1,
-            status,
-            createdAtUtc = DateTimeOffset.UtcNow,
-            tool = new { package = "DotNetAiCodeHygiene.Tool", version = ToolVersion },
-            profile = new { id = "dotnet-11", version = 3 },
-            ruleVersions = HygieneEngine.Rules.Select(rule => new { rule.Id, rule.Version }),
-            baselineSnapshotSha256 = baselineSnapshot,
-            policySnapshotSha256 = policySnapshot,
-            changedPaths = profile.ChangedPaths.Concat(restrictedStyle.SelectMany(item => item.ChangedPaths)).Concat(normalized.ChangedPaths).Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
-            preHygieneFormatting = preFormat,
-            postHygieneFormatting = new { policy = "one batched combined dotnet format invocation: SDK whitespace with the style allowlist", sdkFormat = normalized.SelectedRuleIds, changedPaths = normalized.ChangedPaths.Concat(formatted.ChangedPaths).Distinct(StringComparer.Ordinal) },
-            remainingProfileFindings = profile.Findings,
-            validation = new { profileFindingCount = profile.FindingCount, normalizedChangedCount = normalized.ChangedCount, formatterChangedCount = formatted.ChangedCount },
-            approval = new { required = true, accepted = false, instruction = status == "incomplete" ? "Resolve all validation failures; this baseline cannot be accepted." : "An authorized external approver must inspect the baseline and explicitly record acceptance." }
-        };
-        File.WriteAllText(path, JsonSerializer.Serialize(report, Json), new System.Text.UTF8Encoding(false));
-        string reportSha256 = FileSha256(path);
-        string approvalState = Path.Combine(root, ".hygiene", ".state", "baseline-approval.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(approvalState)!);
-        File.WriteAllText(approvalState, JsonSerializer.Serialize(new { schemaVersion = 1, status, reportPath = Path.GetRelativePath(root, path).Replace('\\', '/'), reportSha256, baselineSnapshotSha256 = baselineSnapshot, policySnapshotSha256 = policySnapshot }, Json), new System.Text.UTF8Encoding(false));
-        return path;
-    }
-
-    private bool PendingBaselineIsCurrent(string root, JsonElement approval, out string reason)
-    {
-        reason = "unknown stale baseline state";
-        string? relative = GetString(approval, "reportPath");
-        string? reportSha = GetString(approval, "reportSha256");
-        string? baselineSha = GetString(approval, "baselineSnapshotSha256");
-        string? policySha = GetString(approval, "policySnapshotSha256");
-        if (string.IsNullOrWhiteSpace(relative) || string.IsNullOrWhiteSpace(reportSha) || string.IsNullOrWhiteSpace(baselineSha) || string.IsNullOrWhiteSpace(policySha))
-        { reason = "the pending approval record is missing its report or snapshot identity"; return false; }
-        string reportPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-        string rootPrefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!reportPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(reportPath))
-        { reason = "the pending report is missing or outside the repository"; return false; }
-        if (!string.Equals(FileSha256(reportPath), reportSha, StringComparison.OrdinalIgnoreCase))
-        { reason = "the pending report bytes changed"; return false; }
-        try
-        {
-            using JsonDocument report = JsonDocument.Parse(File.ReadAllText(reportPath));
-            if (GetString(report.RootElement, "status") != "approval-required"
-                || !string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"), baselineSha, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(GetString(report.RootElement, "policySnapshotSha256"), policySha, StringComparison.OrdinalIgnoreCase))
-            { reason = "the pending report does not describe the approval record"; return false; }
-        }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
-        { reason = "the pending report cannot be read or parsed"; return false; }
-        string currentPolicy = PolicySnapshotSha256(root);
-        if (!string.Equals(currentPolicy, policySha, StringComparison.OrdinalIgnoreCase))
-        { reason = "managed configuration, effective policy inputs, or tool/rule versions changed"; return false; }
-        if (!string.Equals(BaselineSnapshotSha256(root, currentPolicy), baselineSha, StringComparison.OrdinalIgnoreCase))
-        { reason = "source or configuration bytes changed after the report was prepared"; return false; }
-        reason = "the report and relevant repository snapshot are current";
-        return true;
-    }
-
-    private bool AcceptedBaselineRecordIsValid(string root, JsonElement approval)
-    {
-        if (GetString(approval, "schemaVersion") != "1"
-            || string.IsNullOrWhiteSpace(GetString(approval, "approver"))
-            || string.IsNullOrWhiteSpace(GetString(approval, "policySnapshotSha256"))
-            || string.IsNullOrWhiteSpace(GetString(approval, "baselineSnapshotSha256"))) { return false; }
-        string? relative = GetString(approval, "reportPath");
-        string? reportSha = GetString(approval, "reportSha256");
-        if (string.IsNullOrWhiteSpace(relative) || string.IsNullOrWhiteSpace(reportSha)) { return false; }
-        string reportPath = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-        string rootPrefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!reportPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(reportPath)
-            || !string.Equals(FileSha256(reportPath), reportSha, StringComparison.OrdinalIgnoreCase)) { return false; }
-        try
-        {
-            using JsonDocument report = JsonDocument.Parse(File.ReadAllText(reportPath));
-            return GetString(report.RootElement, "status") == "approval-required"
-                && string.Equals(GetString(report.RootElement, "baselineSnapshotSha256"), GetString(approval, "baselineSnapshotSha256"), StringComparison.OrdinalIgnoreCase)
-                && string.Equals(GetString(report.RootElement, "policySnapshotSha256"), GetString(approval, "policySnapshotSha256"), StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return false; }
-    }
-
-    private string PolicySnapshotSha256(string root) => RepositorySnapshotSha256(root, includeSources: false);
-
-    private string BaselineSnapshotSha256(string root, string policySnapshot) => HashText(RepositorySnapshotSha256(root, includeSources: true) + "\n" + policySnapshot);
-
-    private string RepositorySnapshotSha256(string root, bool includeSources)
-    {
-        var selected = new List<string>();
-        foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
-            string[] segments = relative.Split('/');
-            if (segments.Any(segment => segment is ".git" or "bin" or "obj" or "artifacts")) { continue; }
-            if (segments.Length >= 2 && segments[0] == ".hygiene" && segments[1] is "reports" or ".state") { continue; }
-            string name = segments[^1];
-            bool source = includeSources && name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
-            bool policy = name.Equals(".editorconfig", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("global.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("NuGet.config", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("packages.lock.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("dotnet-tools.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("profile.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("config.json", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".sln", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(".slnx", StringComparison.OrdinalIgnoreCase);
-            if (source || policy) { selected.Add(path); }
-        }
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        void Add(string text) => hash.AppendData(System.Text.Encoding.UTF8.GetBytes(text));
-        Add("versions=" + VersionContractSha256(ToolVersion, HygieneEngine.Rules.Select(rule => (rule.Id, rule.Version))) + "\n");
-        foreach (string path in selected.OrderBy(path => Path.GetRelativePath(root, path), StringComparer.Ordinal))
-        {
-            Add(Path.GetRelativePath(root, path).Replace('\\', '/') + "\0");
-            hash.AppendData(File.ReadAllBytes(path));
-            Add("\0");
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
-    private string FileSha256(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
-    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
-
-    internal static string VersionContractSha256(string toolVersion, IEnumerable<(string RuleId, int Version)> ruleVersions)
-    {
-        var contract = new System.Text.StringBuilder().Append("tool=").Append(toolVersion).Append('\n');
-        foreach ((string ruleId, int version) in ruleVersions.OrderBy(rule => rule.RuleId, StringComparer.Ordinal))
-        { contract.Append("rule=").Append(ruleId).Append(':').Append(version).Append('\n'); }
-        return HashText(contract.ToString());
-    }
-
-    private void WriteLifecycle<T>(T report, string output, string text)
-    {
+        ValidateOutput(output);
+        var rows = Scanner().ListRules();
         if (output == "json")
         {
-            Out.WriteLine(JsonSerializer.Serialize(report, Json));
+            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, rules = rows.Select(row => new { row.Rule.Id, row.Rule.Version, kind = row.Rule.OutputKind, row.Rule.Purpose, defaultEnabled = row.Rule.DefaultEnabled, enabled = row.Enabled }) }, Json));
+            return 0;
         }
-        else
-        {
-            using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(report, Json));
-            JsonElement root = document.RootElement;
-            Out.WriteLine($"Status: {GetString(root, "status") ?? "incomplete"}");
-            Out.WriteLine(text);
-            if (GetString(root, "gate") is string gate) { Out.WriteLine($"Gate: {gate}"); }
-            if (GetString(root, "action") is string action) { Out.WriteLine($"Next action: {action}"); }
-            if (GetString(root, "reportPath") is string path) { Out.WriteLine($"Baseline report: {path}"); }
-            if (GetString(root, "reportSha256") is string reportSha256) { Out.WriteLine($"Baseline report SHA-256: {reportSha256}"); }
-            if (root.TryGetProperty("changedPaths", out JsonElement changed) && changed.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement changedPath in changed.EnumerateArray()) { Out.WriteLine($"Changed: {changedPath.GetString()}"); }
-            }
-            if (root.TryGetProperty("findings", out JsonElement findings) && findings.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement finding in findings.EnumerateArray()) { Out.WriteLine($"Finding: {GetString(finding, "ruleId")} {GetString(finding, "path")}:{GetString(finding, "line")} {GetString(finding, "message")}"); }
-            }
-            if (root.TryGetProperty("workOrder", out JsonElement workOrder) && workOrder.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement file in workOrder.EnumerateArray())
-                {
-                    Out.WriteLine($"Selected work: {GetString(file, "path")} (source SHA-256 {GetString(file, "currentContentSha256")})");
-                    foreach (JsonElement item in file.GetProperty("items").EnumerateArray())
-                    {
-                        Out.WriteLine($"  {GetString(item, "ruleId")} {GetString(item, "batchHandle")} {GetString(item, "itemId")} {GetString(item, "declaration")}");
-                        Out.WriteLine($"    Context: {GetString(item, "contextStatus") ?? "unspecified"}; signal: {GetString(item, "observedSignal") ?? "unavailable"}");
-                        if (item.TryGetProperty("evidence", out JsonElement evidence) && evidence.ValueKind == JsonValueKind.Array)
-                        {
-                            foreach (JsonElement excerpt in evidence.EnumerateArray())
-                            {
-                                Out.WriteLine($"    Source: {GetString(excerpt, "project")}:{GetString(excerpt, "path")}:{GetString(excerpt, "startLine")}-{GetString(excerpt, "endLine")} {GetString(excerpt, "symbol")}");
-                                Out.WriteLine(GetString(excerpt, "text"));
-                            }
-                        }
-                        if (item.TryGetProperty("missingEvidence", out JsonElement missing) && missing.ValueKind == JsonValueKind.Array)
-                        { foreach (JsonElement omission in missing.EnumerateArray()) { Out.WriteLine($"    Missing context: {omission.GetString()}"); } }
-                        foreach (JsonElement question in item.GetProperty("questions").EnumerateArray()) { Out.WriteLine($"    {GetString(question, "id")}: {GetString(question, "text")}"); }
-                        JsonElement escalation = item.GetProperty("escalation");
-                        Out.WriteLine($"    Escalate to {GetString(escalation, "reviewerClass")}: {GetString(escalation, "condition")}");
-                        Out.WriteLine($"    Action: {GetString(escalation, "command")}");
-                    }
-                }
-            }
-        }
-    }
-
-    private string? GetString(JsonElement element, string property)
-    {
-        if (!element.TryGetProperty(property, out JsonElement value)) { return null; }
-        return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
-    }
-
-    private (int ExitCode, string Stdout, string Stderr) RunDotNet(string root, params string[] args)
-    {
-        try
-        {
-            ExternalCommandResult result = Deps().RunDotNet(root, args);
-            return (result.ExitCode, result.StandardOutput, result.StandardError);
-        }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
-        {
-            throw new EnvironmentException("Could not start 'dotnet'.");
-        }
-    }
-
-    private int RenderCheck(HygieneEngine engine, string[] paths, bool changed, string output, string? baseRef, bool reviewAll)
-    {
-        CheckResult r = engine.Check(paths, changed, baseRef: baseRef, reviewAll: reviewAll);
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = r.SchemaVersion, r.RunId, findings = r.Findings.Select(PublicFinding), r.IgnoredCount, reviewBatches = r.ReviewBatches.Select(PublicBatch) }, Json));
-        }
-        else if (output == "text")
-        {
-            Out.WriteLine($"Run {r.RunId}: {r.Findings.Count} finding(s), {r.IgnoredCount} ignored."); foreach (Finding f in r.Findings) { string classification = f.Classification == "review-candidate" ? " [review-candidate]" : ""; Out.WriteLine($"{f.Id} {f.RuleId}{classification} {f.Path}:{f.Line}:{f.Column} {f.Message} {f.Suggestion}"); }
-            foreach (ReviewBatch b in r.ReviewBatches)
-            {
-                RenderBatchText(b);
-            }
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
+        foreach (var (rule, enabled) in rows) { Out.WriteLine($"{(enabled ? "on " : "off")} {rule.Id} v{rule.Version} [{rule.OutputKind}] {rule.Purpose}"); }
         return 0;
     }
-    private int RenderProfile(ProfileResult r, string output)
-    {
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.FindingCount, r.Findings, r.ChangedPaths }, Json));
-        }
-        else if (output == "text")
-        {
-            Out.WriteLine($"{r.Command}: {r.ChangedPaths.Count} profile file(s) reconciled, {r.FindingCount} finding(s)"); foreach (var f in r.Findings)
-            {
-                Out.WriteLine($"{f.RuleId} {f.Path}: {f.Message} {f.Suggestion}");
-            }
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
 
-        return 0;
-    }
     private const string AgentGuidance = """
-        The only supported command is dotnet hygiene. Run it from a Git repository; no arguments starts the autonomous lifecycle.
-        Workflow: bootstrap and approve the baseline -> implement/change code -> run relevant tests -> deterministic formatting/normalization -> resolve selected findings/review work -> rerun dotnet hygiene. Semantic check targets: paths, --changed, --base <ref>, and --review-all are mutually exclusive. Manual format and normalize mutate source and require a valid Git HEAD recovery checkpoint plus a clean worktree and index.
-        First use assesses existing formatting without mutation, bootstraps every eligible repository project, applies hygiene-owned formatting and normalization, and writes an approval-required baseline report. Inspect the diff and report. Only an authorized external approver may accept with dotnet hygiene baseline accept --approver <identity> --report-sha256 <sha256> (use the hash of the exact reviewed report); this command records the caller's assertion and does not verify authority.
-        On an approved repository, dotnet hygiene formats and normalizes, detects a trusted source-change gate, runs deterministic checks, and prints selected-only semantic work grouped by file. Inspect each rule independently, remediate in context, and rerun dotnet hygiene after source changes. A complete status covers selected obligations only, not the entire repository population.
-        When a feature-branch comparison is unambiguous, the lifecycle uses local origin/main; otherwise it uses actual worktree source changes. If the intended base is ambiguous, use dotnet hygiene check --base <trusted-ref>. The tool never fetches, pushes, commits, invents a remote, or calls a model/provider.
-        Manual diagnostics: dotnet hygiene check [paths...], --changed, --base <ref>, --review-all; dotnet hygiene rules; dotnet hygiene explain; dotnet hygiene format [paths...]; dotnet hygiene normalize [paths...]; dotnet hygiene review expand <batch> [--offset <0,50,...>], dotnet hygiene review handoff <batch> [--offset <0,50,...>] --output json, dotnet hygiene review accept <batch> <item>.... Expansion and handoff return at most 50 obligations per page; JSON includes nextPageOffset. Handoff returns escalation-required and keeps those items outstanding. --changed belongs to read-only semantic check. There is no formatter preview because it duplicates SDK/project execution; use a disposable clean checkout and inspect the Git diff. Format runs SDK whitespace; normalize runs the fixed SDK style diagnostic allowlist and whitespace. --review-all remains bounded.
-        Exhaustive audit: dotnet hygiene --yolo-all first asks whether the user explicitly tasked the calling agent. Proceed only with --attest-explicit-task; otherwise stop or pass --deny-explicit-task. A valid supported profile and accepted baseline are required; the audit will not create either. Continue with dotnet hygiene audit next --run <audit-dir>, record only external acceptable/problem/uncertain judgments with dotnet hygiene audit record --run <audit-dir> --file <judgments.json>, then create report.json and report.md with dotnet hygiene audit finish --run <audit-dir>. Problem/uncertain judgments require rationale. The audit is report-only: no source changes, formatting, normalization, normal acceptance, handoff, bootstrap, tool update, or provider call. Reports disclose that source changes during collection are not tracked. Source context stays in the chosen local audit directory.
-        The 17 focused architecture, behavior, test, summary-documentation and comment rules share at most ten independently judged rule-subject obligations per normal gate. Changed subjects have priority; at most two slots may go to genuinely context-affected subjects, and unrelated background work is not selected. Explicit paths and --review-all remain within the ten-slot limit. Each selected item includes its fixed question, source-backed signal, legitimate-case boundary, stable anchors and up to eight excerpts/24,000 UTF-8 bytes; missing or truncated context is explicit. Expansion and handoff can inspect larger populations in bounded pages. The nine modernization families retain their separate five-package budget. Modern syntax is preferred; retain an occurrence with a meaningful native pragma for an SDK-suppressible diagnostic or a narrow `// hygiene:retain modernization.<rule-id> -- <reason>` source comment for hygiene-only candidates. Previous local modernization verdicts are not approval and are not migrated. Each independent semantic question is judged on its own evidence; the CLI never decides semantic quality. Acceptance revalidates source identity; changed evidence becomes new work. Visual-block is a contextual review candidate, never an automatic formatting request. Review batches are opportunities, not findings or population certification.
-        Workbench provenance: dotnet hygiene --build-info prints the running tool's JSON identity (tool, version, sourceRevision, deploymentId, sourceState). Local workbench setup and development deployment: https://github.com/carlrabbit/dotnet-ai-code-hygiene#local-workbench-setup. Workbench updates are explicit operator actions; the tool never updates itself. dotnet hygiene update reconciles the repository profile; it does not update the workbench executable.
-        Output: --output text|json. Exit 0 means command execution succeeded; inspect the lifecycle or audit status. An incomplete audit report returns exit 5; exit 2 means invalid invocation, 3 authorization or unusable input/state/safety prerequisite, 4 missing required dependency. Normal review state is under .hygiene/.state; audit checkpoints are separate under .hygiene/audits. The CLI invokes no model/provider. The old bare hygiene command and former CLI shapes have no pre-1.0 compatibility guarantee.
+        dotnet hygiene is a read-only check. Run it from inside a Git repository. It never edits source, formats, normalizes, bootstraps, accepts, ignores or persists state, and it calls no model or provider.
+        Commands: dotnet hygiene check [--base <commit>] [--rule <id> ...] [--output json|text]; dotnet hygiene rules [--output json|text]; dotnet hygiene help --agent.
+        Full scan: a bare check analyzes all eligible C# source of every SDK project, with no diff acquired. Differential scan: --base <commit> resolves that exact local commit (no merge-base, no fetch, no fallback to a full scan for an invalid ref) and compares it with the working tree, including staged, unstaged and untracked eligible files. Renames are not detected: a rename is a delete plus an added file, so the new path is treated as added. A clean delta returns nothing. Options and rule selection are validated before any Git work.
+        Locality: a differential scan reports only a subject whose own rule-relevant syntax is new or changed relative to the old commit (or that lost a comparable signal), not every subject in a touched file. Where the old text cannot be reconciled exactly the analysis reports itself incomplete and falls back to line overlap.
+        Results: deterministic findings are rule violations to fix. Review candidates are questions for you to judge from the cited evidence (signal, legitimate case, anchors, bounded excerpts); they are not verdicts. Every candidate is reported; nothing is sampled or capped, and a long list means a broad change, not a hidden remainder.
+        Rules: the 20 retained rules cover documentation, architecture, behavior, tests and comments. The optional German summary rule is off by default; enable it in .hygiene/config.json (enabledRules) or select it with --rule. Optional read-only config: .hygiene/config.json {"schemaVersion":1,"disabledRules":[],"enabledRules":[]}.
+        Output and exit codes: --output text|json. Exit 0 means the analysis completed (findings do not change it); 2 invalid invocation; 3 unusable product input, configuration or ref; 4 Git or a required dependency is missing; 5 the analysis was incomplete and must not be read as clean (see incompleteReasons).
+        Provenance: dotnet hygiene --build-info prints the running tool's JSON identity. The tool never updates itself. --metrics writes an opt-in execution report.
         """;
-    private int RenderRewrite(string root, string command, string[] paths, string output)
-    {
-        if (output is not ("text" or "json"))
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        // Manual formatter calls are the recovery boundary. Autonomous lifecycle
-        // formatting uses the adapter directly after its own checkpoint/authorization.
-        // HEAD and worktree facts come from the typed repository boundary of this command scope.
-        RepositoryBoundary repository = Deps().RepositoryFor(root);
-        string head;
-        try { head = repository.Head(); }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { head = ""; }
-        if (string.IsNullOrWhiteSpace(head) || head == "UNBORN")
-        {
-            throw new ProductException("Manual format and normalize commands require a valid Git HEAD recovery checkpoint. Create an initial commit or restore a valid HEAD, then rerun.");
-        }
-
-        IReadOnlyList<RepositoryPathStatus> status;
-        try { status = repository.Status(); }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception)
-        {
-            throw new ProductException("Manual format and normalize commands could not verify Git worktree/index cleanliness for the recovery checkpoint. Repair Git status and rerun.");
-        }
-
-        if (status.Count > 0)
-        {
-            throw new ProductException("Mutating format and normalize commands require a clean Git worktree and index. Commit or explicitly restore the intended changes, then rerun.");
-        }
-
-        RewriteResult r = Deps().FormatterFor(root)(command, paths);
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, r.Command, r.TargetCount, r.ChangedCount, r.UnchangedCount, r.ChangedPaths, r.SelectedRuleIds }, Json));
-        }
-        else if (output == "text")
-        {
-            Out.WriteLine($"{r.Command}: {r.ChangedCount} changed, {r.UnchangedCount} unchanged of {r.TargetCount} target(s)");
-            Out.WriteLine("Rules: " + string.Join(", ", r.SelectedRuleIds)); foreach (string path in r.ChangedPaths)
-            {
-                Out.WriteLine($"  {path}");
-            }
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        return 0;
-    }
-    private object PublicFinding(Finding f) => new { f.Id, f.Handle, f.RuleId, f.RuleVersion, f.Classification, f.Path, f.Line, f.Column, f.Symbol, f.Message, f.Suggestion };
-    private object PublicBatch(ReviewBatch b) => new { b.Id, b.Handle, b.RuleId, b.RuleVersion, b.Mode, b.ReviewerClass, b.PopulationCount, b.SampleCount, b.PageOffset, b.NextPageOffset, b.Questions, b.Escalation, items = b.Items };
-    private int RenderReview(ReviewBatch batch, string output)
-    {
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 2, reviewBatch = PublicBatch(batch) }, Json));
-        }
-        else if (output == "text")
-        {
-            RenderBatchText(batch);
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        return 0;
-    }
-
-    private int RenderAcceptance(ReviewAcceptance acceptance, string output)
-    {
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, acceptance.BatchHandle, acceptance.RuleId, acceptedItemIds = acceptance.ItemIds, acceptance.AcceptedCount }, Json));
-        }
-        else if (output == "text")
-        {
-            Out.WriteLine($"Accepted {acceptance.AcceptedCount} review item(s) from {acceptance.BatchHandle} ({acceptance.RuleId}): {string.Join(", ", acceptance.ItemIds)}");
-        }
-        else { throw new ArgumentException("--output must be text or json."); }
-        return 0;
-    }
-    private int RenderModernizationDecision(ModernizationDecisionResult decision, string output)
-    {
-        if (output == "json") { Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "recorded", decision.BatchHandle, decision.RuleId, decision.OccurrenceId, decision.Verdict }, Json)); }
-        else if (output == "text") { Out.WriteLine($"Recorded {decision.Verdict} judgment for {decision.OccurrenceId} ({decision.RuleId})."); }
-        else { throw new ArgumentException("--output must be text or json."); }
-        return 0;
-    }
-    private void RenderBatchText(ReviewBatch b)
-    {
-        Out.WriteLine($"{b.Id} {b.RuleId} — {b.Mode} {b.SampleCount}/{b.PopulationCount} — reviewer: {b.ReviewerClass}");
-        if (b.Mode == "expanded") { Out.WriteLine($"  Page offset: {b.PageOffset}; next offset: {b.NextPageOffset?.ToString() ?? "none"}"); }
-        foreach (ReviewItem item in b.Items)
-        {
-            Out.WriteLine($"  {item.Id} {item.Path}:{item.Line}:{item.Column} {item.Symbol} — {item.Summary}");
-            if (item.ContextStatus is not null) { Out.WriteLine($"    Context: {item.ContextStatus}; signal: {item.ObservedSignal ?? "unavailable"}"); }
-            foreach (ReviewEvidenceExcerpt excerpt in item.Evidence ?? [])
-            {
-                Out.WriteLine($"    Source: {excerpt.Project}:{excerpt.Path}:{excerpt.StartLine}-{excerpt.EndLine} {excerpt.Symbol}");
-                Out.WriteLine(excerpt.Text);
-            }
-            foreach (string missing in item.MissingEvidence ?? []) { Out.WriteLine($"    Missing context: {missing}"); }
-            foreach (ReviewOccurrence occurrence in item.Occurrences ?? [])
-            {
-            Out.WriteLine($"    {occurrence.Id} {occurrence.Path}:{occurrence.Line} {occurrence.DiagnosticId}: {occurrence.PreviewTitle}");
-            }
-        }
-
-        foreach (ReviewQuestion question in b.Questions)
-        {
-            Out.WriteLine($"  {question.Id}: {question.Text}");
-        }
-
-        if (b.Mode == "expanded" && b.NextPageOffset is int nextPage)
-        {
-            Out.WriteLine($"  Continue: dotnet hygiene review expand {b.Handle} --offset {nextPage}");
-        }
-        if (b.Mode == "sample")
-        {
-            Out.WriteLine($"  Escalate: {b.Escalation.Condition} Run: dotnet hygiene review expand {b.Handle}");
-        }
-    }
-    private int RenderFinding(Finding f, string output)
-    {
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, f.RuleId, f.RuleVersion, f.Classification, f.Path, f.Line, f.Column, f.Observation, f.Reason, f.Suggestion, f.Constraint }, Json));
-        }
-        else if (output == "text")
-        {
-            Out.WriteLine($"{f.RuleId} v{f.RuleVersion} ({f.Classification})\n{f.Path}:{f.Line}:{f.Column}\nObservation: {f.Observation}\nWhy: {f.Reason}\nSuggestion: {f.Suggestion}\nConstraint: {f.Constraint}");
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        return 0;
-    }
-    private int RenderRules(HygieneEngine e, string output)
-    {
-        var values = e.ListRules().Select(x => new { x.Rule.Id, x.Rule.Version, x.Rule.OutputKind, x.Rule.Classification, x.Rule.Purpose, x.Rule.Configurable, x.Enabled,
-            capabilities = new { check = x.Rule.Diagnose, format = x.Rule.FormatRemediate, normalize = x.Rule.NormalizeRemediate, editorConfig = x.Rule.EditorConfigProject, profile = x.Rule.ProfileRemediate } });
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, rules = values }, Json));
-        }
-        else if (output == "text")
-        {
-            foreach (var r in values)
-            {
-                Out.WriteLine($"{r.Id} v{r.Version} [{string.Join(",", new[] { r.capabilities.check ? "check" : null, r.capabilities.format ? "format" : null, r.capabilities.normalize ? "normalize" : null, r.capabilities.editorConfig ? "editorconfig" : null, r.capabilities.profile ? "profile" : null }.Where(x => x is not null))}; {(r.Configurable ? "configurable" : "mandatory")}; {(r.Enabled ? "enabled" : "disabled")}] {r.Purpose}");
-            }
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        return 0;
-    }
-    private int RenderIgnores(IReadOnlyList<IgnoreView> values, string output)
-    {
-        if (output == "json")
-        {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, ignores = values }, Json));
-        }
-        else if (output == "text")
-        {
-            foreach (var x in values)
-            {
-                Out.WriteLine($"{x.Id} {x.State} {x.RuleId} {x.Path} {x.Reason}");
-            }
-        }
-        else
-        {
-            throw new ArgumentException("--output must be text or json.");
-        }
-
-        return 0;
-    }
 }

@@ -113,9 +113,8 @@ internal static class DocumentationRuleEvaluation
 
             if (issue is not null)
             {
-                findings.Add(HygieneEngine.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), issue,
-                    DocumentationXmlConsistencyRuleModule.XmlSuggestion, issue, DocumentationXmlConsistencyRuleModule.XmlConstraint, anchor,
-                    tag + ":" + element.ToFullString()));
+                findings.Add(HygieneScanner.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), issue,
+                    DocumentationXmlConsistencyRuleModule.XmlSuggestion, issue, DocumentationXmlConsistencyRuleModule.XmlConstraint, anchor));
             }
         }
 
@@ -133,15 +132,15 @@ internal static class DocumentationRuleEvaluation
             if (!valid)
             {
                 string message = DocumentationXmlConsistencyRuleModule.InvalidReference(tag);
-                findings.Add(HygieneEngine.Make(rule, path, tree, reference.SpanStart, symbol.ToDisplayString(), message,
+                findings.Add(HygieneScanner.Make(rule, path, tree, reference.SpanStart, symbol.ToDisplayString(), message,
                     DocumentationXmlConsistencyRuleModule.ReferenceSuggestion, DocumentationXmlConsistencyRuleModule.ReferenceObservation(name),
-                    DocumentationXmlConsistencyRuleModule.ReferenceConstraint, anchor, tag + ":" + reference.ToFullString()));
+                    DocumentationXmlConsistencyRuleModule.ReferenceConstraint, anchor));
             }
         }
         return findings;
     }
 
-    internal static IReadOnlyList<Finding> EvaluateSentences(MemberDeclarationSyntax member, ISymbol symbol, string path, SyntaxTree tree, Rule rule)
+    internal static IReadOnlyList<Finding> EvaluateSentences(MemberDeclarationSyntax member, ISymbol symbol, string path, SyntaxTree tree, Rule rule, Func<XmlElementSyntax, bool>? include = null)
     {
         DocumentationCommentTriviaSyntax? documentation = DocumentationSubjects.Documentation(member);
         if (documentation is null)
@@ -165,10 +164,16 @@ internal static class DocumentationRuleEvaluation
                 continue;
             }
 
+            if (include is not null && !include(element))
+            {
+                continue;
+            }
+
+
             string message = DocumentationSentenceRuleModule.Message(tag);
-            findings.Add(HygieneEngine.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), message,
+            findings.Add(HygieneScanner.Make(rule, path, tree, element.SpanStart, symbol.ToDisplayString(), message,
                 DocumentationSentenceRuleModule.Suggestion, prose,
-                DocumentationSentenceRuleModule.Constraint, anchor, tag + ":" + element.ToFullString()));
+                DocumentationSentenceRuleModule.Constraint, anchor));
         }
         return findings;
     }
@@ -202,7 +207,7 @@ internal static class DocumentationRuleEvaluation
     private static string? Name(XmlElementSyntax element) => element.StartTag.Attributes.OfType<XmlNameAttributeSyntax>()
         .FirstOrDefault(a => a.Name.ToString() == "name")?.Identifier.Identifier.ValueText;
 
-    private static string XmlProse(string xml)
+    internal static string XmlProse(string xml)
     {
         try { return Regex.Replace(XElement.Parse(xml).Value, @"\s+", " ").Trim(); }
         catch (System.Xml.XmlException) { return ""; }

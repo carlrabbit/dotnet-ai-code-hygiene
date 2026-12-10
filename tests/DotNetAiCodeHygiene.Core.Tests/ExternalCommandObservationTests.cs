@@ -3,7 +3,7 @@ using DotNetAiWorkbench.ExecutionMetrics;
 namespace DotNetAiCodeHygiene.Core.Tests;
 
 /// <summary>
-/// MET-04: production Git, MSBuild and dotnet launches are observed as real child processes with their actual exit codes;
+/// MET-04: production Git launches are observed as real child processes with their actual exit codes;
 /// controlled test runners are used as supplied and never appear as launches. No additional invocation roots are created.
 /// </summary>
 public sealed class ExternalCommandObservationTests
@@ -51,10 +51,10 @@ public sealed class ExternalCommandObservationTests
             HygieneDependencies dependencies = HygieneDependencies.Production with { Metrics = invocation.Root };
 
             // The product's own reading of a nonzero Git exit is unchanged; the instrumentation must still record the real exit as failed.
-            dependencies.RepositoryFor(notARepository).Branch();
+            _ = dependencies.GitRunner()(notARepository, ["rev-parse", "--git-dir"]);
             ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
-            ExecutionSpan span = record.Spans.Single(s => s.Name == "git.branch");
+            ExecutionSpan span = record.Spans.Single(s => s.Name == "git.rev_parse");
             await Assert.That(span.ProcessLaunch).IsTrue();
             await Assert.That(span.Outcome).IsEqualTo("failed");
             await Assert.That(span.ExitCode).IsNotEqualTo(0);
@@ -71,7 +71,7 @@ public sealed class ExternalCommandObservationTests
         GitCommandRunner controlled = (workingDirectory, arguments) => { calls++; return new ExternalCommandResult(0, "main\n", string.Empty); };
         HygieneDependencies dependencies = HygieneDependencies.Production with { Git = controlled, Metrics = invocation.Root };
 
-        string branch = dependencies.RepositoryFor(Environment.CurrentDirectory).Branch();
+        string branch = dependencies.GitRunner()(Environment.CurrentDirectory, ["branch", "--show-current"]).StandardOutput;
         ExecutionRecord record = invocation.Complete(ExecutionOutcome.Complete, 0);
 
         await Assert.That(calls).IsGreaterThan(0);

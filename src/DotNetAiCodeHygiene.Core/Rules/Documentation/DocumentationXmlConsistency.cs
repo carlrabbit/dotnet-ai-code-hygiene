@@ -1,14 +1,12 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
 internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
 {
     internal const string RuleId = "docs.xml.consistent";
-    private static readonly Rule RuleDescriptor = new(RuleId, 1, "finding", "finding", "Check present XML documentation structure and references.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId, 2, "finding", "finding", "Check present XML documentation structure and references.");
 
     internal const string InvalidParam = "<param> must name a declaration parameter.";
     internal const string DuplicateParam = "Duplicate <param> for '{0}'.";
@@ -37,16 +35,19 @@ internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
     internal static string ReferenceObservation(string? name) => name ?? MissingNameObservation;
     public Rule Descriptor => RuleDescriptor;
 
+    /// <summary>Differential locality: the declaration's XML documentation or declared contract changed; a body-only edit does not recheck the documentation.</summary>
     public RuleModuleResult Evaluate(RuleContext context)
     {
         var findings = new List<Finding>();
-        foreach (Document document in context.ReportingDocuments)
+        foreach (Document document in context.ScanDocuments)
         {
             DocumentationSubjectFact subjects = context.DocumentationSubjects(document);
             SemanticModel model = context.SemanticModel(document);
             Compilation compilation = context.Compilation(document);
             foreach (MemberDeclarationSyntax declaration in subjects.CoveredDeclarations)
             {
+                if (context.Admit(document, declaration, "changed XML documentation or declaration contract",
+                        node => Projections.Header(node) + "|" + Projections.Collapse(node is MemberDeclarationSyntax member ? DocumentationSubjects.Documentation(member)?.ToString() ?? "" : "")) is null) { continue; }
                 ISymbol symbol = model.GetDeclaredSymbol(declaration)!;
                 findings.AddRange(DocumentationRuleEvaluation.EvaluateXml(declaration, symbol, model, compilation,
                     context.RelativePath(document), context.Tree(document), Descriptor));

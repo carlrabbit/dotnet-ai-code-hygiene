@@ -7,98 +7,133 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "architecture.abstraction.necessity";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed abstractions against current contracts and variability.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId, 3, "review-candidate", "review-candidate", "Review changed abstractions against current contracts and variability.");
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", "Does it serve a current contract, boundary, side effect or meaningful variability?")];
     public Rule Descriptor => RuleDescriptor;
-    public int BatchNumber => 20;
     public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
     public string EscalationCondition => "Escalate only when a material contract or design decision cannot be resolved from current authority.";
-    public string EscalatedReviewerClass => "planner";
+
+    private sealed record Entry(Document Document, SyntaxNode Node, ISymbol Symbol, string Reason);
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var declarations = new Dictionary<string, List<(Document Document, SyntaxNode Node, ISymbol Symbol, string Path, string Source)>>(StringComparer.Ordinal);
-        foreach (Document document in context.ReportingDocuments)
+        // One group per project-qualified symbol: partial declarations and implementation-triggered entries share it.
+        var groups = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
+        var models = new Dictionary<Document, SemanticModel>();
+        SemanticModel ModelOf(Document document) => models.TryGetValue(document, out SemanticModel? model) ? model : models[document] = context.SemanticModel(document);
+
+        foreach (Document document in context.ScanDocuments)
         {
             if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
-            string path = context.RelativePath(document), source = context.Text(document).ToString();
-            SyntaxNode root = context.Root(document); SemanticModel model = context.SemanticModel(document);
-            foreach (SyntaxNode node in root.DescendantNodes().Where(n => n is InterfaceDeclarationSyntax or ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or MethodDeclarationSyntax))
+            SyntaxNode root = context.Root(document);
+            foreach (SyntaxNode node in root.DescendantNodes().Where(IsCandidateShape))
             {
-                ISymbol? symbol = node switch
+                if (TryAbstraction(context, document, node, ModelOf(document)) is not ISymbol symbol) { continue; }
+                // A contract change (header, base list, type parameters, public member signatures) puts the abstraction in scope; body edits do not.
+                string? reason = context.Admit(document, node, "abstraction contract changed", Projections.Contract);
+                if (reason is not null) { Add(groups, context, document, node, symbol, reason); }
+            }
+        }
+
+        if (context.IsDifferential)
+        {
+            // A changed base list can put an unchanged abstraction in scope through its changed implementation.
+            foreach (Document document in context.ScanDocuments)
+            {
+                if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
+                foreach (BaseTypeDeclarationSyntax implementation in context.Root(document).DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(type => type.BaseList is not null))
                 {
-                    BaseTypeDeclarationSyntax type => model.GetDeclaredSymbol(type),
-                    MethodDeclarationSyntax method => model.GetDeclaredSymbol(method),
-                    _ => null
-                };
-                if (symbol is null) { continue; }
-                bool genericAbstraction = symbol is INamedTypeSymbol { TypeParameters.Length: > 0, IsAbstract: true } ||
-                    symbol is IMethodSymbol { TypeParameters.Length: > 0, ReturnType: INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate } };
-                bool abstraction = node is InterfaceDeclarationSyntax || symbol.IsAbstract || genericAbstraction;
-                bool factory = node is MethodDeclarationSyntax methodNode &&
-                    model.GetTypeInfo(methodNode.ReturnType).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate } or { IsAbstract: true };
-                if (!abstraction && !factory) { continue; }
-                string key = context.ProjectIdentity(document) + "\0symbol:" + symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-                if (!declarations.TryGetValue(key, out var group)) { declarations[key] = group = []; }
-                group.Add((document, node, symbol, path, source));
+                    if (context.Admit(document, implementation, "base list changed", node => Projections.Tokens(((BaseTypeDeclarationSyntax)node).BaseList)) is null) { continue; }
+                    SemanticModel model = ModelOf(document);
+                    foreach (BaseTypeSyntax baseType in implementation.BaseList!.Types)
+                    {
+                        if (model.GetTypeInfo(baseType.Type).Type is not INamedTypeSymbol baseSymbol) { continue; }
+                        INamedTypeSymbol definition = baseSymbol.OriginalDefinition;
+                        foreach (SyntaxReference reference in definition.DeclaringSyntaxReferences)
+                        {
+                            if (context.DocumentOf(reference.SyntaxTree) is not Document declaringDocument || !RuleContext.IsEligibleSourceDocument(declaringDocument)) { continue; }
+                            SyntaxNode declaration = reference.GetSyntax();
+                            if (TryAbstraction(context, declaringDocument, declaration, ModelOf(declaringDocument)) is not ISymbol symbol) { continue; }
+                            Add(groups, context, declaringDocument, declaration, symbol, "implementation base list changed (" + implementation.Identifier.ValueText + ")");
+                        }
+                    }
+                }
             }
         }
 
         var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach ((string key, var group) in declarations)
+        foreach ((string key, List<Entry> group) in groups)
         {
-            var ordered = group.OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(entry => entry.Node.SpanStart).ToArray();
-            var changed = ordered.Where(entry => context.HasChangedLine(entry.Path,
-                context.Tree(entry.Document).GetLineSpan(entry.Node.Span).StartLinePosition.Line + 1,
-                context.Tree(entry.Document).GetLineSpan(entry.Node.Span).EndLinePosition.Line + 1)).ToArray();
-            var primary = (changed.Length > 0 ? changed : ordered)[0];
+            Entry primary = group.OrderBy(entry => context.RelativePath(entry.Document), StringComparer.Ordinal).ThenBy(entry => entry.Node.SpanStart).First();
             SyntaxTree tree = context.Tree(primary.Document);
             var position = tree.GetLineSpan(primary.Node.Span).StartLinePosition;
-            string symbolName = primary.Symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            string path = context.RelativePath(primary.Document);
+            string symbolName = primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             string signal = primary.Symbol is INamedTypeSymbol { TypeKind: TypeKind.Interface } ? "Declared interface contract" :
                 primary.Symbol.IsAbstract && primary.Symbol is INamedTypeSymbol { TypeParameters.Length: > 0 } ? "Declared abstract generic type contract" :
                 primary.Symbol.IsAbstract ? "Declared abstract contract" : primary.Symbol is IMethodSymbol { TypeParameters.Length: > 0 } ? "Generic factory abstraction method" :
                 "Factory-shaped method with abstract/delegate return contract";
-            string content = string.Join("\n", ordered.Select(entry => entry.Node.WithoutLeadingTrivia().ToFullString()));
-            ReviewAnchor[] partialAnchors = ordered.Where(entry => !ReferenceEquals(entry.Node, primary.Node)).Select(entry =>
-                ReviewRelationshipFacts.Anchor(context, context.Tree(entry.Document), entry.Node.Span, entry.Symbol, "same-symbol-partial-or-secondary-declaration")).ToArray();
-            var item = new ReviewItem("", primary.Path, position.Line + 1, position.Character + 1, symbolName,
+            var item = new ReviewItem(path, position.Line + 1, position.Character + 1, symbolName,
                 "Candidate signal: " + signal + ". Related implementation and consumer resolution is performed for selected work.", primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
             const string legitimate = "A one-implementation interface may legitimately isolate a persistence, transport, or public contract.";
             ISymbol capturedSymbol = primary.Symbol;
-            subjects.Add(new ReviewSubject(key, content, item,
-                DirectChange: changed.Length > 0, RelatedAnchors: partialAnchors, ObservedSignal: signal,
-                LegitimateCase: legitimate,
-                PrimaryAnchor: new(context.ProjectIdentity(primary.Document), primary.Path, position.Line + 1, position.Character + 1, symbolName, "changed-abstraction-contract"),
-                Enrich: (_, selected) => Enrich(selected, capturedSymbol, partialAnchors)));
-            foreach (var entry in ordered) { sources.TryAdd(entry.Path, entry.Source); }
-
-            ReviewSubject Enrich(ReviewSubject subject, ISymbol abstraction, ReviewAnchor[] partials)
-            {
-                var related = new List<ReviewAnchor>(partials);
-                related.AddRange(ReviewRelationshipFacts.Declarations(context, abstraction, "compiler-resolved-abstraction-declaration"));
-                if (abstraction is INamedTypeSymbol named)
-                {
-                    related.AddRange(ReviewRelationshipFacts.InterfaceImplementations(context, named));
-                    related.AddRange(ReviewRelationshipFacts.TypeConsumers(context, named));
-                }
-                else if (abstraction is IMethodSymbol contractMethod)
-                {
-                    related.AddRange(ReviewRelationshipFacts.Callers(context, contractMethod));
-                    if (contractMethod.ReturnType is INamedTypeSymbol factoryContract)
-                    {
-                        related.AddRange(ReviewRelationshipFacts.Declarations(context, factoryContract, "factory-returned-abstraction-contract"));
-                        related.AddRange(ReviewRelationshipFacts.InterfaceImplementations(context, factoryContract));
-                        related.AddRange(ReviewRelationshipFacts.TypeConsumers(context, factoryContract));
-                    }
-                }
-                return subject with { RelatedAnchors = related.Distinct().ToArray(),
-                    ObservedSignal = signal + "; compiler-resolved implementation/consumer relationship anchors: " + related.Count +
-                        "; unresolved external/reflection/dynamic users are not inferred.",
-                    EvidenceLimitation = related.Count == 0 ? "No source-backed implementation or consumer was resolved in loaded project context; external, reflection, and dynamic use remains unknown." : null };
-            }
+            subjects.Add(new ReviewSubject(key, item, string.Join("; ", group.Select(entry => entry.Reason).Distinct(StringComparer.Ordinal)),
+                ObservedSignal: signal, LegitimateCase: legitimate,
+                PrimaryAnchor: new(context.ProjectIdentity(primary.Document), path, position.Line + 1, position.Character + 1, symbolName, "changed-abstraction-contract"),
+                Enrich: (_, selected) => Enrich(selected, capturedSymbol, signal)));
         }
-        return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [] };
+        return RuleModuleResult.Subjects(subjects);
+
+        ReviewSubject Enrich(ReviewSubject subject, ISymbol abstraction, string signal)
+        {
+            var related = new List<ReviewAnchor>();
+            related.AddRange(ReviewRelationshipFacts.Declarations(context, abstraction, "compiler-resolved-abstraction-declaration"));
+            if (abstraction is INamedTypeSymbol named)
+            {
+                related.AddRange(ReviewRelationshipFacts.InterfaceImplementations(context, named));
+                related.AddRange(ReviewRelationshipFacts.TypeConsumers(context, named));
+            }
+            else if (abstraction is IMethodSymbol contractMethod)
+            {
+                related.AddRange(ReviewRelationshipFacts.Callers(context, contractMethod));
+                if (contractMethod.ReturnType is INamedTypeSymbol factoryContract)
+                {
+                    related.AddRange(ReviewRelationshipFacts.Declarations(context, factoryContract, "factory-returned-abstraction-contract"));
+                    related.AddRange(ReviewRelationshipFacts.InterfaceImplementations(context, factoryContract));
+                    related.AddRange(ReviewRelationshipFacts.TypeConsumers(context, factoryContract));
+                }
+            }
+            return subject with { RelatedAnchors = related.Distinct().ToArray(),
+                ObservedSignal = signal + "; compiler-resolved implementation/consumer relationship anchors: " + related.Count +
+                    "; unresolved external/reflection/dynamic users are not inferred.",
+                EvidenceLimitation = related.Count == 0 ? "No source-backed implementation or consumer was resolved in loaded project context; external, reflection, and dynamic use remains unknown." : null };
+        }
+    }
+
+    private static bool IsCandidateShape(SyntaxNode node) => node is InterfaceDeclarationSyntax or ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or MethodDeclarationSyntax;
+
+    private static ISymbol? TryAbstraction(RuleContext context, Document document, SyntaxNode node, SemanticModel model)
+    {
+        if (!IsCandidateShape(node)) { return null; }
+        ISymbol? symbol = node switch
+        {
+            BaseTypeDeclarationSyntax type => model.GetDeclaredSymbol(type),
+            MethodDeclarationSyntax method => model.GetDeclaredSymbol(method),
+            _ => null
+        };
+        if (symbol is null) { return null; }
+        bool genericAbstraction = symbol is INamedTypeSymbol { TypeParameters.Length: > 0, IsAbstract: true } ||
+            symbol is IMethodSymbol { TypeParameters.Length: > 0, ReturnType: INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate } };
+        bool abstraction = node is InterfaceDeclarationSyntax || symbol.IsAbstract || genericAbstraction;
+        bool factory = node is MethodDeclarationSyntax methodNode &&
+            model.GetTypeInfo(methodNode.ReturnType).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Delegate } or { IsAbstract: true };
+        return abstraction || factory ? symbol : null;
+    }
+
+    private static void Add(Dictionary<string, List<Entry>> groups, RuleContext context, Document document, SyntaxNode node, ISymbol symbol, string reason)
+    {
+        string key = context.ProjectIdentity(document) + "\0symbol:" + symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        if (!groups.TryGetValue(key, out List<Entry>? group)) { groups[key] = group = []; }
+        if (!group.Any(entry => entry.Document.Id == document.Id && entry.Node.Span == node.Span)) { group.Add(new Entry(document, node, symbol, reason)); }
     }
 }

@@ -1,117 +1,193 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace DotNetAiCodeHygiene.Core;
 
-internal sealed record ReviewSubject(string Identity, string Content, ReviewItem Item, GateTicket? GateTicket = null,
-    bool DirectChange = false, bool RelatedChange = false, IReadOnlyList<ReviewAnchor>? RelatedAnchors = null,
-    string? ObservedSignal = null, string? LegitimateCase = null, ReviewAnchor? PrimaryAnchor = null,
-    string? RelatedEvidenceFingerprint = null, Func<RuleContext, ReviewSubject, ReviewSubject>? Enrich = null,
-    string? EvidenceLimitation = null);
+/// <summary>
+/// One in-scope subject a rule found. The rule has already applied its own locality, so every subject carries the reason it is
+/// in scope ("full scan" in a full scan). <see cref="Enrich"/> defers expensive relationship evidence until the subject is known to be reported.
+/// </summary>
+internal sealed record ReviewSubject(string Identity, ReviewItem Item, string LocalityReason,
+    IReadOnlyList<ReviewAnchor>? RelatedAnchors = null, string? ObservedSignal = null, string? LegitimateCase = null,
+    ReviewAnchor? PrimaryAnchor = null, Func<RuleContext, ReviewSubject, ReviewSubject>? Enrich = null, string? EvidenceLimitation = null);
 
-internal sealed record RuleModuleResult(
-    IReadOnlyList<Finding> Findings,
-    IReadOnlyList<ReviewSubject> ReviewSubjects,
-    IReadOnlyDictionary<string, string> ReviewSourceContents,
-    IReadOnlyList<ReviewSubject>? SelectedReviewSubjects = null,
-    string ReviewerClass = "implementer")
+internal sealed record RuleModuleResult(IReadOnlyList<Finding> Findings, IReadOnlyList<ReviewSubject> ReviewSubjects)
 {
-    internal static RuleModuleResult FindingsOnly(IEnumerable<Finding> findings) => new(findings.ToArray(), [], new Dictionary<string, string>());
-    internal static RuleModuleResult Empty { get; } = FindingsOnly([]);
+    internal static RuleModuleResult FindingsOnly(IEnumerable<Finding> findings) => new(findings.ToArray(), []);
+    internal static RuleModuleResult Subjects(IEnumerable<ReviewSubject> subjects) => new([], subjects.ToArray());
 }
 
 internal sealed record RuleModuleExecution(Rule Descriptor, RuleModuleResult Result);
 
-/// <summary>Lazy services available to production rule modules for this command.</summary>
-internal sealed record GateSelectionContext(string GateId, string Mode, IReadOnlySet<string> ChangedPaths, IReadOnlyDictionary<string, HashSet<int>> ChangedLines, string? ExpandRuleId = null, int ExpandPageOffset = 0);
-
-internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Document> reportingDocuments, GateSelectionContext? gate = null, bool exhaustiveAudit = false)
+/// <summary>
+/// Lazy services available to rule modules for one command. <see cref="Changes"/> is null for a full scan (no diff is acquired)
+/// and non-null, possibly empty, for a differential scan. Locality is decided by each rule through the small primitives below.
+/// </summary>
+internal sealed class RuleContext
 {
-    private readonly Dictionary<(string RuleId, DocumentId DocumentId), Dictionary<string, int>> occurrenceCounts = [];
-    private readonly Lazy<GateLocalReviewStore> gateReviewStore = new(() => new GateLocalReviewStore(session.Root), LazyThreadSafetyMode.ExecutionAndPublication);
-    private int relationshipAnalysisCount;
+    internal const string FullScanReason = "full scan: every eligible subject";
+    private readonly Lazy<IReadOnlyList<Document>> documents;
+    private readonly Lazy<IReadOnlyList<Document>> changedDocuments;
+    private readonly List<string> incomplete = [];
+    private readonly Lock incompleteLock = new();
 
-    internal RepositorySession Session { get; } = session;
-    internal bool ExhaustiveAudit { get; } = exhaustiveAudit;
-    internal IReadOnlyList<Document> ReportingDocuments { get; } = reportingDocuments;
-    internal GateSelectionContext Gate { get; } = gate ?? new GateSelectionContext("", "closed", new HashSet<string>(StringComparer.Ordinal), new Dictionary<string, HashSet<int>>(StringComparer.Ordinal));
-    internal GateLocalReviewStore GateReviewStore => gateReviewStore.Value;
-    internal int RelationshipAnalysisCount => relationshipAnalysisCount;
-    internal void RecordRelationshipAnalysis() => Interlocked.Increment(ref relationshipAnalysisCount);
-    internal bool HasChangedLine(string path, int first, int last) => Gate.ChangedLines.TryGetValue(path, out HashSet<int>? lines) && lines.Any(line => line >= first && line <= last);
-    internal IReadOnlyList<ReviewSubject> SelectGate(Rule rule, IReadOnlyList<ReviewSubject> population) =>
-        ExhaustiveAudit ? population : Gate.ExpandRuleId == rule.Id
-            ? population.Skip(Gate.ExpandPageOffset).Take(50).ToArray()
-            : GateReviewStore.Select(Gate.GateId, rule, population, Gate.ChangedPaths, Gate.Mode);
-    internal IReadOnlyDictionary<string, IReadOnlyList<ReviewSubject>> SelectGeneral(
-        IReadOnlyList<(Rule Rule, IReadOnlyList<ReviewSubject> Population)> populations)
+    internal RuleContext(RepositorySession session, ChangeSet? changes = null)
     {
-        if (ExhaustiveAudit) { return populations.ToDictionary(p => p.Rule.Id, p => p.Population, StringComparer.Ordinal); }
-        if (Gate.ExpandRuleId is string expandRule)
-        {
-            const int pageSize = 50;
-            return populations.ToDictionary(p => p.Rule.Id, p => (IReadOnlyList<ReviewSubject>)(p.Rule.Id == expandRule
-                ? p.Population.Skip(Gate.ExpandPageOffset).Take(pageSize).ToArray()
-                : Array.Empty<ReviewSubject>()), StringComparer.Ordinal);
-        }
-        if (Gate.Mode == "closed") { return populations.ToDictionary(p => p.Rule.Id, _ => (IReadOnlyList<ReviewSubject>)Array.Empty<ReviewSubject>(), StringComparer.Ordinal); }
-        return GateReviewStore.SelectShared(Gate.GateId, populations, Gate.ChangedPaths, Gate.Mode);
+        Session = session;
+        Changes = changes;
+        Facts = changes is null ? null : new ChangeFacts(this, changes);
+        documents = new Lazy<IReadOnlyList<Document>>(() => session.Projects.SelectMany(project => project.Documents).Where(IsEligibleSourceDocument).ToArray(), LazyThreadSafetyMode.ExecutionAndPublication);
+        changedDocuments = new Lazy<IReadOnlyList<Document>>(ResolveChangedDocuments, LazyThreadSafetyMode.ExecutionAndPublication);
     }
-    internal string RelationshipFingerprint(IReadOnlyList<ReviewAnchor>? anchors)
+
+    internal RepositorySession Session { get; }
+    internal ChangeSet? Changes { get; }
+    internal ChangeFacts? Facts { get; }
+    internal bool IsDifferential => Changes is not null;
+    internal IReadOnlyList<string> IncompleteReasons { get { lock (incompleteLock) { return incomplete.ToArray(); } } }
+    internal void MarkIncomplete(string reason) { lock (incompleteLock) { if (!incomplete.Contains(reason)) { incomplete.Add(reason); } } }
+
+    /// <summary>Every eligible source document of the loaded projects.</summary>
+    internal IReadOnlyList<Document> Documents => documents.Value;
+
+    /// <summary>Eligible documents whose current content differs textually from the base commit (a differential scan only).</summary>
+    internal IReadOnlyList<Document> ChangedDocuments => changedDocuments.Value;
+
+    /// <summary>The documents a rule enumerates its own subjects from: everything for a full scan, changed documents for a differential scan.</summary>
+    internal IReadOnlyList<Document> ScanDocuments => IsDifferential ? ChangedDocuments : Documents;
+
+    private IReadOnlyList<Document> ResolveChangedDocuments()
     {
-        if (anchors is null || anchors.Count == 0) { return ""; }
-        var parts = new List<string>();
-        foreach (ReviewAnchor anchor in anchors.Distinct().OrderBy(value => value.Project, StringComparer.Ordinal).ThenBy(value => value.Path, StringComparer.Ordinal).ThenBy(value => value.Line))
+        var result = new List<Document>();
+        foreach (SourceChange change in Changes!.Files.Where(file => file.HasTextualChange && file.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)))
         {
-            RecordRelationshipAnalysis();
-            Document? document = Session.Projects.SelectMany(project => project.Documents).FirstOrDefault(candidate =>
-                string.Equals(RelativePath(candidate), anchor.Path.Replace('\\', '/'), StringComparison.Ordinal));
-            if (document is null) { parts.Add(anchor.Project + "\0" + anchor.Path + "\0unavailable"); continue; }
-            SyntaxNode root = Root(document);
-            SourceText text = Text(document);
-            int line = Math.Clamp(anchor.Line - 1, 0, Math.Max(0, text.Lines.Count - 1));
-            SyntaxNode? tokenNode = root.FindToken(text.Lines[line].Start).Parent;
-            SyntaxNode? declaration = tokenNode?.AncestorsAndSelf().FirstOrDefault(node => node is MemberDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax);
-            if (declaration is null)
+            IReadOnlyList<Document> loaded = Session.DocumentsAt(change.Path);
+            if (loaded.Count == 0)
             {
-                declaration = tokenNode?.AncestorsAndSelf().FirstOrDefault(node => node is BaseTypeDeclarationSyntax or EnumMemberDeclarationSyntax);
+                if (IsSourcePathEligible(change.Path.Replace('/', Path.DirectorySeparatorChar)) && !GeneratedOnDisk(change.Path))
+                {
+                    MarkIncomplete($"Changed C# file '{change.Path}' is not included by any discoverable SDK-style project and was not analyzed.");
+                }
+                continue;
             }
-            string evidence = declaration is null ? "unavailable" : declaration.ToFullString();
-            parts.Add(anchor.Project + "\0" + anchor.Path + "\0" + anchor.Symbol + "\0" + GateLocalReviewStore.Fingerprint(evidence));
+            result.AddRange(loaded.Where(IsEligibleSourceDocument));
         }
-        return GateLocalReviewStore.Fingerprint(string.Join("\n", parts));
+        return result.OrderBy(document => RelativePath(document), StringComparer.Ordinal).ThenBy(document => ProjectIdentity(document), StringComparer.Ordinal).ToArray();
     }
-    internal string? SourceContent(string relativePath)
+
+    private bool GeneratedOnDisk(string relative)
     {
-        Document? document = Session.Projects.SelectMany(project => project.Documents).FirstOrDefault(candidate =>
-            string.Equals(RelativePath(candidate), relativePath.Replace('\\', '/'), StringComparison.Ordinal));
-        if (document is not null) { return Text(document).ToString(); }
-        string path = Path.GetFullPath(Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
-        return Session.WithinRoot(path) && File.Exists(path) ? File.ReadAllText(path) : null;
+        string path = Path.Combine(Session.Root, relative.Replace('/', Path.DirectorySeparatorChar));
+        if (!File.Exists(path)) { return false; }
+        using var reader = new StreamReader(path);
+        for (int line = 0; line < 5 && reader.ReadLine() is string text; line++)
+        {
+            if (text.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
     }
+
+    // ---- Locality primitives -------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Decides whether a declaration-level subject is in scope. A full scan always admits. A differential scan admits when the
+    /// <paramref name="projection"/> of the declaration differs from the projection of its paired old declaration; without a
+    /// confident old counterpart it falls back to a real added or modified line in <paramref name="editSpan"/>
+    /// (default: the declaration header and its leading documentation), never to a bare deletion next to it.
+    /// </summary>
+    internal string? Admit(Document document, SyntaxNode node, string reason, Func<SyntaxNode, string> projection, Func<SyntaxNode, TextSpan>? editSpan = null)
+    {
+        if (Facts is null) { return FullScanReason; }
+        SourceChange? change = Facts.ChangeFor(document);
+        if (change is not { HasTextualChange: true }) { return null; }
+        SourceText text = Text(document);
+        if (!Facts.MayAffect(change, text, node.FullSpan)) { return null; }
+        SyntaxNode? old = Facts.OldCounterpart(document, node);
+        if (old is not null) { return projection(old) != projection(node) ? reason : null; }
+        if (change.Kind == ChangeKind.Added) { return reason + " (added file)"; }
+        return Facts.HasEdit(change, text, (editSpan ?? Projections.HeaderSpan)(node)) ? reason : null;
+    }
+
+    /// <summary>Admits a subject only by a real added or modified line in its span (no old-syntax comparison).</summary>
+    internal string? AdmitEdit(Document document, TextSpan span, string reason)
+    {
+        if (Facts is null) { return FullScanReason; }
+        SourceChange? change = Facts.ChangeFor(document);
+        return change is { HasTextualChange: true } && Facts.HasEdit(change, Text(document), span) ? reason : null;
+    }
+
+    /// <summary>
+    /// Admits one signal node (a catch clause, an acquisition, a mechanism call) inside its owning member. The signal is in scope
+    /// when it is new or modified relative to the old owner, or when the owner lost a comparable signal that the old owner had
+    /// (the surviving signals of an owner whose comparable path was removed are affected, with an explicit reason).
+    /// </summary>
+    internal string? AdmitSignal(Document document, SyntaxNode signal, SyntaxNode? owner, Func<SyntaxNode, bool> syntacticSignal, string changedReason, string removedReason, Func<SyntaxNode, string>? text = null)
+    {
+        if (Facts is null) { return FullScanReason; }
+        SourceChange? change = Facts.ChangeFor(document);
+        if (change is not { HasTextualChange: true }) { return null; }
+        Func<SyntaxNode, string> project = text ?? Projections.Tokens;
+        SourceText source = Text(document);
+        if (!Facts.MayAffect(change, source, (owner ?? signal).FullSpan)) { return null; }
+        SyntaxNode? oldOwner = owner is null ? null : Facts.OldCounterpart(document, owner);
+        if (oldOwner is null) { return change.Kind == ChangeKind.Added || Facts.HasEdit(change, source, signal.Span) ? changedReason : null; }
+        string[] oldSignals = oldOwner.DescendantNodesAndSelf().Where(syntacticSignal).Select(project).ToArray();
+        string[] currentSignals = owner!.DescendantNodesAndSelf().Where(syntacticSignal).Select(project).ToArray();
+        if (!oldSignals.Contains(project(signal), StringComparer.Ordinal)) { return changedReason; }
+        var remaining = currentSignals.GroupBy(value => value, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        foreach (string old in oldSignals)
+        {
+            if (remaining.TryGetValue(old, out int left) && left > 0) { remaining[old] = left - 1; }
+            else { return removedReason; }
+        }
+        return null;
+    }
+
+    /// <summary>True when the declaration of a symbol in loaded source has a changed contract (header) relative to its old counterpart.</summary>
+    internal bool ContractChanged(ISymbol? symbol)
+    {
+        if (Facts is null || symbol is null) { return false; }
+        foreach (SyntaxReference reference in symbol.DeclaringSyntaxReferences)
+        {
+            Document? document = DocumentOf(reference.SyntaxTree);
+            if (document is null || reference.GetSyntax() is not SyntaxNode node) { continue; }
+            if (Admit(document, node, "contract changed", Projections.Header) is not null) { return true; }
+        }
+        return false;
+    }
+
+    internal Document? DocumentOf(SyntaxTree tree)
+    {
+        if (tree.FilePath is not { Length: > 0 } path) { return null; }
+        IReadOnlyList<Document> candidates = Session.DocumentsAt(Session.Relative(path));
+        return candidates.FirstOrDefault(candidate => ReferenceEquals(Tree(candidate), tree)) ?? candidates.FirstOrDefault();
+    }
+
+    // ---- Document facts -------------------------------------------------------------------------------------------------------
+
     internal string RelativePath(Document document) => document.FilePath is string path ? Session.Relative(path) : document.Name;
     internal string ProjectIdentity(Document document) => ProjectIdentity(document.Project);
     internal string ProjectIdentity(Project project) => project.FilePath is string path ? Session.Relative(path) : project.Name;
+
     internal static bool IsEligibleSourceDocument(Document document)
     {
         if (document.FilePath is not string path || !IsSourcePathEligible(path)) { return false; }
         return !HasGeneratedHeader(document.GetTextAsync().GetAwaiter().GetResult().ToString());
     }
+
     private static bool IsSourcePathEligible(string path)
     {
         if (!path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) { return false; }
         string[] parts = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (parts.Any(x => x is "bin" or "obj" or ".git" or ".hygiene")) { return false; }
         string file = Path.GetFileName(path);
-        if (file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase)) { return false; }
-        return true;
+        return !(file.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".generated.cs", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase));
     }
-    private static bool HasGeneratedHeader(string text)
-    {
-        string header = string.Join("\n", text.Split('\n').Take(5));
-        return header.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase);
-    }
+
+    private static bool HasGeneratedHeader(string text) => string.Join("\n", text.Split('\n').Take(5)).Contains("<auto-generated", StringComparison.OrdinalIgnoreCase);
+
     internal SourceText Text(Document document) => Session.GetFact(("source-text", document.Id), () => document.GetTextAsync().GetAwaiter().GetResult());
     internal SyntaxTree Tree(Document document) => Session.GetFact(("syntax-tree", document.Id), () => document.GetSyntaxTreeAsync().GetAwaiter().GetResult() ?? throw new ProductException($"Roslyn did not provide syntax for '{document.FilePath}'."));
     internal SyntaxNode Root(Document document) => Session.GetFact(("syntax-root", document.Id), () => Tree(document).GetRoot());
@@ -119,24 +195,26 @@ internal sealed class RuleContext(RepositorySession session, IReadOnlyList<Docum
     internal SemanticModel SemanticModel(Document document) => Session.GetFact(("semantic-model", document.Id), () => Compilation(document).GetSemanticModel(Tree(document)));
     internal DocumentationSubjectFact DocumentationSubjects(Document document) =>
         Session.GetFact(("documentation-subjects", document.Id), () => DocumentationSubjectFact.Create(Root(document), SemanticModel(document)));
-    internal Dictionary<string, int> OccurrenceCounts(string ruleId, Document document) =>
-        occurrenceCounts.GetValueOrDefault((ruleId, document.Id)) ?? (occurrenceCounts[(ruleId, document.Id)] = new(StringComparer.Ordinal));
-    internal ProfileManager ProfileManager => Session.GetFact("profile-manager", () => new ProfileManager(Session.Root, null, Session.Dependencies.EffectiveFor(Session.Root)));
-    internal IReadOnlyList<ModernizationRetention> SourceExceptions(Document document)
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EvidenceSource?> evidenceFiles = new(StringComparer.Ordinal);
+
+    /// <summary>The current text and syntax of a repository-relative source path, from the loaded document when there is one, otherwise from disk.</summary>
+    internal EvidenceSource? EvidenceFile(string relativePath) => evidenceFiles.GetOrAdd(relativePath, _ =>
     {
-        string path = RelativePath(document);
-        string source = Text(document).ToString();
-        var options = Tree(document).Options as Microsoft.CodeAnalysis.CSharp.CSharpParseOptions;
-        return Session.GetFact(("modernization-source-exceptions", document.Id), () => ModernizationSourceExceptions.Parse(path, source, options));
-    }
-    internal IReadOnlyList<ModernizationRetention> SourceExceptions(string path, string source)
-    {
-        Document? document = ReportingDocuments.FirstOrDefault(candidate => string.Equals(RelativePath(candidate), path, StringComparison.Ordinal));
-        return document is null
-            ? Session.GetFact(("modernization-source-exceptions", path), () => ModernizationSourceExceptions.Parse(path, source))
-            : SourceExceptions(document);
-    }
+        Document? document = Session.DocumentsAt(relativePath).FirstOrDefault();
+        string? content = null;
+        SyntaxTree? tree = null;
+        if (document is not null) { content = Text(document).ToString(); tree = Tree(document); }
+        else
+        {
+            string path = Path.GetFullPath(Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (Session.WithinRoot(path) && File.Exists(path)) { content = File.ReadAllText(path); tree = CSharpSyntaxTree.ParseText(content); }
+        }
+        return content is null || tree is null ? null : new EvidenceSource(tree.GetText(), tree, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))));
+    });
 }
+
+internal sealed record EvidenceSource(SourceText Text, SyntaxTree Tree, string Sha256);
 
 internal interface IRuleModule
 {
@@ -144,22 +222,18 @@ internal interface IRuleModule
     public RuleModuleResult Evaluate(RuleContext context);
 }
 
-/// <summary>Executes explicitly registered production rules; the host owns materialization and persistence.</summary>
-internal sealed class RuleModuleRunner(IReadOnlyList<IRuleModule> modules)
+internal interface ISemanticReviewRuleModule : IRuleModule
 {
-    internal IReadOnlyList<RuleModuleExecution> Run(RuleContext context, IReadOnlySet<string> disabled) =>
-        modules.Where(module => module.Descriptor.Diagnose && !disabled.Contains(module.Descriptor.Id))
-            .Select(module => new RuleModuleExecution(module.Descriptor, module.Evaluate(context))).ToArray();
+    public IReadOnlyList<ReviewQuestion> Questions { get; }
+    public string EscalationCondition { get; }
 }
 
+/// <summary>The retained rule portfolio in stable catalog order: three deterministic documentation rules, then the semantic review rules.</summary>
 internal static class RuleCatalog
 {
     internal static IReadOnlyList<IRuleModule> Modules { get; } =
     [
-        new ProfileAnalysisRuleModule(), new ProfileStyleCopRuleModule(),
         new DocumentationSummaryRequiredRuleModule(), new DocumentationXmlConsistencyRuleModule(), new DocumentationSentenceRuleModule(),
-        new ModernizationSourceExceptionRuleModule(),
-        .. ModernizationReviewRuleModule.All,
         new AbstractionNecessityReviewRuleModule(), new IndirectionValueReviewRuleModule(), new ResponsibilityCohesionReviewRuleModule(),
         new BoundaryOwnershipReviewRuleModule(), new AuthorityUniquenessReviewRuleModule(), new LifecycleBindingReviewRuleModule(), new MechanismExplicitnessReviewRuleModule(),
         new BehaviorErrorContractReviewRuleModule(), new BehaviorValidationBoundaryReviewRuleModule(), new BehaviorStateConsistencyReviewRuleModule(), new BehaviorResourceOwnershipReviewRuleModule(),
@@ -167,14 +241,5 @@ internal static class RuleCatalog
         new DocumentationSummaryQualityReviewRuleModule(), new DocumentationSummaryGermanReviewRuleModule(), new CommentIntentQualityReviewRuleModule()
     ];
 
-    internal static Rule[] All { get; } = Modules.Select(module => module.Descriptor with
-    {
-        FormatRemediate = false,
-        NormalizeRemediate = false,
-        EditorConfigProject = false
-    }).ToArray();
-    internal static Rule Get(string id) => All.Single(rule => rule.Id == id);
-    internal static RuleModuleRunner Runner { get; } = new(Modules);
-    internal static IReadOnlyList<ISemanticReviewRuleModule> SemanticReviewModules { get; } = Modules.OfType<ISemanticReviewRuleModule>().ToArray();
-    internal static SemanticReviewRuleRunner SemanticReviewRunner { get; } = new(SemanticReviewModules);
+    internal static Rule[] All { get; } = Modules.Select(module => module.Descriptor).ToArray();
 }

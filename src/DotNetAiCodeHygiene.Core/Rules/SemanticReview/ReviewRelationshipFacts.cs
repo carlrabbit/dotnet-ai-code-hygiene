@@ -23,12 +23,11 @@ internal static class ReviewRelationshipFacts
     {
         string fullPath = tree.FilePath;
         string path = context.Session.Relative(fullPath);
-        Document? document = context.Session.Projects.SelectMany(project => project.Documents)
-            .FirstOrDefault(candidate => string.Equals(candidate.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
+        Document? document = context.DocumentOf(tree);
         string project = document is null ? Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "" : context.ProjectIdentity(document);
         Microsoft.CodeAnalysis.Text.LinePosition position = tree.GetLineSpan(span).StartLinePosition;
         return new(project, path, position.Line + 1, position.Character + 1,
-            symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "unresolved symbol", relation);
+            symbol?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat) ?? "unresolved symbol", relation);
     }
 
     internal static ReviewAnchor[] InterfaceImplementations(RuleContext context, INamedTypeSymbol abstraction)
@@ -39,7 +38,6 @@ internal static class ReviewRelationshipFacts
             Compilation compilation = context.Session.GetCompilation(project);
             foreach (SyntaxTree tree in compilation.SyntaxTrees)
             {
-                context.RecordRelationshipAnalysis();
                 SemanticModel model = compilation.GetSemanticModel(tree);
                 foreach (BaseTypeDeclarationSyntax declaration in tree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
                 {
@@ -63,7 +61,6 @@ internal static class ReviewRelationshipFacts
             Compilation compilation = context.Session.GetCompilation(project);
             foreach (SyntaxTree tree in compilation.SyntaxTrees)
             {
-                context.RecordRelationshipAnalysis();
                 SemanticModel model = compilation.GetSemanticModel(tree);
                 foreach (TypeSyntax typeSyntax in tree.GetRoot().DescendantNodes().OfType<TypeSyntax>())
                 {
@@ -98,7 +95,6 @@ internal static class ReviewRelationshipFacts
             Compilation compilation = context.Session.GetCompilation(project);
             foreach (SyntaxTree tree in compilation.SyntaxTrees)
             {
-                context.RecordRelationshipAnalysis();
                 SemanticModel model = compilation.GetSemanticModel(tree);
                 foreach (InvocationExpressionSyntax invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {

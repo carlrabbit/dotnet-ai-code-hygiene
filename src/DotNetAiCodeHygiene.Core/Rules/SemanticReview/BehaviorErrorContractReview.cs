@@ -8,37 +8,33 @@ internal sealed class BehaviorErrorContractReviewRuleModule : ISemanticReviewRul
 {
     internal const string RuleId = "behavior.error.contract";
     private const string Question = "Can a failure be misrepresented as success, denial or a different business outcome?";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed failure-to-outcome paths using compiler-backed source signals.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId, 3, "review-candidate", "review-candidate", "Review changed failure-to-outcome paths using compiler-backed source signals.");
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", Question)];
     private const string EscalationText = "Escalate only when a missing or conflicting business, security, or data-boundary contract requires a policy decision. If runtime context is unavailable, report uncertainty rather than inventing an outcome.";
     public Rule Descriptor => RuleDescriptor;
-    public int BatchNumber => 27;
     public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
     public string EscalationCondition => EscalationText;
-    public string EscalatedReviewerClass => "planner";
 
-    public RuleModuleResult Evaluate(RuleContext context)
+    public RuleModuleResult Evaluate(RuleContext context) => RuleModuleResult.Subjects(BehaviorReviewSupport.Collect(context,
+        "failure/outcome path", "Intentional domain fallbacks and handled expected errors may be correct.", IsFailureOutcomeSignal, IsSyntacticSignal));
+
+    // Syntactic superset of the compiler-confirmed predicate; the only form comparable on the old text.
+    private static bool IsSyntacticSignal(SyntaxNode node) => node switch
     {
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Document document in context.ReportingDocuments)
-        {
-            if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
-            SyntaxNode root = context.Root(document);
-            SemanticModel model = context.SemanticModel(document);
-            string path = context.RelativePath(document);
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (SyntaxNode node in root.DescendantNodes().Where(candidate => IsFailureOutcomeSignal(candidate, model)).OrderBy(node => node.SpanStart))
-            {
-                // A catch/filter, fallback arm, conversion or retry is a review trigger,
-                // not evidence that its behavior is wrong.
-                ISymbol? owner = BehaviorReviewSupport.DeclaredOwner(context, document, node);
-                subjects.Add(BehaviorReviewSupport.Create(context, document, node, owner, "failure/outcome path", "Intentional domain fallbacks and handled expected errors may be correct.", ordinals));
-            }
-            if (subjects.Any(subject => subject.Item.Path == path)) { sources.TryAdd(path, context.Text(document).ToString()); }
-        }
-        return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [], ReviewerClass = "implementer" };
-    }
+        CatchClauseSyntax or ThrowExpressionSyntax or CatchFilterClauseSyntax => true,
+        ConditionalExpressionSyntax conditional => conditional.WhenTrue is ThrowExpressionSyntax || conditional.WhenFalse is ThrowExpressionSyntax,
+        BinaryExpressionSyntax binary => binary.IsKind(SyntaxKind.CoalesceExpression),
+        InvocationExpressionSyntax invocation => InvokedName(invocation) is "Retry" or "RetryAsync" or "Fallback" or "FallbackAsync" or "ToResult" or "ToError" or "ToFailure" or "FromException" or "MapError" or "MapFailure" or "HandleException",
+        _ => false
+    };
+
+    private static string InvokedName(InvocationExpressionSyntax invocation) => invocation.Expression switch
+    {
+        MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+        GenericNameSyntax generic => generic.Identifier.ValueText,
+        _ => ""
+    };
 
     private static bool IsFailureOutcomeSignal(SyntaxNode node, SemanticModel model) => node switch
     {

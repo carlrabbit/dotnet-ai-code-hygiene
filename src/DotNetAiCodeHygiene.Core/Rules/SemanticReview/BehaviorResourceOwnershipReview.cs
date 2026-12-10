@@ -8,56 +8,50 @@ internal sealed class BehaviorResourceOwnershipReviewRuleModule : ISemanticRevie
 {
     internal const string RuleId = "behavior.resource.ownership";
     private const string Question = "Is the resource owner responsible for valid cleanup and propagation across lifecycle paths?";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed acquisition, subscription, cancellation and cleanup paths.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId, 3, "review-candidate", "review-candidate", "Review changed acquisition, subscription, cancellation and cleanup paths.");
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", Question)];
     private const string EscalationText = "Escalate only when a missing or conflicting ownership/business boundary contract requires a policy decision. If external lifetime or borrowed ownership cannot be established, report uncertainty.";
     public Rule Descriptor => RuleDescriptor;
-    public int BatchNumber => 30;
     public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
     public string EscalationCondition => EscalationText;
-    public string EscalatedReviewerClass => "planner";
 
-    public RuleModuleResult Evaluate(RuleContext context)
+    public RuleModuleResult Evaluate(RuleContext context) => RuleModuleResult.Subjects(BehaviorReviewSupport.Collect(context,
+        "resource lifecycle", "Borrowed resources must not necessarily be disposed by their consumer.", IsResourceSignal, IsSyntacticSignal, refine: Refine));
+
+    private static bool IsSyntacticSignal(SyntaxNode node) => node switch
     {
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Document document in context.ReportingDocuments)
+        UsingStatementSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax => true,
+        LocalDeclarationStatementSyntax declaration => declaration.UsingKeyword != default,
+        InvocationExpressionSyntax invocation => (invocation.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText is "Dispose" or "DisposeAsync" or "Cancel" or "Register",
+        AssignmentExpressionSyntax assignment => assignment.IsKind(SyntaxKind.AddAssignmentExpression) || assignment.IsKind(SyntaxKind.SubtractAssignmentExpression),
+        _ => false
+    };
+
+    private static ReviewSubject Refine(RuleContext context, Document document, SemanticModel model, SyntaxNode node, ISymbol? owner, ReviewSubject subject)
+    {
+        string observed = node switch
         {
-            if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
-            SyntaxNode root = context.Root(document);
-            SemanticModel model = context.SemanticModel(document);
-            string path = context.RelativePath(document);
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (SyntaxNode node in root.DescendantNodes().Where(candidate => IsResourceSignal(candidate, model)).OrderBy(candidate => candidate.SpanStart))
+            AssignmentExpressionSyntax assignment => "Compiler-resolved event " + model.GetSymbolInfo(assignment.Left).Symbol?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat) +
+                (assignment.IsKind(SyntaxKind.AddAssignmentExpression) ? " subscription (+=)" : " unsubscription (-=)"),
+            ObjectCreationExpressionSyntax allocation => "Compiler-resolved resource allocation type: " + model.GetTypeInfo(allocation).Type?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+            InvocationExpressionSyntax invocation => "Compiler-resolved lifecycle invocation: " + model.GetSymbolInfo(invocation).Symbol?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+            _ => "Explicit using/await using lifecycle construct"
+        };
+        return subject with
+        {
+            ObservedSignal = observed + "; other lifecycle paths, exception propagation and external ownership are not inferred.",
+            EvidenceLimitation = "Only same-owner source operations are included; exceptional, cancellation, and external ownership paths may remain unknown.",
+            Enrich = (_, selected) =>
             {
-                ISymbol? owner = BehaviorReviewSupport.DeclaredOwner(context, document, node);
-                if (node is ObjectCreationExpressionSyntax creation)
-                {
-                    ITypeSymbol? type = model.GetTypeInfo(creation).Type;
-                    if (type is not null && !IsDisposable(type) && !creation.Type.ToString().Contains("CancellationTokenSource", StringComparison.Ordinal)) { continue; }
-                }
-                ReviewSubject subject = BehaviorReviewSupport.Create(context, document, node, owner, "resource lifecycle", "Borrowed resources must not necessarily be disposed by their consumer.", ordinals);
                 SyntaxNode? ownerNode = BehaviorReviewSupport.OwnerNode(node);
-                SyntaxNode[] lifecycleNodes = ownerNode?.DescendantNodesAndSelf().Where(candidate => IsResourceSignal(candidate, model)).ToArray() ?? [node];
-                ReviewAnchor[] lifecycle = lifecycleNodes.Where(candidate => !ReferenceEquals(candidate, node)).Select(candidate =>
-                    ReviewRelationshipFacts.Anchor(context, context.Tree(document), candidate.Span,
-                        candidate is InvocationExpressionSyntax call ? model.GetSymbolInfo(call).Symbol : candidate is ObjectCreationExpressionSyntax creation ? model.GetTypeInfo(creation).Type : null,
-                        "related-acquisition-use-or-release-in-owner")).Distinct().ToArray();
-                string observed = node switch
-                {
-                    AssignmentExpressionSyntax assignment => "Compiler-resolved event " + model.GetSymbolInfo(assignment.Left).Symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) +
-                        (assignment.IsKind(SyntaxKind.AddAssignmentExpression) ? " subscription (+=)" : " unsubscription (-=)"),
-                    ObjectCreationExpressionSyntax allocation => "Compiler-resolved resource allocation type: " + model.GetTypeInfo(allocation).Type?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    InvocationExpressionSyntax invocation => "Compiler-resolved lifecycle invocation: " + model.GetSymbolInfo(invocation).Symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    _ => "Explicit using/await using lifecycle construct"
-                };
-                subjects.Add(subject with { RelatedAnchors = lifecycle, ObservedSignal = observed + "; related operations in the same owner: " + lifecycle.Length +
-                    "; other lifecycle paths, exception propagation and external ownership are not inferred.",
-                    EvidenceLimitation = "Only same-owner source operations are included; exceptional, cancellation, and external ownership paths may remain unknown." });
+                ReviewAnchor[] lifecycle = (ownerNode?.DescendantNodesAndSelf().Where(candidate => IsSyntacticSignal(candidate) && IsResourceSignal(candidate, model)) ?? [])
+                    .Where(candidate => !ReferenceEquals(candidate, node)).Select(candidate =>
+                        ReviewRelationshipFacts.Anchor(context, context.Tree(document), candidate.Span,
+                            candidate is InvocationExpressionSyntax call ? model.GetSymbolInfo(call).Symbol : candidate is ObjectCreationExpressionSyntax creation ? model.GetTypeInfo(creation).Type : null,
+                            "related-acquisition-use-or-release-in-owner")).Distinct().ToArray();
+                return selected with { RelatedAnchors = lifecycle };
             }
-            if (subjects.Any(subject => subject.Item.Path == path)) { sources.TryAdd(path, context.Text(document).ToString()); }
-        }
-        return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [], ReviewerClass = "implementer" };
+        };
     }
 
     private static bool IsResourceSignal(SyntaxNode node, SemanticModel model) => node switch

@@ -183,5 +183,5 @@ internal static class ControlledProjectGraph
 
     /// <summary>Command-scoped dependencies whose only expensive boundary is the controlled project graph (repository facts stay unborn and clean).</summary>
     internal static HygieneDependencies Dependencies(params ControlledProject[] graph) =>
-        ControlledDependencies.UnbornCleanRepository() with { Projects = Acquisition(graph) };
+        ControlledDependencies.Fixture(Acquisition(graph));
 }

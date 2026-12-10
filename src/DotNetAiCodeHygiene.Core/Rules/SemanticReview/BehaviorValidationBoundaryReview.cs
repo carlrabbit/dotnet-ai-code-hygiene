@@ -7,7 +7,7 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
 {
     internal const string RuleId = "behavior.validation.boundary";
     private const string Question = "Is the actual invariant enforced where untrusted data enters without redundant interior checks or unjustified assumptions?";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-batch", "review-batch", "Review changed input and validation boundaries with explicit binding evidence.", true);
+    private static readonly Rule RuleDescriptor = new(RuleId, 3, "review-candidate", "review-candidate", "Review changed input and validation boundaries with explicit binding evidence.");
     private static readonly ReviewQuestion[] RuleQuestions = [new("Q1", Question)];
     private const string EscalationText = "Escalate a missing or conflicting business, security, or data-boundary contract to the planner. Runtime binder or serializer behavior that cannot be established from loaded source remains uncertain.";
     private static readonly HashSet<string> BoundaryAttributes = new(StringComparer.Ordinal)
@@ -19,51 +19,52 @@ internal sealed class BehaviorValidationBoundaryReviewRuleModule : ISemanticRevi
         "System.ComponentModel.DataAnnotations.RegularExpressionAttribute", "System.ComponentModel.DataAnnotations.CustomValidationAttribute"
     };
     public Rule Descriptor => RuleDescriptor;
-    public int BatchNumber => 28;
     public IReadOnlyList<ReviewQuestion> Questions => RuleQuestions;
     public string EscalationCondition => EscalationText;
-    public string EscalatedReviewerClass => "planner";
 
-    public RuleModuleResult Evaluate(RuleContext context)
+    public RuleModuleResult Evaluate(RuleContext context) => RuleModuleResult.Subjects(BehaviorReviewSupport.Collect(context,
+        "input/validation boundary", "Compiler nullability alone is not runtime JSON validation; actual configured binders matter.",
+        IsInputSignal, IsSyntacticSignal, node => node is MethodDeclarationSyntax ? Projections.Header(node) : Projections.Tokens(node), Refine));
+
+    private static bool IsSyntacticSignal(SyntaxNode node) => node switch
     {
-        var subjects = new List<ReviewSubject>();
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Document document in context.ReportingDocuments)
+        ParameterSyntax parameter => parameter.AttributeLists.Count > 0,
+        MethodDeclarationSyntax method => method.AttributeLists.Count > 0,
+        InvocationExpressionSyntax invocation => (invocation.Expression switch
         {
-            if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
-            SyntaxNode root = context.Root(document);
-            SemanticModel model = context.SemanticModel(document);
-            string path = context.RelativePath(document);
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (SyntaxNode node in root.DescendantNodes().Where(candidate => IsInputSignal(candidate, model)).OrderBy(candidate => candidate.SpanStart))
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+            _ => ""
+        }) is "Deserialize" or "Validate" or "TryValidateModel" or "TryUpdateModelAsync" or "Bind",
+        _ => false
+    };
+
+    private static ReviewSubject Refine(RuleContext context, Document document, SemanticModel model, SyntaxNode node, ISymbol? owner, ReviewSubject subject)
+    {
+        ISymbol?[] relatedSymbols = node switch
+        {
+            ParameterSyntax parameter => [owner, model.GetTypeInfo(parameter.Type!).Type],
+            MethodDeclarationSyntax method => [owner, .. method.ParameterList.Parameters.Select(parameter => model.GetTypeInfo(parameter.Type!).Type)],
+            InvocationExpressionSyntax invocation => new ISymbol?[] { model.GetSymbolInfo(invocation).Symbol, owner }
+                .Concat((model.GetSymbolInfo(invocation).Symbol as IMethodSymbol)?.TypeArguments.Cast<ISymbol?>() ?? []).ToArray(),
+            _ => [owner]
+        };
+        string exactSignal = node switch
+        {
+            ParameterSyntax parameter => "Compiler-resolved boundary attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(parameter)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
+            MethodDeclarationSyntax method => "Compiler-resolved endpoint attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(method)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
+            InvocationExpressionSyntax invocation => "Compiler-resolved input/binder/serializer method: " + model.GetSymbolInfo(invocation).Symbol?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
+            _ => "Compiler-resolved input boundary signal"
+        };
+        return subject with
+        {
+            ObservedSignal = exactSignal + "; effective runtime binder/serializer configuration is not inferred from this source signal.",
+            Enrich = (_, selected) => selected with
             {
-                ISymbol? owner = BehaviorReviewSupport.DeclaredOwner(context, document, node);
-                ReviewSubject subject = BehaviorReviewSupport.Create(context, document, node, owner, "input/validation boundary", "Compiler nullability alone is not runtime JSON validation; actual configured binders matter.", ordinals);
-                ISymbol?[] relatedSymbols = node switch
-                {
-                    ParameterSyntax parameter => [owner, model.GetTypeInfo(parameter.Type!).Type],
-                    MethodDeclarationSyntax method => [owner, .. method.ParameterList.Parameters.Select(parameter => model.GetTypeInfo(parameter.Type!).Type)],
-                    InvocationExpressionSyntax invocation => new ISymbol?[] { model.GetSymbolInfo(invocation).Symbol, owner }
-                        .Concat((model.GetSymbolInfo(invocation).Symbol as IMethodSymbol)?.TypeArguments.Cast<ISymbol?>() ?? []).ToArray(),
-                    _ => [owner]
-                };
-                string exactSignal = node switch
-                {
-                    ParameterSyntax parameter => "Compiler-resolved boundary attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(parameter)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
-                    MethodDeclarationSyntax method => "Compiler-resolved endpoint attribute(s): " + string.Join(", ", model.GetDeclaredSymbol(method)?.GetAttributes().Select(attribute => attribute.AttributeClass?.ToDisplayString()).Where(name => name is not null) ?? []),
-                    InvocationExpressionSyntax invocation => "Compiler-resolved input/binder/serializer method: " + model.GetSymbolInfo(invocation).Symbol?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    _ => "Compiler-resolved input boundary signal"
-                };
-                subjects.Add(subject with { ObservedSignal = exactSignal + "; effective runtime binder/serializer configuration is not inferred from this source signal.",
-                    Enrich = (_, selected) => selected with
-                    {
-                        RelatedAnchors = ReviewRelationshipFacts.RelatedSymbols(context, relatedSymbols, "boundary-owner-dto-or-serializer-source-declaration"),
-                        EvidenceLimitation = "Effective runtime binder, serializer options, and validation registration were not established from the source boundary signal."
-                    } });
+                RelatedAnchors = ReviewRelationshipFacts.RelatedSymbols(context, relatedSymbols, "boundary-owner-dto-or-serializer-source-declaration"),
+                EvidenceLimitation = "Effective runtime binder, serializer options, and validation registration were not established from the source boundary signal."
             }
-            if (subjects.Any(subject => subject.Item.Path == path)) { sources.TryAdd(path, context.Text(document).ToString()); }
-        }
-        return new RuleModuleResult([], subjects, sources) with { SelectedReviewSubjects = [], ReviewerClass = "implementer" };
+        };
     }
 
     private static bool IsInputSignal(SyntaxNode node, SemanticModel model)
