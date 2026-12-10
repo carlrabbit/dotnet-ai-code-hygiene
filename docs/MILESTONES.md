@@ -414,3 +414,4 @@ Read-only full/exact-commit differential scanning with rule-specific locality, n
 
 Primary milestone: `docs/milestones/M0052-hygiene-scanner-redesign.md`.
 Planner-seeded ledger: `.execution/M0052-hygiene-scanner-redesign.md`.
+Technical implementation seeds: `docs/milestones/M0052-hygiene-scanner-redesign-technical-seeds.md`.
