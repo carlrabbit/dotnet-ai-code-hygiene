@@ -309,11 +309,16 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                 continue;
             }
 
-            (SemanticModel model, SyntaxTree bound) = context.BindOld(context.Session.GetCompilation(owner), deleted.Old.Tree, null);
+            (SemanticModel model, SyntaxTree bound) = context.BindOld(
+                context.Session.GetCompilation(owner),
+                deleted.Old.Tree,
+                null
+            );
 
             foreach (MethodDeclarationSyntax method in methods.Select(method => RuleContext.Rebound(bound, method)))
             {
-                if (model.GetDeclaredSymbol(method) is not IMethodSymbol test || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol test
+                    || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
                 {
                     continue;
                 }
@@ -394,13 +399,17 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                                     tree,
                                     testMethod.Span,
                                     test,
-                                    references.Select(reference => ReviewRelationshipFacts.KeyOf(context, reference)).ToHashSet(StringComparer.Ordinal),
+                                    references.Select(reference => ReviewRelationshipFacts.KeyOf(context, reference)).ToHashSet(
+                                        StringComparer.Ordinal
+                                    ),
                                     references.Where(reference => reference.ContainingType is not null).Select(
                                         reference => ReviewRelationshipFacts.KeyOf(context, reference.ContainingType)
                                     ).ToHashSet(
                                         StringComparer.Ordinal
                                     ),
-                                    references.OfType<INamedTypeSymbol>().Select(reference => ReviewRelationshipFacts.KeyOf(context, reference)).ToHashSet(
+                                    references.OfType<INamedTypeSymbol>().Select(
+                                        reference => ReviewRelationshipFacts.KeyOf(context, reference)
+                                    ).ToHashSet(
                                         StringComparer.Ordinal
                                     )
                                 )

@@ -50,7 +50,8 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
 
             foreach (SyntaxNode node in root.DescendantNodes().Where(
                 n => unchanged
-                    ? n is InvocationExpressionSyntax call && context.ChangedMethodContractNames().Contains(RuleContext.InvokedName(call))
+                    ? n is InvocationExpressionSyntax call
+                        && context.ChangedMethodContractNames().Contains(RuleContext.InvokedName(call))
                     : n is BaseTypeDeclarationSyntax
                         or MethodDeclarationSyntax
                         or PropertyDeclarationSyntax
@@ -75,7 +76,9 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                 ISymbol? target = node is InvocationExpressionSyntax ? symbol : null;
 
                 // The provider's project is resolved from its declaring syntax, which follows a project reference to the originating project.
-                string? providerProject = target is null ? null : ReviewRelationshipFacts.SourceProjectOf(context, target);
+                string? providerProject = target is null
+                    ? null
+                    : ReviewRelationshipFacts.SourceProjectOf(context, target);
 
                 bool crossProject = providerProject is not null
                     && !string.Equals(providerProject, context.ProjectIdentity(document), StringComparison.Ordinal);
@@ -90,7 +93,9 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                     ? context.Admit(document, node, "public boundary changed", Projections.Header)
                     : context.AdmitEdit(document, node.Span, "cross-project call changed");
 
-                bool viaProvider = reason is null && crossProject && context.ContractChanged(target);
+                bool viaProvider = reason is null
+                    && crossProject
+                    && context.ContractChanged(target);
 
                 if (viaProvider)
                 {
@@ -145,7 +150,9 @@ internal sealed class BoundaryOwnershipReviewRuleModule : ISemanticReviewRuleMod
                     ? ReviewRelationshipFacts.Declarations(
                         context,
                         target,
-                        viaProvider ? "changed-provider-contract" : "compiler-resolved-provider-contract-or-symbol"
+                        viaProvider
+                            ? "changed-provider-contract"
+                            : "compiler-resolved-provider-contract-or-symbol"
                     ).FirstOrDefault()
                     : null;
 

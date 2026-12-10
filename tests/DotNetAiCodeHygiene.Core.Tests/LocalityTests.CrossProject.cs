@@ -19,19 +19,23 @@ public sealed partial class LocalityTests
     private const string WorkConsumer = "using P;\n\npublic class UsesWork\n{\n    internal int Go(int v) => Api.Work(v);\n}\n";
     private const string OtherConsumer = "using P;\n\npublic class UsesOther\n{\n    internal int Go(int v) => Api.Other(v);\n}\n";
 
-    private static Scenario ProviderConsumer(string provider) => Scenario.Create(
-        Project("src/Provider/Provider.csproj", new Dictionary<string, string> { ["src/Provider/Api.cs"] = provider }),
-        Project(
-            "src/Consumer/Consumer.csproj",
-            new Dictionary<string, string>
-            {
-                ["src/Consumer/UsesWork.cs"] = WorkConsumer,
-                ["src/Consumer/UsesOther.cs"] = OtherConsumer
-            },
-            null,
-            "src/Provider/Provider.csproj"
-        )
-    );
+    private static Scenario ProviderConsumer(string provider) =>
+        Scenario.Create(
+            Project(
+                "src/Provider/Provider.csproj",
+                new Dictionary<string, string> { ["src/Provider/Api.cs"] = provider }
+            ),
+            Project(
+                "src/Consumer/Consumer.csproj",
+                new Dictionary<string, string>
+                {
+                    ["src/Consumer/UsesWork.cs"] = WorkConsumer,
+                    ["src/Consumer/UsesOther.cs"] = OtherConsumer
+                },
+                null,
+                "src/Provider/Provider.csproj"
+            )
+        );
 
     [Test]
     public async Task UnchangedConsumerInAnotherProjectIsSelectedByAChangedProviderContractAndAnchoredAtTheProvider()
@@ -39,7 +43,10 @@ public sealed partial class LocalityTests
         using Scenario scenario = ProviderConsumer(Provider.Replace("Work(int v)", "Work(int v, int extra = 0)"));
 
         ScanResult result = scenario.Delta(Scenario.Set(scenario.Modify("src/Provider/Api.cs", Provider)), BoundaryRule);
-        ReviewItem item = result.Candidates.Select(candidate => candidate.Item).Single(item => item.Path == "src/Consumer/UsesWork.cs");
+
+        ReviewItem item = result.Candidates.Select(candidate => candidate.Item).Single(
+            item => item.Path == "src/Consumer/UsesWork.cs"
+        );
 
         await Assert.That(item.PrimaryAnchor!.Path).IsEqualTo("src/Provider/Api.cs");
         await Assert.That(item.PrimaryAnchor.Project).IsEqualTo("src/Provider/Provider.csproj");
@@ -59,11 +66,17 @@ public sealed partial class LocalityTests
     [Test]
     public async Task ProviderBodyOnlyChangeSelectsNoUnchangedConsumer()
     {
-        using Scenario scenario = ProviderConsumer(Provider.Replace("Work(int v) { return v; }", "Work(int v) { return v + 1; }"));
+        using Scenario scenario = ProviderConsumer(
+            Provider.Replace("Work(int v) { return v; }", "Work(int v) { return v + 1; }")
+        );
 
         ScanResult result = scenario.Delta(Scenario.Set(scenario.Modify("src/Provider/Api.cs", Provider)), BoundaryRule);
 
-        await Assert.That(result.Candidates.Any(candidate => candidate.Item.Path.StartsWith("src/Consumer/", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(
+            result.Candidates.Any(
+                candidate => candidate.Item.Path.StartsWith("src/Consumer/", StringComparison.Ordinal)
+            )
+        ).IsFalse();
     }
 
     private const string Store = "namespace Contracts\n{\n    public interface IStore { void S(); }\n}\n";
@@ -80,7 +93,9 @@ public sealed partial class LocalityTests
                 "src/App.csproj",
                 new Dictionary<string, string>
                 {
-                    ["src/Store.cs"] = Store, ["src/A.cs"] = workerA, ["src/B.cs"] = workerB
+                    ["src/Store.cs"] = Store,
+                    ["src/A.cs"] = workerA,
+                    ["src/B.cs"] = workerB
                 }
             )
         );
@@ -93,7 +108,10 @@ public sealed partial class LocalityTests
         string[] reasons = (item.LocalityReason ?? "").Split("; ");
 
         await Assert.That(reasons.Any(reason => reason.Contains("added: Worker now lists", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(reasons.Any(reason => reason.Contains("removed: Worker no longer lists", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            reasons.Any(reason => reason.Contains("removed: Worker no longer lists", StringComparison.Ordinal))
+        ).IsTrue();
     }
 
     [Test]
@@ -103,7 +121,10 @@ public sealed partial class LocalityTests
         const string survivor = "namespace ComponentB\n{\n    public class Worker : Contracts.IStore { public void S() { } }\n}\n";
 
         using Scenario scenario = Scenario.Create(
-            Project("src/App.csproj", new Dictionary<string, string> { ["src/Store.cs"] = Store, ["src/B.cs"] = survivor })
+            Project(
+                "src/App.csproj",
+                new Dictionary<string, string> { ["src/Store.cs"] = Store, ["src/B.cs"] = survivor }
+            )
         );
 
         ReviewItem item = scenario.Delta(Scenario.Set(Scenario.Delete("src/A.cs", deleted)), AbstractionRule).Candidates.Single().Item;
@@ -130,12 +151,18 @@ public sealed partial class LocalityTests
         const string deleted = "namespace Svc\n{\n    public class Worker : Contracts.IStore { public void S() { } }\n}\n";
 
         using Scenario local = Scenario.Create(
-            Project("src/App.csproj", new Dictionary<string, string> { ["src/Store.cs"] = Store, ["src/Other.cs"] = unrelated })
+            Project(
+                "src/App.csproj",
+                new Dictionary<string, string> { ["src/Store.cs"] = Store, ["src/Other.cs"] = unrelated }
+            )
         );
 
         ScanResult localResult = local.Delta(Scenario.Set(Scenario.Delete("src/Worker.cs", deleted)), AbstractionRule);
 
-        await Assert.That(localResult.Candidates.Select(candidate => candidate.Item.Path).ToArray()).IsEquivalentTo(["src/Store.cs"]);
+        await Assert.That(localResult.Candidates.Select(candidate => candidate.Item.Path).ToArray()).IsEquivalentTo(
+            ["src/Store.cs"]
+        );
+
         await Assert.That(localResult.Notes.Any(note => note.Contains("ambiguous", StringComparison.Ordinal))).IsFalse();
 
         // The explicitly qualified target is in a referenced project while the referencing project declares an unrelated IStore.
@@ -143,7 +170,9 @@ public sealed partial class LocalityTests
             Project("src/Lib/Lib.csproj", new Dictionary<string, string> { ["src/Lib/Store.cs"] = Store }),
             Project(
                 "src/App/App.csproj",
-                new Dictionary<string, string> { ["src/App/Other.cs"] = unrelated.Replace("namespace Other", "namespace Svc") },
+                new Dictionary<string, string> {
+                    ["src/App/Other.cs"] = unrelated.Replace("namespace Other", "namespace Svc")
+                },
                 null,
                 "src/Lib/Lib.csproj"
             )
@@ -196,10 +225,15 @@ public sealed partial class LocalityTests
             )
         );
 
-        ReviewItem item = scenario.Delta(Scenario.Set(scenario.Modify("src/P1/IFoo.cs", Foo)), AbstractionRule).Candidates.Single(candidate => candidate.Item.Symbol == "N.IFoo").Item;
+        ReviewItem item = scenario.Delta(Scenario.Set(scenario.Modify("src/P1/IFoo.cs", Foo)), AbstractionRule).Candidates.Single(
+            candidate => candidate.Item.Symbol == "N.IFoo"
+        ).Item;
 
         await Assert.That(item.RelatedAnchors!.Any(anchor => anchor.Path == "src/P1/Impl.cs")).IsTrue();
-        await Assert.That(item.RelatedAnchors!.Any(anchor => anchor.Path.StartsWith("src/P2/", StringComparison.Ordinal))).IsFalse();
+
+        await Assert.That(
+            item.RelatedAnchors!.Any(anchor => anchor.Path.StartsWith("src/P2/", StringComparison.Ordinal))
+        ).IsFalse();
     }
 
     [Test]
@@ -208,7 +242,9 @@ public sealed partial class LocalityTests
         using Scenario scenario = Scenario.Create(
             Project(
                 "src/Lib/Lib.csproj",
-                new Dictionary<string, string> { ["src/Lib/IFoo.cs"] = Foo.Replace("void Go();", "void Go(); void More();") },
+                new Dictionary<string, string> {
+                    ["src/Lib/IFoo.cs"] = Foo.Replace("void Go();", "void Go(); void More();")
+                },
                 "Same"
             ),
             Project(
@@ -222,13 +258,16 @@ public sealed partial class LocalityTests
             )
         );
 
-        ReviewItem item = scenario.Delta(Scenario.Set(scenario.Modify("src/Lib/IFoo.cs", Foo)), AbstractionRule).Candidates.Single(candidate => candidate.Item.Symbol == "N.IFoo").Item;
+        ReviewItem item = scenario.Delta(Scenario.Set(scenario.Modify("src/Lib/IFoo.cs", Foo)), AbstractionRule).Candidates.Single(
+            candidate => candidate.Item.Symbol == "N.IFoo"
+        ).Item;
 
         await Assert.That(item.PrimaryAnchor!.Project).IsEqualTo("src/Lib/Lib.csproj");
 
         await Assert.That(
             item.RelatedAnchors!.Any(
-                anchor => anchor.Path == "src/App/Impl.cs" && anchor.Relation == "compiler-resolved-abstraction-implementation"
+                anchor => anchor.Path == "src/App/Impl.cs"
+                    && anchor.Relation == "compiler-resolved-abstraction-implementation"
             )
         ).IsTrue();
     }
@@ -252,7 +291,11 @@ public sealed partial class LocalityTests
             )
         );
 
-        ScanResult result = scenario.Delta(Scenario.Set(Scenario.Delete("src/Tests/ServiceTests.cs", deletedTest)), TestRule);
+        ScanResult result = scenario.Delta(
+            Scenario.Set(Scenario.Delete("src/Tests/ServiceTests.cs", deletedTest)),
+            TestRule
+        );
+
         ReviewItem[] items = result.Candidates.Select(candidate => candidate.Item).ToArray();
 
         ReviewItem run = items.Single(item => item.Symbol.EndsWith("Run(int)", StringComparison.Ordinal));
@@ -267,12 +310,18 @@ public sealed partial class LocalityTests
     public async Task DeletedProviderMethodIsDisclosedAsUnattributedAndInventsNoCallerRelationship()
     {
         using Scenario scenario = Scenario.Create(
-            Project("src/Consumer/Consumer.csproj", new Dictionary<string, string> { ["src/Consumer/UsesWork.cs"] = WorkConsumer })
+            Project(
+                "src/Consumer/Consumer.csproj",
+                new Dictionary<string, string> { ["src/Consumer/UsesWork.cs"] = WorkConsumer }
+            )
         );
 
         ScanResult result = scenario.Delta(Scenario.Set(Scenario.Delete("src/Provider/Api.cs", Provider)), BoundaryRule);
 
         await Assert.That(result.Candidates).IsEmpty();
-        await Assert.That(result.Notes.Any(note => note.Contains("does not attribute surviving callers", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            result.Notes.Any(note => note.Contains("does not attribute surviving callers", StringComparison.Ordinal))
+        ).IsTrue();
     }
 }

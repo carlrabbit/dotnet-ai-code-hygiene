@@ -76,7 +76,8 @@ internal static class ReviewRelationshipFacts
 
     /// <summary>The identity of the loaded source project that declares the symbol (following project references), or null for metadata.</summary>
     internal static string? SourceProjectOf(RuleContext context, ISymbol symbol) =>
-        OwnerOf(context, symbol.OriginalDefinition) is string owner && owner.StartsWith("project:", StringComparison.Ordinal)
+        OwnerOf(context, symbol.OriginalDefinition) is string owner
+            && owner.StartsWith("project:", StringComparison.Ordinal)
             ? owner["project:".Length..]
             : null;
 
@@ -104,7 +105,9 @@ internal static class ReviewRelationshipFacts
         {
             foreach (Location location in current.Locations)
             {
-                if (location.IsInSource && location.SourceTree is not null && owners.TryGetValue(location.SourceTree, out string? owner))
+                if (location.IsInSource
+                    && location.SourceTree is not null
+                    && owners.TryGetValue(location.SourceTree, out string? owner))
                 {
                     return owner;
                 }

@@ -102,7 +102,9 @@ public sealed class SdkInteropTests
                 new[] { "Consumer/Caller.cs", "Provider/Greeter.cs" }
             );
 
-            ReviewItem consumer = differential.Candidates.Select(candidate => candidate.Item).Single(item => item.Path == "Consumer/Caller.cs");
+            ReviewItem consumer = differential.Candidates.Select(candidate => candidate.Item).Single(
+                item => item.Path == "Consumer/Caller.cs"
+            );
 
             await Assert.That(consumer.PrimaryAnchor!.Path).IsEqualTo("Provider/Greeter.cs");
             await Assert.That(consumer.PrimaryAnchor.Project).IsEqualTo("Provider/Provider.csproj");

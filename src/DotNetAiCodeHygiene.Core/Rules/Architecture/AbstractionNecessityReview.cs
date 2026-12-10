@@ -309,7 +309,15 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                         (oldModel, oldTree) = context.BindOld(context.Compilation(document), old.Tree, currentTree);
                     }
 
-                    INamedTypeSymbol? abstraction = oldModel is null ? null : Resolve(context, oldModel, RuleContext.Rebound(oldTree!, entry.Type), implementation.Identifier.ValueText, context.RelativePath(document));
+                    INamedTypeSymbol? abstraction = oldModel is null
+                        ? null
+                        : Resolve(
+                            context,
+                            oldModel,
+                            RuleContext.Rebound(oldTree!, entry.Type),
+                            implementation.Identifier.ValueText,
+                            context.RelativePath(document)
+                        );
 
                     if (abstraction is null
                         || (type is not null && Implements(context, type, abstraction)))
@@ -409,13 +417,23 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                         continue;
                     }
 
-                    (SemanticModel model, SyntaxTree bound) = context.BindOld(context.Session.GetCompilation(owner), deleted.Old.Tree, null);
+                    (SemanticModel model, SyntaxTree bound) = context.BindOld(
+                        context.Session.GetCompilation(owner),
+                        deleted.Old.Tree,
+                        null
+                    );
 
                     foreach (BaseTypeDeclarationSyntax type in types.Select(type => RuleContext.Rebound(bound, type)))
                     {
                         foreach (BaseTypeSyntax entry in type.BaseList!.Types)
                         {
-                            INamedTypeSymbol? abstraction = Resolve(context, model, entry.Type, type.Identifier.ValueText, deleted.Path);
+                            INamedTypeSymbol? abstraction = Resolve(
+                                context,
+                                model,
+                                entry.Type,
+                                type.Identifier.ValueText,
+                                deleted.Path
+                            );
 
                             if (abstraction is null || DeclarationKeys.KeyOf(type) is not string typeKey)
                             {

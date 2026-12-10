@@ -512,7 +512,11 @@ internal sealed class RuleContext
         {
             string[] names = deleted.Old.Root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Select(
                 method => method.Identifier.ValueText
-            ).Distinct(StringComparer.Ordinal).Take(5).ToArray();
+            ).Distinct(
+                StringComparer.Ordinal
+            ).Take(
+                5
+            ).ToArray();
 
             if (names.Length > 0)
             {
@@ -528,19 +532,27 @@ internal sealed class RuleContext
     /// old version of a current tree, otherwise added), parsed with the project's own options. Returns the semantic model and the
     /// rebound tree; nodes of the old tree are located in it by kind and span.
     /// </summary>
-    internal (SemanticModel Model, SyntaxTree Tree) BindOld(Compilation compilation, SyntaxTree old, SyntaxTree? replaces)
+    internal (SemanticModel Model, SyntaxTree Tree) BindOld(
+        Compilation compilation,
+        SyntaxTree old,
+        SyntaxTree? replaces
+    )
     {
         SyntaxTree tree = compilation.SyntaxTrees.FirstOrDefault()?.Options is { } options
             ? old.WithRootAndOptions(old.GetRoot(), options)
             : old;
 
-        Compilation bound = replaces is null ? compilation.AddSyntaxTrees(tree) : compilation.ReplaceSyntaxTree(replaces, tree);
+        Compilation bound = replaces is null
+            ? compilation.AddSyntaxTrees(tree)
+            : compilation.ReplaceSyntaxTree(replaces, tree);
 
         return (bound.GetSemanticModel(tree), tree);
     }
 
     internal static T Rebound<T>(SyntaxTree tree, T node) where T : SyntaxNode =>
-        tree.GetRoot().DescendantNodesAndSelf().OfType<T>().First(candidate => candidate.Span == node.Span && candidate.RawKind == node.RawKind);
+        tree.GetRoot().DescendantNodesAndSelf().OfType<T>().First(
+            candidate => candidate.Span == node.Span && candidate.RawKind == node.RawKind
+        );
 
     /// <summary>The simple name an invocation calls (member, identifier or generic name), or empty.</summary>
     internal static string InvokedName(Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax invocation) => invocation.Expression switch
