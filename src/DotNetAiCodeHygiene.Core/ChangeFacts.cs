@@ -95,7 +95,16 @@ internal sealed class ChangeFacts(RuleContext context, ChangeSet changes)
     ).Select(
         file => new DeletedSource(
             file.Path,
-            new OldFile(file, CSharpSyntaxTree.ParseText(string.Join("\n", file.Hunks.SelectMany(hunk => hunk.RemovedLines).Select(line => line.TrimEnd('\r'))), path: file.Path))
+            new OldFile(
+                file,
+                CSharpSyntaxTree.ParseText(
+                    string.Join(
+                        "\n",
+                        file.Hunks.SelectMany(hunk => hunk.RemovedLines).Select(line => line.TrimEnd('\r'))
+                    ),
+                    path: file.Path
+                )
+            )
         )
     ).ToArray();
 

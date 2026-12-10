@@ -45,7 +45,9 @@ internal sealed class BehaviorResourceOwnershipReviewRuleModule : ISemanticRevie
     {
         string? released = removed switch
         {
-            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } call when member.Name.Identifier.ValueText is "Dispose" or "DisposeAsync" or "Cancel" => member.Expression.ToString(),
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } call when member.Name.Identifier.ValueText is "Dispose"
+                or "DisposeAsync"
+                or "Cancel" => member.Expression.ToString(),
             AssignmentExpressionSyntax assignment when assignment.IsKind(SyntaxKind.SubtractAssignmentExpression) => assignment.Left.ToString(),
             UsingStatementSyntax scope => scope.Declaration?.Variables.FirstOrDefault()?.Identifier.ValueText ?? scope.Expression?.ToString(),
             LocalDeclarationStatementSyntax declaration when declaration.UsingKeyword != default => declaration.Declaration.Variables.FirstOrDefault()?.Identifier.ValueText,

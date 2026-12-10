@@ -107,3 +107,29 @@ Implemented on PR #81. Hygiene remains dormant (not reactivated, released or dep
 **Decisions.** Symbol identities use `CSharpErrorMessageFormat` (the fully qualified format collided on bare method names). A delta without added or modified C# loads no project. Removed commands fail as invalid invocations (exit 2). Config is read-only with `enabledRules` for the German rule.
 
 **Deviations and limitations.** Renames are delete plus add; project/config-only changes do not select C#; deletion effects on other files are not attributed; only changed documents are scanned (an unchanged forwarder whose callee changed elsewhere is not reached); old-side signals are syntactic approximations; project load is all-or-nothing; the metrics report has one span plus Git launch spans (no finer project-load/rule breakdown). Historical research and milestone records were left as written. Qualification script `eng/release/qualify-hygiene.ps1` is historical and was not run.
+
+### C1 correction completion (supersedes the locality and relationship claims above; the sections above stay as historical evidence)
+
+Implemented on PR #81 on top of reviewed head d59c5bf; Hygiene remains dormant.
+
+**Corrections.**
+- C1-01: a deletion-only C# delta no longer returns complete and empty; deleted files load projects and rules attribute them (`ChangeFacts.DeletedSources`). Indirection enumerates every eligible document syntactically and resolves only calls named like a changed contract, so an unchanged forwarder is admitted by a changed callee header (not a callee body edit); the item stays at the forwarder, the primary anchor is the changed callee. The other direct rules were audited and stay on changed documents, with relationship evidence as evidence only.
+- C1-02: abstraction (v4) compares individual base-list entries (added, removed, deleted with the file), anchors at the changed implementation or, for a deletion, at the surviving abstraction with the deleted file in the reason; identity is project qualified; a rename that keeps the relationship admits nothing; ambiguous or out-of-project deleted names are disclosed in the result notes.
+- C1-03: `AdmitSignal` pairs occurrences (mapped position, equal content after whitespace or comment edits, moves) instead of testing text membership; a removed occurrence admits a survivor only through a rule predicate (broader catch after a removed one; removal of the release of the same resource); duplicate ordinals are assigned to every confirmed signal so identities match between full and differential scans. Error contract, abstraction, indirection and resource rules moved to version 4.
+- C1-04: implementations, consumers, callers and test-reference facts are enumerated once per command in a lazy index keyed by owning assembly and documentation-comment ID (no display-name keys), including the enrichment in the test-coverage rule.
+- C1-05: 15 tests added to `LocalityTests` (partial file; two obsolete ones replaced) and one real-Git deletion-only test in `SdkInteropTests`; the RemovedSibling test was replaced by contrasting tests.
+- C1-06: PROJECT-GUIDANCE, DOCUMENTATION, HYGIENE, AGENT-HELP, ENGINEERING, skill, help text and dormant reference reconciled.
+
+**Validation (final, once each, after Autoformat).** Unit 56/56 (Core 49, CLI 7), Interop 7/7, Gate 1/1; `eng/validate-readme.ps1` passed. `eng/check-diff-whitespace.ps1` reports only two trailing-whitespace lines in the planner-authored C1 milestone file (markdown hard line breaks), left unchanged. No Stress, root aggregate, package or deployment. Git acquisition is unchanged (four processes), so the earlier process-count evidence stands.
+
+**Measurements (same disposable 2-project, 50-file fixture, Release, one run each; descriptive, noisy).**
+
+| Scenario | d59c5bf | C1 |
+|---|---|---|
+| Full scan | 15.5 s, 350 findings, 1100 candidates | 11.7 s, 350 findings, 1100 candidates |
+| Delta, 20 files edited | 6.5 s | 6.9 s, 20 candidates |
+| Delta, delete Type2.cs | 4.2 s, complete and empty (the defect) | 6.3 s, 1 candidate, complete |
+
+Candidate counts are equal in the full scan, so the work is comparable. The earlier 762-candidate figure in the first completion note predated the symbol-identity fix and understates the full scan; 1100 is the figure for both commits. The deterministic reuse evidence is the enumeration counter: one enumeration each of implementations and consumers for three abstractions, and one test-reference enumeration for three production candidates, each candidate keeping its own anchors. Residual costs: a full scan still pays the project load and semantic analysis, a delta that touches C# pays the project load (about 5 s) and the first request of each relationship family walks all compilations once; an unchanged-forwarder check adds a cheap syntactic walk of every eligible document.
+
+**Remaining limitations.** Only the abstraction and indirection rules attribute relationships beyond changed documents; a deleted test file's effect on production coverage, and a deleted callee or boundary provider, are not attributed (the result says so only where a deleted name cannot be resolved). Old base-list names are resolved in the current context by name; renames of the abstraction itself are not tracked. Removal predicates are syntactic and deliberately narrow (catch ordering, same-resource release). The deleted-file project is the nearest enclosing project directory.

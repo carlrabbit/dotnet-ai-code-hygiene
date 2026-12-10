@@ -16,7 +16,10 @@ internal sealed record HygieneConfig(
     IReadOnlyList<string> Notes
 )
 {
-    internal static HygieneConfig Default { get; } = new(
+    internal static HygieneConfig Default
+    {
+        get;
+    } = new(
         new HashSet<string>(StringComparer.Ordinal),
         new HashSet<string>(StringComparer.Ordinal),
         []

@@ -78,12 +78,17 @@ internal static class ReviewRelationshipFacts
             anchors.TryGetValue(KeyOf(symbol), out List<ReviewAnchor>? list) ? list : [];
     }
 
-    private static Index Build(RuleContext context, string family, Action<Compilation, SyntaxTree, SemanticModel, Action<ISymbol, ReviewAnchor>> visit) =>
+    private static Index Build(
+        RuleContext context,
+        string family,
+        Action<Compilation, SyntaxTree, SemanticModel, Action<ISymbol, ReviewAnchor>> visit
+    ) =>
         context.Session.GetFact(
             ("relationship-index", family),
             () =>
             {
                 context.CountRelationshipEnumeration(family);
+
                 Dictionary<string, List<ReviewAnchor>> anchors = new(StringComparer.Ordinal);
 
                 void Add(ISymbol key, ReviewAnchor anchor)
@@ -119,7 +124,12 @@ internal static class ReviewRelationshipFacts
         Build(
             context,
             "implementations",
-            (_, tree, model, add) =>
+            (
+                _,
+                tree,
+                model,
+                add
+            ) =>
             {
                 foreach (BaseTypeDeclarationSyntax declaration in tree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
                 {
@@ -142,13 +152,20 @@ internal static class ReviewRelationshipFacts
                     }
                 }
             }
-        ).Get(abstraction).ToArray();
+        ).Get(
+            abstraction
+        ).ToArray();
 
     internal static ReviewAnchor[] TypeConsumers(RuleContext context, INamedTypeSymbol abstraction) =>
         Build(
             context,
             "consumers",
-            (_, tree, model, add) =>
+            (
+                _,
+                tree,
+                model,
+                add
+            ) =>
             {
                 foreach (TypeSyntax typeSyntax in tree.GetRoot().DescendantNodes().OfType<TypeSyntax>())
                 {
@@ -180,7 +197,9 @@ internal static class ReviewRelationshipFacts
                     add(type, Anchor(context, tree, owner.Span, ownerSymbol, "compiler-resolved-abstraction-consumer"));
                 }
             }
-        ).Get(abstraction).ToArray();
+        ).Get(
+            abstraction
+        ).ToArray();
 
     private static IEnumerable<INamedTypeSymbol> BaseTypes(INamedTypeSymbol type)
     {

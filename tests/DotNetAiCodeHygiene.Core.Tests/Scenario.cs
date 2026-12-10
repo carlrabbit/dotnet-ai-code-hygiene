@@ -117,7 +117,9 @@ internal sealed class Scenario : IDisposable
     /// <summary>A full scan that also reports how often each relationship family was enumerated over the loaded projects.</summary>
     internal (ScanResult Result, IReadOnlyDictionary<string, int> Enumerations) FullObserved(params string[] ruleIds)
     {
-        IReadOnlyList<IRuleModule> selected = RuleCatalog.Modules.Where(module => ruleIds.Contains(module.Descriptor.Id)).ToArray();
+        IReadOnlyList<IRuleModule> selected = RuleCatalog.Modules.Where(
+            module => ruleIds.Contains(module.Descriptor.Id)
+        ).ToArray();
 
         using RepositorySession session = new(Root, Dependencies());
         RuleContext context = new(session);
@@ -148,7 +150,11 @@ internal sealed class Scenario : IDisposable
     {
         string[] removed = oldText.TrimEnd('\n').Split('\n');
 
-        return new SourceChange(path, ChangeKind.Deleted, [new ChangeHunk(new LineRange(1, removed.Length), new LineRange(0, 0), removed, [])]);
+        return new SourceChange(
+            path,
+            ChangeKind.Deleted,
+            [new ChangeHunk(new LineRange(1, removed.Length), new LineRange(0, 0), removed, [])]
+        );
     }
 
     internal static ChangeSet Set(params SourceChange[] files) => new("0000000000000000000000000000000000000000", files);

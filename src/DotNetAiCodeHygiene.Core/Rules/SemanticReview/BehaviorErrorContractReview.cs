@@ -82,7 +82,10 @@ internal sealed class BehaviorErrorContractReviewRuleModule : ISemanticReviewRul
 
     private static bool IsBroadHandler(CatchClauseSyntax handler) =>
         handler.Declaration is null
-            || handler.Declaration.Type.ToString() is "Exception" or "System.Exception" or "object" or "System.Object";
+            || handler.Declaration.Type.ToString() is "Exception"
+                or "System.Exception"
+                or "object"
+                or "System.Object";
 
     private static string InvokedName(InvocationExpressionSyntax invocation) => invocation.Expression switch
     {

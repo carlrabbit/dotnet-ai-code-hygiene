@@ -247,11 +247,11 @@ internal sealed class IndirectionValueReviewRuleModule : ISemanticReviewRuleModu
 
         return executable.Length == 1
             && executable[0] switch
-        {
-            ReturnStatementSyntax { Expression: InvocationExpressionSyntax } => true,
-            ExpressionStatementSyntax { Expression: InvocationExpressionSyntax } => true,
-            _ => false
-        };
+            {
+                ReturnStatementSyntax { Expression: InvocationExpressionSyntax } => true,
+                ExpressionStatementSyntax { Expression: InvocationExpressionSyntax } => true,
+                _ => false
+            };
     }
 
     private static InvocationExpressionSyntax? ForwardedInvocation(MethodDeclarationSyntax method)

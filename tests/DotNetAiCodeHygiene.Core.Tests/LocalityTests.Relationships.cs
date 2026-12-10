@@ -50,6 +50,7 @@ public sealed partial class LocalityTests
         await Assert.That(item.Line).IsEqualTo(1);
         await Assert.That(item.PrimaryAnchor!.Relation).IsEqualTo("changed-implementation-relationship");
         await Assert.That(item.LocalityReason).Contains("relationship added");
+
         await Assert.That(
             item.RelatedAnchors!.Any(
                 anchor => anchor.Path == "src/Contracts.cs"
@@ -75,7 +76,9 @@ public sealed partial class LocalityTests
     [Test]
     public async Task ImplementationBodyEditAloneAdmitsNoAbstraction()
     {
-        using Scenario scenario = WorkerScenario(OldWorker.Replace("public void A() { }", "public void A() { int x = 1; }"));
+        using Scenario scenario = WorkerScenario(
+            OldWorker.Replace("public void A() { }", "public void A() { int x = 1; }")
+        );
 
         await Assert.That(
             scenario.Delta(Scenario.Set(scenario.Modify("src/Worker.cs", OldWorker)), AbstractionRule).Candidates
@@ -100,7 +103,11 @@ public sealed partial class LocalityTests
         foreach (ReviewCandidate candidate in delta.Candidates)
         {
             await Assert.That(candidate.Item.Path).IsEqualTo("src/Contracts.cs");
-            await Assert.That(candidate.Item.PrimaryAnchor!.Relation).IsEqualTo("surviving-abstraction-of-removed-relationship");
+
+            await Assert.That(candidate.Item.PrimaryAnchor!.Relation).IsEqualTo(
+                "surviving-abstraction-of-removed-relationship"
+            );
+
             await Assert.That(candidate.Item.LocalityReason).Contains("deleted file src/Worker.cs");
         }
     }
@@ -142,7 +149,11 @@ public sealed partial class LocalityTests
         ).Candidates.Single().Item;
 
         await Assert.That(item.PrimaryAnchor!.Project).IsEqualTo("src/A/A.csproj");
-        await Assert.That(item.RelatedAnchors!.Any(anchor => anchor.Project == "src/A/A.csproj" && anchor.Path == "src/A/IFoo.cs")).IsTrue();
+
+        await Assert.That(
+            item.RelatedAnchors!.Any(anchor => anchor.Project == "src/A/A.csproj" && anchor.Path == "src/A/IFoo.cs")
+        ).IsTrue();
+
         await Assert.That(item.RelatedAnchors!.Any(anchor => anchor.Path == "src/B/IFoo.cs")).IsFalse();
 
         // Deleting the implementation in project A resolves in A's context and does not touch B's interface of the same name.
@@ -196,18 +207,29 @@ public sealed partial class LocalityTests
             + string.Concat(old.TrimEnd('\n').Split('\n').Select(line => "-" + line + "\n"));
 
         GitCommandRunner git = (_, arguments) =>
-            arguments[0] == "rev-parse" ? new(0, "0123456789abcdef0123456789abcdef01234567\n", "")
-            : arguments.Contains("--raw") ? new(0, ":100644 000000 aaaaaaa 0000000 D\0src/Worker.cs\0", "")
-            : arguments.Contains("--unified=0") ? new(0, patch, "")
-            : new(0, "", "");
+            arguments[0] == "rev-parse"
+                ? new(0, "0123456789abcdef0123456789abcdef01234567\n", "")
+                : arguments.Contains("--raw")
+                    ? new(0, ":100644 000000 aaaaaaa 0000000 D\0src/Worker.cs\0", "")
+                    : arguments.Contains("--unified=0")
+                        ? new(0, patch, "")
+                        : new(0, "", "");
 
-        ScanResult result = new HygieneScanner(scenario.Root, null, scenario.Dependencies() with { Git = git }).Check(
+        ScanResult result = new HygieneScanner(
+            scenario.Root,
+            null,
+            scenario.Dependencies() with
+            {
+                Git = git
+            }
+        ).Check(
             "HEAD",
             [AbstractionRule]
         );
 
         await Assert.That(result.Complete).IsTrue();
         await Assert.That(result.Notes.Any(note => note.Contains("no project was loaded", StringComparison.Ordinal))).IsFalse();
+
         await Assert.That(result.Candidates.Select(candidate => candidate.Item.Symbol).Order().ToArray()).IsEquivalentTo(
             new[] { "IExisting", "INew" }
         );
@@ -237,8 +259,11 @@ public sealed partial class LocalityTests
             await Assert.That(item.Path).IsEqualTo("src/A.cs");
             await Assert.That(item.PrimaryAnchor!.Path).IsEqualTo("src/B.cs");
             await Assert.That(item.PrimaryAnchor.Relation).IsEqualTo("changed-callee-contract");
+
             await Assert.That(
-                item.RelatedAnchors!.Any(anchor => anchor.Path == "src/A.cs" && anchor.Relation == "unchanged-forwarding-subject")
+                item.RelatedAnchors!.Any(
+                    anchor => anchor.Path == "src/A.cs" && anchor.Relation == "unchanged-forwarding-subject"
+                )
             ).IsTrue();
         }
 
@@ -248,7 +273,10 @@ public sealed partial class LocalityTests
                 new Dictionary<string, string>
                 {
                     ["src/A.cs"] = forwarders,
-                    ["src/B.cs"] = oldTarget.Replace("return v; }\n    public static int Other", "return v + 1; }\n    public static int Other")
+                    ["src/B.cs"] = oldTarget.Replace(
+                        "return v; }\n    public static int Other",
+                        "return v + 1; }\n    public static int Other"
+                    )
                 }
             )
         );
@@ -276,7 +304,9 @@ public sealed partial class LocalityTests
     [Test]
     public async Task RemovedCatchDoesNotSelectAnIndependentSurvivingCatch()
     {
-        using Scenario scenario = Scenario.Create(TwoCatches.Replace("    catch (System.ArgumentException) { return -1; }\n", ""));
+        using Scenario scenario = Scenario.Create(
+            TwoCatches.Replace("    catch (System.ArgumentException) { return -1; }\n", "")
+        );
 
         await Assert.That(scenario.Delta(scenario.Edited("src/Code.cs", TwoCatches), ErrorRule).Candidates).IsEmpty();
     }
@@ -285,7 +315,10 @@ public sealed partial class LocalityTests
     public async Task RemovedCatchSelectsTheBroaderHandlerThatNowReceivesItsFailures()
     {
         string old = TwoCatches.Replace("System.IOException", "System.Exception");
-        using Scenario scenario = Scenario.Create(old.Replace("    catch (System.ArgumentException) { return -1; }\n", ""));
+
+        using Scenario scenario = Scenario.Create(
+            old.Replace("    catch (System.ArgumentException) { return -1; }\n", "")
+        );
 
         ReviewItem item = scenario.Delta(scenario.Edited("src/Code.cs", old), ErrorRule).Candidates.Single().Item;
 
@@ -347,7 +380,12 @@ public sealed partial class LocalityTests
             await Assert.That(scenario.Delta(scenario.Edited("src/Code.cs", pair), ErrorRule).Candidates).IsEmpty();
         }
 
-        using Scenario spacing = Scenario.Create(pair.Replace("catch (System.IOException) { return 1; }", "catch (System.IOException)   { return 1; } // note"));
+        using Scenario spacing = Scenario.Create(
+            pair.Replace(
+                "catch (System.IOException) { return 1; }",
+                "catch (System.IOException)   { return 1; } // note"
+            )
+        );
 
         await Assert.That(spacing.Delta(spacing.Edited("src/Code.cs", pair), ErrorRule).Candidates).IsEmpty();
     }
@@ -384,12 +422,21 @@ public sealed partial class LocalityTests
     [Test]
     public async Task RelationshipFamiliesAreEnumeratedOncePerCommandAndServeEveryCandidateWithItsOwnEvidence()
     {
-        string contracts = string.Concat(Enumerable.Range(1, 3).Select(index => $"public interface I{index} {{ void M(); }}\n"));
-        string impls = string.Concat(Enumerable.Range(1, 3).Select(index => $"public class Impl{index} : I{index} {{ public void M() {{ }} }}\n"));
+        string contracts = string.Concat(
+            Enumerable.Range(1, 3).Select(index => $"public interface I{index} {{ void M(); }}\n")
+        );
+
+        string impls = string.Concat(
+            Enumerable.Range(1, 3).Select(index => $"public class Impl{index} : I{index} {{ public void M() {{ }} }}\n")
+        );
+
         string uses = "public class Use { public I1 One; public I2 Two; public I3 Three; }\n";
 
         using Scenario scenario = Scenario.Create(
-            new ScenarioProject("src/Contracts/Contracts.csproj", new Dictionary<string, string> { ["src/Contracts/Contracts.cs"] = contracts }),
+            new ScenarioProject(
+                "src/Contracts/Contracts.csproj",
+                new Dictionary<string, string> { ["src/Contracts/Contracts.cs"] = contracts }
+            ),
             new ScenarioProject(
                 "src/Consumer/Consumer.csproj",
                 new Dictionary<string, string> { ["src/Consumer/Impls.cs"] = impls, ["src/Consumer/Use.cs"] = uses },
@@ -399,7 +446,16 @@ public sealed partial class LocalityTests
 
         (ScanResult result, IReadOnlyDictionary<string, int> enumerations) = scenario.FullObserved(AbstractionRule);
 
-        await Assert.That(result.Candidates.Count(candidate => candidate.Item.Symbol is "I1" or "I2" or "I3")).IsEqualTo(3);
+        await Assert.That(
+            result.Candidates.Count(
+                candidate => candidate.Item.Symbol is "I1"
+                    or "I2"
+                    or "I3"
+            )
+        ).IsEqualTo(
+            3
+        );
+
         await Assert.That(enumerations["implementations"]).IsEqualTo(1);
         await Assert.That(enumerations["consumers"]).IsEqualTo(1);
 
@@ -407,12 +463,22 @@ public sealed partial class LocalityTests
         {
             ReviewItem item = result.Candidates.Single(candidate => candidate.Item.Symbol == $"I{index}").Item;
 
-            ReviewAnchor implementation = item.RelatedAnchors!.Single(anchor => anchor.Relation == "compiler-resolved-abstraction-implementation");
+            ReviewAnchor implementation = item.RelatedAnchors!.Single(
+                anchor => anchor.Relation == "compiler-resolved-abstraction-implementation"
+            );
 
             await Assert.That(implementation.Symbol).IsEqualTo($"Impl{index}");
             await Assert.That(implementation.Path).IsEqualTo("src/Consumer/Impls.cs");
             await Assert.That(implementation.Project).IsEqualTo("src/Consumer/Consumer.csproj");
-            await Assert.That(item.RelatedAnchors!.Count(anchor => anchor.Relation == "compiler-resolved-abstraction-consumer" && anchor.Path == "src/Consumer/Use.cs")).IsGreaterThan(0);
+
+            await Assert.That(
+                item.RelatedAnchors!.Count(
+                    anchor => anchor.Relation == "compiler-resolved-abstraction-consumer"
+                        && anchor.Path == "src/Consumer/Use.cs"
+                )
+            ).IsGreaterThan(
+                0
+            );
         }
     }
 
@@ -423,22 +489,41 @@ public sealed partial class LocalityTests
         const string tests = "namespace Xunit { public sealed class FactAttribute : System.Attribute { } }\npublic class CalcTests\n{\n    [Xunit.Fact] public void AddWorks() { new Calc().Add(1, 2); }\n    [Xunit.Fact] public void SubWorks() { new Calc().Sub(1, 2); }\n}\n";
 
         using Scenario scenario = Scenario.Create(
-            new ScenarioProject("src/Prod/Prod.csproj", new Dictionary<string, string> { ["src/Prod/Calc.cs"] = production }),
-            new ScenarioProject("src/Tests/Tests.csproj", new Dictionary<string, string> { ["src/Tests/CalcTests.cs"] = tests }, ["src/Prod/Prod.csproj"])
+            new ScenarioProject(
+                "src/Prod/Prod.csproj",
+                new Dictionary<string, string> { ["src/Prod/Calc.cs"] = production }
+            ),
+            new ScenarioProject(
+                "src/Tests/Tests.csproj",
+                new Dictionary<string, string> { ["src/Tests/CalcTests.cs"] = tests },
+                ["src/Prod/Prod.csproj"]
+            )
         );
 
-        (ScanResult result, IReadOnlyDictionary<string, int> enumerations) = scenario.FullObserved("tests.change-contract.coverage");
+        (ScanResult result, IReadOnlyDictionary<string, int> enumerations) = scenario.FullObserved(
+            "tests.change-contract.coverage"
+        );
 
         await Assert.That(enumerations["test-references"]).IsEqualTo(1);
 
-        ReviewItem add = result.Candidates.Single(candidate => candidate.Item.Symbol.EndsWith("Calc.Add(int, int)", StringComparison.Ordinal)).Item;
-        ReviewItem mul = result.Candidates.Single(candidate => candidate.Item.Symbol.EndsWith("Calc.Mul(int, int)", StringComparison.Ordinal)).Item;
+        ReviewItem add = result.Candidates.Single(
+            candidate => candidate.Item.Symbol.EndsWith("Calc.Add(int, int)", StringComparison.Ordinal)
+        ).Item;
 
-        ReviewAnchor exact = add.RelatedAnchors!.Single(anchor => anchor.Relation == "direct-exact-changed-symbol-reference");
+        ReviewItem mul = result.Candidates.Single(
+            candidate => candidate.Item.Symbol.EndsWith("Calc.Mul(int, int)", StringComparison.Ordinal)
+        ).Item;
+
+        ReviewAnchor exact = add.RelatedAnchors!.Single(
+            anchor => anchor.Relation == "direct-exact-changed-symbol-reference"
+        );
 
         await Assert.That(exact.Symbol).Contains("AddWorks");
         await Assert.That(exact.Project).IsEqualTo("src/Tests/Tests.csproj");
         await Assert.That(mul.RelatedAnchors!.Any(anchor => anchor.Relation == "direct-exact-changed-symbol-reference")).IsFalse();
-        await Assert.That(mul.RelatedAnchors!.Any(anchor => anchor.Symbol.Contains("SubWorks", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            mul.RelatedAnchors!.Any(anchor => anchor.Symbol.Contains("SubWorks", StringComparison.Ordinal))
+        ).IsTrue();
     }
 }

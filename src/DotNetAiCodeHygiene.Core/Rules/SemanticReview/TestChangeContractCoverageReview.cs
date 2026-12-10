@@ -17,7 +17,10 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
 
     public Rule Descriptor => RuleDescriptor;
 
-    public IReadOnlyList<ReviewQuestion> Questions { get; } = [
+    public IReadOnlyList<ReviewQuestion> Questions
+    {
+        get;
+    } = [
         new("Q1", "Do available tests protect the materially changed behavior and relevant failure paths?")
     ];
 
@@ -212,14 +215,24 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
             List<ReviewAnchor> containingTypeOnly = new();
 
             string changedKey = ReviewRelationshipFacts.KeyOf(changedSymbol);
-            string? containerKey = changedSymbol.ContainingType is null ? null : ReviewRelationshipFacts.KeyOf(changedSymbol.ContainingType);
+
+            string? containerKey = changedSymbol.ContainingType is null
+                ? null
+                : ReviewRelationshipFacts.KeyOf(changedSymbol.ContainingType);
 
             // The recognized tests and their resolved references are enumerated once per command, then looked up for every candidate.
             foreach (TestReferenceFact test in TestReferenceFacts(context))
             {
                 bool exact = test.References.Contains(changedKey);
-                bool sibling = !exact && containerKey is not null && test.ReferencedContainers.Contains(containerKey);
-                bool typeOnly = !exact && !sibling && containerKey is not null && test.ReferencedTypes.Contains(containerKey);
+
+                bool sibling = !exact
+                    && containerKey is not null
+                    && test.ReferencedContainers.Contains(containerKey);
+
+                bool typeOnly = !exact
+                    && !sibling
+                    && containerKey is not null
+                    && test.ReferencedTypes.Contains(containerKey);
 
                 if (!exact
                     && !sibling
@@ -234,7 +247,13 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                         ? "same-containing-type-other-member-reference-not-exact"
                         : "containing-type-reference-only-indirect";
 
-                ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(context, test.Tree, test.Span, test.Symbol, relation);
+                ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(
+                    context,
+                    test.Tree,
+                    test.Span,
+                    test.Symbol,
+                    relation
+                );
 
                 (exact
                     ? direct
@@ -270,6 +289,7 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
             () =>
             {
                 context.CountRelationshipEnumeration("test-references");
+
                 List<TestReferenceFact> facts = new();
 
                 foreach (Project project in context.Session.Projects)
@@ -298,8 +318,12 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                                     references.Select(ReviewRelationshipFacts.KeyOf).ToHashSet(StringComparer.Ordinal),
                                     references.Where(reference => reference.ContainingType is not null).Select(
                                         reference => ReviewRelationshipFacts.KeyOf(reference.ContainingType)
-                                    ).ToHashSet(StringComparer.Ordinal),
-                                    references.OfType<INamedTypeSymbol>().Select(ReviewRelationshipFacts.KeyOf).ToHashSet(StringComparer.Ordinal)
+                                    ).ToHashSet(
+                                        StringComparer.Ordinal
+                                    ),
+                                    references.OfType<INamedTypeSymbol>().Select(ReviewRelationshipFacts.KeyOf).ToHashSet(
+                                        StringComparer.Ordinal
+                                    )
                                 )
                             );
                         }

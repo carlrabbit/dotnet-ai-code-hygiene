@@ -184,7 +184,10 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             version.Action = new TextOutputAction(() => ToolVersion, Out);
         }
 
-        Option<bool> buildInfo = new("--build-info") { Description = BuildInformation.BuildInfoDescription };
+        Option<bool> buildInfo = new("--build-info")
+        {
+            Description = BuildInformation.BuildInfoDescription
+        };
 
         buildInfo.Action = new TextOutputAction(() => BuildInformation.Json("hygiene", typeof(Program).Assembly), Out);
         root.Options.Add(buildInfo);
@@ -198,7 +201,8 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             }
         );
 
-        Option<string> output = new("--output") {
+        Option<string> output = new("--output")
+        {
             Description = "Output format: text or json.",
             DefaultValueFactory = _ => "text"
         };
@@ -208,11 +212,13 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
             "Scan eligible C# source read-only: the whole repository, or the net change since an exact commit."
         );
 
-        Option<string?> baseOption = new("--base") {
+        Option<string?> baseOption = new("--base")
+        {
             Description = "Compare the exact resolved local commit with the working tree (staged, unstaged and untracked eligible files). No merge-base, no network, no fallback to a full scan."
         };
 
-        Option<string[]> ruleOption = new("--rule") {
+        Option<string[]> ruleOption = new("--rule")
+        {
             Description = "Run only this rule ID; repeat to select several. Selecting the optional German rule enables it.",
             AllowMultipleArgumentsPerToken = false
         };
@@ -240,7 +246,11 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         root.Subcommands.Add(rules);
 
         Command agentHelp = new("help", "Show coding-agent workflow guidance.");
-        Option<bool> agent = new("--agent") { Description = "Show stable coding-agent guidance." };
+
+        Option<bool> agent = new("--agent")
+        {
+            Description = "Show stable coding-agent guidance."
+        };
 
         agentHelp.Options.Add(agent);
 
@@ -275,7 +285,10 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
     private HygieneScanner Scanner() => new(
         invocation.WorkingDirectory,
         null,
-        invocation.Dependencies with { Metrics = metricsScope }
+        invocation.Dependencies with
+        {
+            Metrics = metricsScope
+        }
     );
 
     private static void ValidateOutput(string output)

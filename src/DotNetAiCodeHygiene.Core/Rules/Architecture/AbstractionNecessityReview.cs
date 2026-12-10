@@ -97,7 +97,9 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
             Entry primary = group.OrderBy(entry => entry.Kind).ThenBy(
                 entry => context.RelativePath(entry.AnchorDocument ?? entry.Document),
                 StringComparer.Ordinal
-            ).ThenBy(entry => entry.AnchorDocument is null ? entry.Node.SpanStart : entry.AnchorSpan.Start).First();
+            ).ThenBy(
+                entry => entry.AnchorDocument is null ? entry.Node.SpanStart : entry.AnchorSpan.Start
+            ).First();
 
             Document anchorDocument = primary.AnchorDocument ?? primary.Document;
             TextSpan anchorSpan = primary.AnchorDocument is null ? primary.Node.Span : primary.AnchorSpan;
@@ -135,7 +137,12 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                 new ReviewSubject(
                     key,
                     item,
-                    string.Join("; ", group.OrderBy(entry => entry.Kind).Select(entry => entry.Reason).Distinct(StringComparer.Ordinal)),
+                    string.Join(
+                        "; ",
+                        group.OrderBy(entry => entry.Kind).Select(entry => entry.Reason).Distinct(
+                            StringComparer.Ordinal
+                        )
+                    ),
                     ObservedSignal: signal,
                     LegitimateCase: legitimate,
                     PrimaryAnchor: new(
@@ -252,7 +259,9 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                 SemanticModel model = modelOf(document);
                 INamedTypeSymbol? type = model.GetDeclaredSymbol(implementation);
 
-                foreach (BaseTypeSyntax entry in current.Where(entry => !previousText.Contains(Normalized(entry), StringComparer.Ordinal)))
+                foreach (BaseTypeSyntax entry in current.Where(
+                    entry => !previousText.Contains(Normalized(entry), StringComparer.Ordinal)
+                ))
                 {
                     if (movedFromDeletedFiles.Contains(implementation.Identifier.ValueText + "|" + Normalized(entry))
                         || model.GetTypeInfo(entry.Type).Type is not INamedTypeSymbol abstraction)
@@ -273,11 +282,17 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                     );
                 }
 
-                foreach (BaseTypeSyntax entry in previous.Where(entry => !currentText.Contains(Normalized(entry), StringComparer.Ordinal)))
+                foreach (BaseTypeSyntax entry in previous.Where(
+                    entry => !currentText.Contains(Normalized(entry), StringComparer.Ordinal)
+                ))
                 {
                     TypeSyntax parsed = SyntaxFactory.ParseTypeName(Normalized(entry));
 
-                    if (model.GetSpeculativeTypeInfo(implementation.SpanStart, parsed, SpeculativeBindingOption.BindAsTypeOrNamespace).Type is not INamedTypeSymbol abstraction
+                    if (model.GetSpeculativeTypeInfo(
+                        implementation.SpanStart,
+                        parsed,
+                        SpeculativeBindingOption.BindAsTypeOrNamespace
+                    ).Type is not INamedTypeSymbol abstraction
                         || abstraction.TypeKind == TypeKind.Error
                         || (type is not null && Implements(type, abstraction)))
                     {
@@ -336,7 +351,9 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
             Compilation compilation = context.Session.GetCompilation(owner);
 
-            INamedTypeSymbol[] references = owner.ProjectReferences.Select(reference => context.Session.GetCompilation(owner.Solution.GetProject(reference.ProjectId)!)).SelectMany(
+            INamedTypeSymbol[] references = owner.ProjectReferences.Select(
+                reference => context.Session.GetCompilation(owner.Solution.GetProject(reference.ProjectId)!)
+            ).SelectMany(
                 referenced => referenced.GetSymbolsWithName(_ => true, SymbolFilter.Type).OfType<INamedTypeSymbol>()
             ).ToArray();
 
@@ -345,6 +362,7 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                 foreach (BaseTypeSyntax entry in type.BaseList!.Types)
                 {
                     TypeSyntax parsed = SyntaxFactory.ParseTypeName(Normalized(entry));
+
                     string name = parsed switch
                     {
                         QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
@@ -360,13 +378,17 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                         continue;
                     }
 
-                    INamedTypeSymbol[] own = compilation.GetSymbolsWithName(name, SymbolFilter.Type).OfType<INamedTypeSymbol>().Where(symbol => symbol.Arity == arity).ToArray();
+                    INamedTypeSymbol[] own = compilation.GetSymbolsWithName(name, SymbolFilter.Type).OfType<INamedTypeSymbol>().Where(
+                        symbol => symbol.Arity == arity
+                    ).ToArray();
 
                     INamedTypeSymbol[] found = own.Length > 0
                         ? own
                         : references.Where(symbol => symbol.Name == name && symbol.Arity == arity).ToArray();
 
-                    INamedTypeSymbol[] distinct = found.Select(symbol => symbol.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToArray();
+                    INamedTypeSymbol[] distinct = found.Select(symbol => symbol.OriginalDefinition).Distinct<INamedTypeSymbol>(
+                        SymbolEqualityComparer.Default
+                    ).ToArray();
 
                     if (distinct.Length == 0)
                     {
@@ -385,7 +407,9 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                     INamedTypeSymbol abstraction = distinct[0];
 
                     // A type of the same name that still implements it means the relationship moved (for example a rename), not ended.
-                    if (compilation.GetSymbolsWithName(type.Identifier.ValueText, SymbolFilter.Type).OfType<INamedTypeSymbol>().Any(survivor => Implements(survivor, abstraction)))
+                    if (compilation.GetSymbolsWithName(type.Identifier.ValueText, SymbolFilter.Type).OfType<INamedTypeSymbol>().Any(
+                        survivor => Implements(survivor, abstraction)
+                    ))
                     {
                         continue;
                     }
@@ -408,17 +432,25 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
 
     private static HashSet<string> DeletedEntryKeys(RuleContext context) =>
         context.Facts!.DeletedSources.SelectMany(
-            deleted => deleted.Old.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(type => type.BaseList is not null).SelectMany(
+            deleted => deleted.Old.Root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>().Where(
+                type => type.BaseList is not null
+            ).SelectMany(
                 type => type.BaseList!.Types.Select(entry => type.Identifier.ValueText + "|" + Normalized(entry))
             )
-        ).ToHashSet(StringComparer.Ordinal);
+        ).ToHashSet(
+            StringComparer.Ordinal
+        );
 
     private static bool Implements(INamedTypeSymbol type, INamedTypeSymbol abstraction)
     {
         INamedTypeSymbol definition = abstraction.OriginalDefinition;
 
-        return type.AllInterfaces.Any(contract => SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, definition))
-            || BaseTypesOf(type).Any(baseType => SymbolEqualityComparer.Default.Equals(baseType.OriginalDefinition, definition));
+        return type.AllInterfaces.Any(
+            contract => SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, definition)
+        )
+            || BaseTypesOf(type).Any(
+                baseType => SymbolEqualityComparer.Default.Equals(baseType.OriginalDefinition, definition)
+            );
     }
 
     private static IEnumerable<INamedTypeSymbol> BaseTypesOf(INamedTypeSymbol type)
@@ -456,7 +488,11 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                 continue;
             }
 
-            Add(groups, context, new Entry(declaring, declaration, symbol, reason, kind, anchorDocument, anchorSpan, anchorSymbol));
+            Add(
+                groups,
+                context,
+                new Entry(declaring, declaration, symbol, reason, kind, anchorDocument, anchorSpan, anchorSymbol)
+            );
         }
     }
 
@@ -492,16 +528,25 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
         }
 
         bool genericAbstraction = symbol is INamedTypeSymbol { TypeParameters.Length: > 0, IsAbstract: true }
-            || symbol is IMethodSymbol { TypeParameters.Length: > 0, ReturnType: INamedTypeSymbol { TypeKind: TypeKind.Interface
-                or TypeKind.Delegate } };
+            || symbol is IMethodSymbol
+            {
+                TypeParameters.Length: > 0, ReturnType: INamedTypeSymbol
+                {
+                    TypeKind: TypeKind.Interface
+                        or TypeKind.Delegate
+                }
+            };
 
         bool abstraction = node is InterfaceDeclarationSyntax
             || symbol.IsAbstract
             || genericAbstraction;
 
         bool factory = node is MethodDeclarationSyntax methodNode
-            && model.GetTypeInfo(methodNode.ReturnType).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface
-                or TypeKind.Delegate }
+            && model.GetTypeInfo(methodNode.ReturnType).Type is INamedTypeSymbol
+            {
+                TypeKind: TypeKind.Interface
+                    or TypeKind.Delegate
+            }
                 or { IsAbstract: true };
 
         return abstraction || factory ? symbol : null;

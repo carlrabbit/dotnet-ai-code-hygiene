@@ -76,7 +76,9 @@ internal sealed class RuleContext
 
     internal bool IsDifferential => Changes is not null;
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> relationshipEnumerations = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> relationshipEnumerations = new(
+        StringComparer.Ordinal
+    );
 
     /// <summary>How many times each relationship family (implementations, consumers, callers, test-references) was enumerated over the loaded projects in this command.</summary>
     internal IReadOnlyDictionary<string, int> RelationshipEnumerations => relationshipEnumerations;
@@ -320,7 +322,10 @@ internal sealed class RuleContext
         (int First, int Last) OldLines(SyntaxNode node)
         {
             int first = old.Text.Lines.GetLineFromPosition(Math.Min(node.SpanStart, Math.Max(0, old.Text.Length - 1))).LineNumber + 1;
-            int last = old.Text.Lines.GetLineFromPosition(Math.Min(Math.Max(node.Span.End - 1, node.SpanStart), Math.Max(0, old.Text.Length - 1))).LineNumber + 1;
+
+            int last = old.Text.Lines.GetLineFromPosition(
+                Math.Min(Math.Max(node.Span.End - 1, node.SpanStart), Math.Max(0, old.Text.Length - 1))
+            ).LineNumber + 1;
 
             return (first, last);
         }
@@ -347,7 +352,9 @@ internal sealed class RuleContext
 
             for (int j = 0; j < oldSignals.Length; j++)
             {
-                if (!consumed[j] && OldLines(oldSignals[j]).First == line && oldText[j] == currentText[i])
+                if (!consumed[j]
+                    && OldLines(oldSignals[j]).First == line
+                    && oldText[j] == currentText[i])
                 {
                     consumed[j] = true;
                     pairOfCurrent[i] = j;
@@ -365,13 +372,20 @@ internal sealed class RuleContext
             }
 
             (int first, int last) = NewLines(currentSignals[i]);
-            int mappedFirst = ChangeFacts.MapNewLineToOld(change, first), mappedLast = Math.Max(mappedFirst, ChangeFacts.MapNewLineToOld(change, last));
+
+            int mappedFirst = ChangeFacts.MapNewLineToOld(change, first), mappedLast = Math.Max(
+                mappedFirst,
+                ChangeFacts.MapNewLineToOld(change, last)
+            );
 
             for (int j = 0; j < oldSignals.Length; j++)
             {
                 (int oldFirst, int oldLast) = OldLines(oldSignals[j]);
 
-                if (!consumed[j] && oldText[j] == currentText[i] && oldFirst <= mappedLast && oldLast >= mappedFirst)
+                if (!consumed[j]
+                    && oldText[j] == currentText[i]
+                    && oldFirst <= mappedLast
+                    && oldLast >= mappedFirst)
                 {
                     consumed[j] = true;
                     pairOfCurrent[i] = j;
@@ -392,7 +406,9 @@ internal sealed class RuleContext
             {
                 (int oldFirst, int oldLast) = OldLines(oldSignals[j]);
 
-                if (!consumed[j] && oldText[j] == currentText[i] && change.Hunks.Any(hunk => hunk.Old.Count > 0 && hunk.Old.Overlaps(oldFirst, oldLast)))
+                if (!consumed[j]
+                    && oldText[j] == currentText[i]
+                    && change.Hunks.Any(hunk => hunk.Old.Count > 0 && hunk.Old.Overlaps(oldFirst, oldLast)))
                 {
                     consumed[j] = true;
                     pairOfCurrent[i] = j;
@@ -458,12 +474,19 @@ internal sealed class RuleContext
     /// <summary>The loaded project whose directory most closely contains a repository-relative path (used for deleted files, which no project loads), or null.</summary>
     internal Project? OwningProject(string relativePath)
     {
-        string full = Path.GetFullPath(Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        string full = Path.GetFullPath(
+            Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar))
+        );
 
         return Session.Projects.Where(
             project => project.FilePath is string file
-                && full.StartsWith(Path.GetDirectoryName(file)! + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-        ).OrderByDescending(project => Path.GetDirectoryName(project.FilePath)!.Length).FirstOrDefault();
+                && full.StartsWith(
+                    Path.GetDirectoryName(file)! + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase
+                )
+        ).OrderByDescending(
+            project => Path.GetDirectoryName(project.FilePath)!.Length
+        ).FirstOrDefault();
     }
 
     internal Document? DocumentOf(SyntaxTree tree)

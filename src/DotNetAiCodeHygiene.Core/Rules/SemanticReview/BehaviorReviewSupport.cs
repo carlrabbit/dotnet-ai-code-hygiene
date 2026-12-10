@@ -67,7 +67,10 @@ internal static class BehaviorReviewSupport
                     continue;
                 }
 
-                subject = subject with { LocalityReason = reason };
+                subject = subject with
+                {
+                    LocalityReason = reason
+                };
 
                 subjects.Add(refine is null ? subject : refine(context, document, model, node, owner, subject));
             }
