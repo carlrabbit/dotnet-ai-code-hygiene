@@ -1,7 +1,7 @@
 # Execution Obligation Ledger — M0052-hygiene-scanner-redesign
 
 **Milestone:** docs/milestones/M0052-hygiene-scanner-redesign.md
-**Updated:** 2026-12-10 (C3 implemented)
+**Updated:** 2026-12-10 (final planner acceptance; owner authorized merge)
 
 | ID | Material outcome | Status | Brief result / blocker |
 |---|---|---|---|
@@ -47,3 +47,7 @@ Reviewed head: 834ed10c69042c68bc63560d10ba5fa97643c779. C2 outcomes accepted at
 | C3-02 | AC-03, AC-05, DOC-01 | Decline ambiguous deleted-file ownership, disclose and test | done: `RuleContext.OwningProject(path, unattributed)` returns the single plausible directory owner or null with a deterministic note (path, plausible project identities); both deleted-file consumers honor null. Tests in `LocalityTests.Ownership.cs`: same-directory projects (deleted implementation and deleted test), nested ancestor/descendant plus unique positive, outside-every-project. HYGIENE spec, agent help, dormant reference and CLI help updated. |
 
 **C3 validation.** LocalityTests 45/45 during development; scoped Autoformat on 6 changed C# files (3 wrapped); final Unit 72/72 (Core 65, CLI 7); whitespace and README checks passed. Interop (C2 7/7) and Gate (C1 1/1) reused: no scanner entry, acquisition or MSBuild boundary changed. AgentTrace session report inspected (hook-observed commands only; file edits through editing tools are not attributed). Details: milestone C3 completion note.
+
+## Final acceptance
+
+Planner reviewed implementation `f2a3f5341ff78829e023c3bbaec6f5cd92ec567d`, PR #81, and accepted all AC-01 through AC-06, DOC-01 and final C3 obligations at the agreed scope. C3 regression source confirms caller enumeration reuse and no speculative ownership for both deleted-file consumers. Reported Unit 72/72, reused Interop 7/7 and Gate 1/1, README and whitespace evidence accepted; no independent Windows execution. C3 analytical limitations expressly accepted. Planner reconciled contradictory earlier operative HYGIENE.md statements and milestone status; historical implementation evidence above preserved. Owner authorized merge. No publication, deployment or reactivation.
