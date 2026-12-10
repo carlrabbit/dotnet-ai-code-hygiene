@@ -6,62 +6,155 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class TestAssertionEffectivenessReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "tests.assertion.effectiveness";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "review-candidate", "review-candidate", "Review changed framework-recognized tests that assert observable outcomes.");
+
+    private static readonly Rule RuleDescriptor = new(
+        RuleId,
+        2,
+        "review-candidate",
+        "review-candidate",
+        "Review changed framework-recognized tests that assert observable outcomes."
+    );
+
     private static readonly HashSet<string> TestAttributes = new(StringComparer.Ordinal)
     {
-        "TUnit.Core.TestAttribute", "Xunit.FactAttribute", "Xunit.TheoryAttribute",
-        "NUnit.Framework.TestAttribute", "NUnit.Framework.TestCaseAttribute",
-        "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute", "Microsoft.VisualStudio.TestTools.UnitTesting.DataTestMethodAttribute"
+        "TUnit.Core.TestAttribute",
+        "Xunit.FactAttribute",
+        "Xunit.TheoryAttribute",
+        "NUnit.Framework.TestAttribute",
+        "NUnit.Framework.TestCaseAttribute",
+        "Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute",
+        "Microsoft.VisualStudio.TestTools.UnitTesting.DataTestMethodAttribute"
     };
+
     private static readonly HashSet<string> OutcomeCalls = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Assert", "That", "Should", "Verify", "Throws", "ThrowsAsync", "DoesNotThrow", "Fail", "Pass", "Equal", "NotEqual", "True", "False", "Null", "NotNull", "Contains", "DoesNotContain", "IsType", "IsAssignableFrom"
+        "Assert",
+        "That",
+        "Should",
+        "Verify",
+        "Throws",
+        "ThrowsAsync",
+        "DoesNotThrow",
+        "Fail",
+        "Pass",
+        "Equal",
+        "NotEqual",
+        "True",
+        "False",
+        "Null",
+        "NotNull",
+        "Contains",
+        "DoesNotContain",
+        "IsType",
+        "IsAssignableFrom"
     };
+
     public Rule Descriptor => RuleDescriptor;
-    public IReadOnlyList<ReviewQuestion> Questions { get; } = [new("Q1", "Would its assertions detect a material contract violation, not merely non-throwing execution?")];
+
+    public IReadOnlyList<ReviewQuestion> Questions { get; } = [
+        new("Q1", "Would its assertions detect a material contract violation, not merely non-throwing execution?")
+    ];
+
     public string EscalationCondition => "Escalate material uncertainty about the observable contract or whether the checks establish it to frontier; assertion presence is only a candidate signal.";
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var subjects = new List<ReviewSubject>();
+        List<ReviewSubject> subjects = new();
+
         foreach (Document document in context.ScanDocuments)
         {
-            if (!RuleContext.IsEligibleSourceDocument(document)) { continue; }
+            if (!RuleContext.IsEligibleSourceDocument(document))
+            {
+                continue;
+            }
+
             SyntaxNode root = context.Root(document);
             SemanticModel? lazyModel = null;
             string path = context.RelativePath(document);
-            foreach (MethodDeclarationSyntax method in root.DescendantNodes().OfType<MethodDeclarationSyntax>().OrderBy(node => node.SpanStart))
+
+            foreach (MethodDeclarationSyntax method in root.DescendantNodes().OfType<MethodDeclarationSyntax>().OrderBy(
+                node => node.SpanStart
+            ))
             {
                 string? reason = context.Admit(document, method, "test changed", node => Projections.Tokens(node));
-                if (reason is null) { continue; }
+
+                if (reason is null)
+                {
+                    continue;
+                }
+
                 SemanticModel model = lazyModel ??= context.SemanticModel(document);
-                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol || !IsTest(symbol) || method.Body is null && method.ExpressionBody is null) { continue; }
-                bool hasObservableCheck = method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(call => OutcomeCalls.Contains(GetCallName(call.Expression)));
-                if (!hasObservableCheck) { continue; }
+
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol symbol
+                    || !IsTest(symbol)
+                    || method.Body is null && method.ExpressionBody is null)
+                {
+                    continue;
+                }
+
+                bool hasObservableCheck = method.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(
+                    call => OutcomeCalls.Contains(GetCallName(call.Expression))
+                );
+
+                if (!hasObservableCheck)
+                {
+                    continue;
+                }
+
                 string methodName = symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
                 int first = context.Tree(document).GetLineSpan(method.Span).StartLinePosition.Line + 1;
                 int last = context.Tree(document).GetLineSpan(method.Span).EndLinePosition.Line + 1;
                 var pos = context.Tree(document).GetLineSpan(method.Span).StartLinePosition;
                 string identity = context.ProjectIdentity(document) + "\0" + path + "\0test:" + methodName;
-                var item = new ReviewItem(path, pos.Line + 1, pos.Character + 1, methodName, "", symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
-                subjects.Add(new ReviewSubject(identity, item, reason,
-                    ObservedSignal: "Roslyn-resolved test attribute and assertion/outcome-check invocation are present.",
-                    LegitimateCase: "Assertion presence does not establish assertion strength; observable behavior may also be checked through an integration or contract harness.",
-                    PrimaryAnchor: new ReviewAnchor(context.ProjectIdentity(document), path, pos.Line + 1, pos.Character + 1, methodName, "changed-test-with-observable-check")));
+
+                ReviewItem item = new(
+                    path,
+                    pos.Line + 1,
+                    pos.Character + 1,
+                    methodName,
+                    "",
+                    symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+                );
+
+                subjects.Add(
+                    new ReviewSubject(
+                        identity,
+                        item,
+                        reason,
+                        ObservedSignal: "Roslyn-resolved test attribute and assertion/outcome-check invocation are present.",
+                        LegitimateCase: "Assertion presence does not establish assertion strength; observable behavior may also be checked through an integration or contract harness.",
+                        PrimaryAnchor: new ReviewAnchor(
+                            context.ProjectIdentity(document),
+                            path,
+                            pos.Line + 1,
+                            pos.Character + 1,
+                            methodName,
+                            "changed-test-with-observable-check"
+                        )
+                    )
+                );
             }
         }
+
         return RuleModuleResult.Subjects(subjects);
     }
 
-    internal static bool IsTest(IMethodSymbol method) => method.GetAttributes().Any(attribute => IsKnownTestAttribute(attribute.AttributeClass));
+    internal static bool IsTest(IMethodSymbol method) =>
+        method.GetAttributes().Any(attribute => IsKnownTestAttribute(attribute.AttributeClass));
+
     internal static bool IsKnownTestAttribute(INamedTypeSymbol? type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
         {
-            if (TestAttributes.Contains(current.ToDisplayString())) { return true; }
+            if (TestAttributes.Contains(current.ToDisplayString()))
+            {
+                return true;
+            }
         }
+
         return false;
     }
+
     internal static string GetCallName(ExpressionSyntax expression) => expression switch
     {
         MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,

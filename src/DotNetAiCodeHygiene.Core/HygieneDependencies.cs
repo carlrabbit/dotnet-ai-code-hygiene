@@ -10,9 +10,14 @@ internal sealed record HygieneDependencies(GitCommandRunner Git, ProjectAcquisit
     internal static readonly HygieneDependencies Production = new(ExternalCommandAdapters.Git, ProjectAcquisition.Sdk);
 
     /// <summary>Invocation-local metrics span; null outside an opt-in metrics invocation.</summary>
-    internal DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? Metrics { get; init; }
+    internal DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? Metrics
+    {
+        get; init;
+    }
 
     /// <summary>The production Git runner is observed per launch in the command's metrics scope; a controlled runner is used exactly as supplied.</summary>
     internal GitCommandRunner GitRunner() =>
-        Metrics is not null && ReferenceEquals(Git, ExternalCommandAdapters.Git) ? ExternalCommandAdapters.ObservedGit(Metrics) : Git;
+        Metrics is not null && ReferenceEquals(Git, ExternalCommandAdapters.Git)
+            ? ExternalCommandAdapters.ObservedGit(Metrics)
+            : Git;
 }

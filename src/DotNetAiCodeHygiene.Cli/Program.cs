@@ -32,9 +32,11 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
     };
 
     private TextWriter Out => invocation.Out;
+
     private TextWriter Error => invocation.Error;
 
-    internal static Task<int> InvokeAsync(string[] args, CliInvocation invocation) => new HygieneCommandLine(invocation).RunAsync(args);
+    internal static Task<int> InvokeAsync(string[] args, CliInvocation invocation) =>
+        new HygieneCommandLine(invocation).RunAsync(args);
 
     private sealed class TextOutputAction(Func<string> text, TextWriter output) : SynchronousCommandLineAction
     {
@@ -45,17 +47,37 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
         }
     }
 
-    private readonly MetricsCommandOptions metrics = new("dotnet-hygiene", ProductVersion(), BuildInformation.SourceRevision(typeof(Program).Assembly), BuildInformation.DeploymentId(typeof(Program).Assembly));
+    private readonly MetricsCommandOptions metrics = new(
+        "dotnet-hygiene",
+        ProductVersion(),
+        BuildInformation.SourceRevision(typeof(Program).Assembly),
+        BuildInformation.DeploymentId(typeof(Program).Assembly)
+    );
+
     private ExecutionScope? metricsScope;
     private Option<string>? skillTargetOption;
+
     private string ToolVersion => ProductVersion();
-    private static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
+
+    private static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split(
+        '+'
+    )[0] ?? "0.0.0";
 
     private async Task<int> RunAsync(string[] args)
     {
         RootCommand root = Build();
         ParseResult parsed = root.Parse(args);
-        if (parsed.Errors.Count > 0) { foreach (var error in parsed.Errors) { Error.WriteLine(error.Message); } return 2; }
+
+        if (parsed.Errors.Count > 0)
+        {
+            foreach (var error in parsed.Errors)
+            {
+                Error.WriteLine(error.Message);
+            }
+
+            return 2;
+        }
+
         // One command-scoped boundary: the exit mapping runs inside it, so the recorded exit is the actual mapped exit.
         return await metrics.ExecuteAsync(
             parsed,
@@ -67,140 +89,339 @@ internal sealed class HygieneCommandLine(CliInvocation invocation)
                 metricsScope = metricsInvocation.Root;
                 return InvokeMappedAsync(parsed);
             },
-            Error);
+            Error
+        );
     }
 
     /// <summary>Protected locations for --metrics: the working directory, its Git worktree root and the skill target root.</summary>
     private string[] ProtectedDirectories(ParseResult parsed)
     {
         string cwd = invocation.WorkingDirectory;
-        var directories = new List<string> { Path.GetFullPath(cwd) };
+        List<string> directories = [Path.GetFullPath(cwd)];
         string? worktree = ExecutionReportDestination.WorktreeRootOf(cwd);
-        if (worktree is not null) { directories.Add(worktree); }
-        if (skillTargetOption is not null && parsed.GetValue(skillTargetOption) is string target) { directories.Add(Path.GetFullPath(target, cwd)); }
+
+        if (worktree is not null)
+        {
+            directories.Add(worktree);
+        }
+
+        if (skillTargetOption is not null && parsed.GetValue(skillTargetOption) is string target)
+        {
+            directories.Add(Path.GetFullPath(target, cwd));
+        }
+
         return directories.ToArray();
     }
 
     private async Task<int> InvokeMappedAsync(ParseResult parsed)
     {
-        try { return await parsed.InvokeAsync(new InvocationConfiguration { Output = Out, Error = Error }); }
-        catch (Exception e) { return Map(e); }
+        try
+        {
+            return await parsed.InvokeAsync(new InvocationConfiguration { Output = Out, Error = Error });
+        }
+        catch (Exception e)
+        {
+            return Map(e);
+        }
     }
 
     /// <summary>Exit mapping: 2 invalid invocation, 3 product/state/ref error, 4 missing Git or dependency, 1 anything unexpected.</summary>
     private int Map(Exception e)
     {
         Error.WriteLine(e.Message);
-        return e switch { ArgumentException => 2, ProductException => 3, EnvironmentException => 4, _ => 1 };
+
+        return e switch
+        {
+            ArgumentException => 2,
+            ProductException => 3,
+            EnvironmentException => 4,
+            _ => 1
+        };
     }
 
     private int Run(Func<int> action)
     {
-        try { return action(); }
-        catch (Exception e) { return Map(e); }
+        try
+        {
+            return action();
+        }
+        catch (Exception e)
+        {
+            return Map(e);
+        }
     }
 
     /// <summary>Stable dotted command path (for example skill.install), never the raw command line.</summary>
     private static string OperationName(ParseResult parsed)
     {
-        var names = new List<string>();
+        List<string> names = new();
         CommandResult? current = parsed.CommandResult;
+
         while (current is not null && current.Parent is not null)
         {
             names.Insert(0, current.Command.Name);
             current = current.Parent as CommandResult;
         }
+
         return names.Count == 0 ? "root" : string.Join('.', names);
     }
 
     private RootCommand Build()
     {
-        var root = new RootCommand("Read-only .NET hygiene checks: deterministic findings and review candidates for explicit rules.\n" + BuildInformation.HelpPointer);
+        RootCommand root = new(
+            "Read-only .NET hygiene checks: deterministic findings and review candidates for explicit rules.\n" + BuildInformation.HelpPointer
+        );
+
         metrics.AddTo(root);
-        if (!root.Options.OfType<VersionOption>().Any()) { root.Options.Add(new VersionOption("--version")); }
-        foreach (VersionOption version in root.Options.OfType<VersionOption>()) { version.Action = new TextOutputAction(() => ToolVersion, Out); }
-        var buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
+
+        if (!root.Options.OfType<VersionOption>().Any())
+        {
+            root.Options.Add(new VersionOption("--version"));
+        }
+
+        foreach (VersionOption version in root.Options.OfType<VersionOption>())
+        {
+            version.Action = new TextOutputAction(() => ToolVersion, Out);
+        }
+
+        Option<bool> buildInfo = new("--build-info") { Description = BuildInformation.BuildInfoDescription };
+
         buildInfo.Action = new TextOutputAction(() => BuildInformation.Json("hygiene", typeof(Program).Assembly), Out);
         root.Options.Add(buildInfo);
-        root.SetAction(_ => { Out.WriteLine(root.Description); Out.WriteLine("Run 'dotnet hygiene check --help' or 'dotnet hygiene help --agent'."); return 0; });
 
-        var output = new Option<string>("--output") { Description = "Output format: text or json.", DefaultValueFactory = _ => "text" };
+        root.SetAction(
+            _ =>
+            {
+                Out.WriteLine(root.Description);
+                Out.WriteLine("Run 'dotnet hygiene check --help' or 'dotnet hygiene help --agent'.");
+                return 0;
+            }
+        );
 
-        var check = new Command("check", "Scan eligible C# source read-only: the whole repository, or the net change since an exact commit.");
-        var baseOption = new Option<string?>("--base") { Description = "Compare the exact resolved local commit with the working tree (staged, unstaged and untracked eligible files). No merge-base, no network, no fallback to a full scan." };
-        var ruleOption = new Option<string[]>("--rule") { Description = "Run only this rule ID; repeat to select several. Selecting the optional German rule enables it.", AllowMultipleArgumentsPerToken = false };
-        check.Options.Add(baseOption); check.Options.Add(ruleOption); check.Options.Add(output);
-        check.SetAction(parse => Run(() => Check(parse.GetValue(baseOption), parse.GetValue(ruleOption) ?? [], parse.GetValue(output) ?? "text")));
+        Option<string> output = new("--output") {
+            Description = "Output format: text or json.",
+            DefaultValueFactory = _ => "text"
+        };
+
+        Command check = new(
+            "check",
+            "Scan eligible C# source read-only: the whole repository, or the net change since an exact commit."
+        );
+
+        Option<string?> baseOption = new("--base") {
+            Description = "Compare the exact resolved local commit with the working tree (staged, unstaged and untracked eligible files). No merge-base, no network, no fallback to a full scan."
+        };
+
+        Option<string[]> ruleOption = new("--rule") {
+            Description = "Run only this rule ID; repeat to select several. Selecting the optional German rule enables it.",
+            AllowMultipleArgumentsPerToken = false
+        };
+
+        check.Options.Add(baseOption);
+        check.Options.Add(ruleOption);
+        check.Options.Add(output);
+
+        check.SetAction(
+            parse => Run(
+                () => Check(
+                    parse.GetValue(baseOption),
+                    parse.GetValue(ruleOption) ?? [],
+                    parse.GetValue(output) ?? "text"
+                )
+            )
+        );
+
         root.Subcommands.Add(check);
 
-        var rules = new Command("rules", "List the retained rules and whether the repository configuration enables them."); rules.Options.Add(output);
+        Command rules = new("rules", "List the retained rules and whether the repository configuration enables them.");
+
+        rules.Options.Add(output);
         rules.SetAction(parse => Run(() => RenderRules(parse.GetValue(output) ?? "text")));
         root.Subcommands.Add(rules);
 
-        var agentHelp = new Command("help", "Show coding-agent workflow guidance.");
-        var agent = new Option<bool>("--agent") { Description = "Show stable coding-agent guidance." };
+        Command agentHelp = new("help", "Show coding-agent workflow guidance.");
+        Option<bool> agent = new("--agent") { Description = "Show stable coding-agent guidance." };
+
         agentHelp.Options.Add(agent);
-        agentHelp.SetAction(parse => Run(() => { Out.WriteLine(parse.GetValue(agent) ? AgentGuidance : root.Description); return 0; }));
+
+        agentHelp.SetAction(
+            parse => Run(
+                () =>
+                {
+                    Out.WriteLine(parse.GetValue(agent) ? AgentGuidance : root.Description);
+                    return 0;
+                }
+            )
+        );
+
         root.Subcommands.Add(agentHelp);
 
         // The root wrapper owns the single metrics reservation for skill commands too, so the group receives no wrapper of its own.
-        AgentSkillCommandGroup skills = AgentSkillCommand.CreateGroup(AgentSkillDefinition.FromEmbeddedResource(typeof(Program).Assembly, "dotnet-hygiene.SKILL.md", "dotnet-hygiene", "dotnet-hygiene"), metrics: null);
+        AgentSkillCommandGroup skills = AgentSkillCommand.CreateGroup(
+            AgentSkillDefinition.FromEmbeddedResource(
+                typeof(Program).Assembly,
+                "dotnet-hygiene.SKILL.md",
+                "dotnet-hygiene",
+                "dotnet-hygiene"
+            ),
+            metrics: null
+        );
+
         skillTargetOption = skills.TargetOption;
         root.Subcommands.Add(skills.Command);
         return root;
     }
 
-    private HygieneScanner Scanner() => new(invocation.WorkingDirectory, null, invocation.Dependencies with { Metrics = metricsScope });
+    private HygieneScanner Scanner() => new(
+        invocation.WorkingDirectory,
+        null,
+        invocation.Dependencies with { Metrics = metricsScope }
+    );
 
     private static void ValidateOutput(string output)
     {
-        if (output is not ("text" or "json")) { throw new ArgumentException("--output must be text or json."); }
+        if (output is not ("text" or "json"))
+        {
+            throw new ArgumentException("--output must be text or json.");
+        }
     }
 
-    private int Check(string? baseRef, string[] ruleIds, string output)
+    private int Check(
+        string? baseRef,
+        string[] ruleIds,
+        string output
+    )
     {
         ValidateOutput(output);
+
         ScanResult result = Scanner().Check(baseRef, ruleIds);
-        if (output == "json") { Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, result.Mode, result.BaseCommit, result.Complete, result.IncompleteReasons, result.Notes,
-            ExecutedRules = result.ExecutedRules.Select(rule => new { rule.Id, rule.Version }), result.Findings, result.Candidates }, Json)); }
-        else { RenderText(result); }
+
+        if (output == "json")
+        {
+            Out.WriteLine(
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        schemaVersion = 1,
+                        result.Mode,
+                        result.BaseCommit,
+                        result.Complete,
+                        result.IncompleteReasons,
+                        result.Notes,
+                        ExecutedRules = result.ExecutedRules.Select(
+                            rule => new { rule.Id, rule.Version }
+                        ),
+                        result.Findings,
+                        result.Candidates
+                    },
+                    Json
+                )
+            );
+        }
+        else
+        {
+            RenderText(result);
+        }
+
         // Findings and candidates never change the exit code; an analysis that could not cover its scope must not read as clean.
         return result.Complete ? 0 : 5;
     }
 
     private void RenderText(ScanResult result)
     {
-        Out.WriteLine(result.Mode == "full" ? "hygiene check: full scan" : $"hygiene check: differential scan against {result.BaseCommit}");
-        foreach (string note in result.Notes) { Out.WriteLine("note: " + note); }
-        foreach (string reason in result.IncompleteReasons) { Out.WriteLine("INCOMPLETE: " + reason); }
+        Out.WriteLine(
+            result.Mode == "full"
+                ? "hygiene check: full scan"
+                : $"hygiene check: differential scan against {result.BaseCommit}"
+        );
+
+        foreach (string note in result.Notes)
+        {
+            Out.WriteLine("note: " + note);
+        }
+
+        foreach (string reason in result.IncompleteReasons)
+        {
+            Out.WriteLine("INCOMPLETE: " + reason);
+        }
+
         foreach (Finding finding in result.Findings)
         {
             Out.WriteLine($"{finding.Path}({finding.Line},{finding.Column}): {finding.RuleId}: {finding.Message}");
-            if (finding.Suggestion.Length > 0) { Out.WriteLine("    suggestion: " + finding.Suggestion); }
+
+            if (finding.Suggestion.Length > 0)
+            {
+                Out.WriteLine("    suggestion: " + finding.Suggestion);
+            }
         }
+
         foreach (ReviewCandidate candidate in result.Candidates)
         {
             ReviewItem item = candidate.Item;
+
             Out.WriteLine($"{item.Path}({item.Line},{item.Column}): review {candidate.RuleId}: {item.Symbol}");
-            foreach (ReviewQuestion question in candidate.Questions) { Out.WriteLine("    question: " + question.Text); }
-            if (item.ObservedSignal is not null) { Out.WriteLine("    signal: " + item.ObservedSignal); }
-            if (item.LegitimateCase is not null) { Out.WriteLine("    legitimate case: " + item.LegitimateCase); }
-            if (item.LocalityReason is not null) { Out.WriteLine("    in scope: " + item.LocalityReason); }
-            Out.WriteLine($"    context: {item.ContextStatus}, {item.Evidence?.Count ?? 0} excerpt(s); use --output json for the excerpts");
+
+            foreach (ReviewQuestion question in candidate.Questions)
+            {
+                Out.WriteLine("    question: " + question.Text);
+            }
+
+            if (item.ObservedSignal is not null)
+            {
+                Out.WriteLine("    signal: " + item.ObservedSignal);
+            }
+
+            if (item.LegitimateCase is not null)
+            {
+                Out.WriteLine("    legitimate case: " + item.LegitimateCase);
+            }
+
+            if (item.LocalityReason is not null)
+            {
+                Out.WriteLine("    in scope: " + item.LocalityReason);
+            }
+
+            Out.WriteLine(
+                $"    context: {item.ContextStatus}, {item.Evidence?.Count ?? 0} excerpt(s); use --output json for the excerpts"
+            );
         }
-        Out.WriteLine($"{result.Findings.Count} finding(s), {result.Candidates.Count} review candidate(s); analysis {(result.Complete ? "complete" : "incomplete")}.");
+
+        Out.WriteLine(
+            $"{result.Findings.Count} finding(s), {result.Candidates.Count} review candidate(s); analysis {(result.Complete
+                ? "complete"
+                : "incomplete")}."
+        );
     }
 
     private int RenderRules(string output)
     {
         ValidateOutput(output);
+
         var rows = Scanner().ListRules();
+
         if (output == "json")
         {
-            Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, rules = rows.Select(row => new { row.Rule.Id, row.Rule.Version, kind = row.Rule.OutputKind, row.Rule.Purpose, defaultEnabled = row.Rule.DefaultEnabled, enabled = row.Enabled }) }, Json));
+            Out.WriteLine(
+                JsonSerializer.Serialize(
+                    new
+                    {
+                        schemaVersion = 1,
+                        rules = rows.Select(
+                            row => new { row.Rule.Id, row.Rule.Version, kind = row.Rule.OutputKind, row.Rule.Purpose, defaultEnabled = row.Rule.DefaultEnabled, enabled = row.Enabled }
+                        )
+                    },
+                    Json
+                )
+            );
+
             return 0;
         }
-        foreach (var (rule, enabled) in rows) { Out.WriteLine($"{(enabled ? "on " : "off")} {rule.Id} v{rule.Version} [{rule.OutputKind}] {rule.Purpose}"); }
+
+        foreach (var (rule, enabled) in rows)
+        {
+            Out.WriteLine($"{(enabled ? "on " : "off")} {rule.Id} v{rule.Version} [{rule.OutputKind}] {rule.Purpose}");
+        }
+
         return 0;
     }
 

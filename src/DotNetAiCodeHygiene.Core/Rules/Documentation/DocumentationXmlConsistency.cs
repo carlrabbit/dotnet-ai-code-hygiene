@@ -6,7 +6,14 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
 {
     internal const string RuleId = "docs.xml.consistent";
-    private static readonly Rule RuleDescriptor = new(RuleId, 2, "finding", "finding", "Check present XML documentation structure and references.");
+
+    private static readonly Rule RuleDescriptor = new(
+        RuleId,
+        2,
+        "finding",
+        "finding",
+        "Check present XML documentation structure and references."
+    );
 
     internal const string InvalidParam = "<param> must name a declaration parameter.";
     internal const string DuplicateParam = "Duplicate <param> for '{0}'.";
@@ -27,32 +34,68 @@ internal sealed class DocumentationXmlConsistencyRuleModule : IRuleModule
     internal const string ReferenceSuggestion = "Use a parameter or type parameter declared by this API.";
     internal const string ReferenceConstraint = "References are validated without requiring documentation for parameters.";
     internal const string MissingNameObservation = "missing name";
-    internal static string DuplicateParamFor(string name) => string.Format(System.Globalization.CultureInfo.InvariantCulture, DuplicateParam, name);
-    internal static string EmptyParamFor(string name) => string.Format(System.Globalization.CultureInfo.InvariantCulture, EmptyParam, name);
-    internal static string EmptyTypeParamFor(string name) => string.Format(System.Globalization.CultureInfo.InvariantCulture, EmptyTypeParam, name);
-    internal static string DuplicateTypeParamFor(string name) => string.Format(System.Globalization.CultureInfo.InvariantCulture, DuplicateTypeParam, name);
+
+    internal static string DuplicateParamFor(string name) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, DuplicateParam, name);
+
+    internal static string EmptyParamFor(string name) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, EmptyParam, name);
+
+    internal static string EmptyTypeParamFor(string name) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, EmptyTypeParam, name);
+
+    internal static string DuplicateTypeParamFor(string name) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, DuplicateTypeParam, name);
+
     internal static string InvalidReference(string tag) => $"<{tag}> must reference a declaration parameter of the matching kind.";
+
     internal static string ReferenceObservation(string? name) => name ?? MissingNameObservation;
+
     public Rule Descriptor => RuleDescriptor;
 
     /// <summary>Differential locality: the declaration's XML documentation or declared contract changed; a body-only edit does not recheck the documentation.</summary>
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var findings = new List<Finding>();
+        List<Finding> findings = new();
+
         foreach (Document document in context.ScanDocuments)
         {
             DocumentationSubjectFact subjects = context.DocumentationSubjects(document);
             SemanticModel model = context.SemanticModel(document);
             Compilation compilation = context.Compilation(document);
+
             foreach (MemberDeclarationSyntax declaration in subjects.CoveredDeclarations)
             {
-                if (context.Admit(document, declaration, "changed XML documentation or declaration contract",
-                        node => Projections.Header(node) + "|" + Projections.Collapse(node is MemberDeclarationSyntax member ? DocumentationSubjects.Documentation(member)?.ToString() ?? "" : "")) is null) { continue; }
+                if (context.Admit(
+                    document,
+                    declaration,
+                    "changed XML documentation or declaration contract",
+                    node => Projections.Header(node) + "|" + Projections.Collapse(
+                        node is MemberDeclarationSyntax member
+                            ? DocumentationSubjects.Documentation(member)?.ToString() ?? ""
+                            : ""
+                    )
+                ) is null)
+                {
+                    continue;
+                }
+
                 ISymbol symbol = model.GetDeclaredSymbol(declaration)!;
-                findings.AddRange(DocumentationRuleEvaluation.EvaluateXml(declaration, symbol, model, compilation,
-                    context.RelativePath(document), context.Tree(document), Descriptor));
+
+                findings.AddRange(
+                    DocumentationRuleEvaluation.EvaluateXml(
+                        declaration,
+                        symbol,
+                        model,
+                        compilation,
+                        context.RelativePath(document),
+                        context.Tree(document),
+                        Descriptor
+                    )
+                );
             }
         }
+
         return RuleModuleResult.FindingsOnly(findings);
     }
 }

@@ -11,6 +11,7 @@ public sealed class RuleBehaviorTests
     private static Finding[] Findings(string source, string ruleId)
     {
         using Scenario scenario = Scenario.Create(source);
+
         return scenario.Full(ruleId).Findings.ToArray();
     }
 
@@ -41,7 +42,9 @@ public sealed class RuleBehaviorTests
             }
 
             """;
+
         Finding[] structural = Findings(wrongOwnership, "docs.xml.consistent");
+
         await Assert.That(structural.Length).IsEqualTo(1);
         await Assert.That(structural[0].Message).Contains("declaration type parameter");
 
@@ -58,6 +61,7 @@ public sealed class RuleBehaviorTests
             }
 
             """;
+
         await Assert.That(Findings(validReferences, "docs.xml.consistent")).IsEmpty();
     }
 
@@ -85,15 +89,34 @@ public sealed class RuleBehaviorTests
             }
 
             """;
+
         using Scenario scenario = Scenario.Create(source);
         Finding[] all = scenario.Full("docs.xml.consistent", "docs.summary.required").Findings.ToArray();
         Finding[] structural = all.Where(finding => finding.RuleId == "docs.xml.consistent").ToArray();
 
-        await Assert.That(all.Any(finding => finding.RuleId == "docs.summary.required" && finding.Symbol!.Contains("other", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(structural.Any(finding => finding.Message.Contains("Duplicate <param>", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(structural.Any(finding => finding.Message.Contains("Duplicate <typeparam>", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(structural.Any(finding => finding.Message.Contains("declaration parameter", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(structural.Any(finding => finding.Message.Contains("declaration type parameter", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(
+            all.Any(
+                finding => finding.RuleId == "docs.summary.required"
+                    && finding.Symbol!.Contains("other", StringComparison.Ordinal)
+            )
+        ).IsFalse();
+
+        await Assert.That(
+            structural.Any(finding => finding.Message.Contains("Duplicate <param>", StringComparison.Ordinal))
+        ).IsTrue();
+
+        await Assert.That(
+            structural.Any(finding => finding.Message.Contains("Duplicate <typeparam>", StringComparison.Ordinal))
+        ).IsTrue();
+
+        await Assert.That(
+            structural.Any(finding => finding.Message.Contains("declaration parameter", StringComparison.Ordinal))
+        ).IsTrue();
+
+        await Assert.That(
+            structural.Any(finding => finding.Message.Contains("declaration type parameter", StringComparison.Ordinal))
+        ).IsTrue();
+
         await Assert.That(structural.Any(finding => finding.Message == "<param name=\"target\"> must contain prose.")).IsTrue();
         await Assert.That(structural.Any(finding => finding.Message == "<typeparam name=\"V\"> must contain prose.")).IsTrue();
     }
@@ -118,7 +141,11 @@ public sealed class RuleBehaviorTests
             }
 
             """;
-        Finding[] references = Findings(source, "docs.xml.consistent").Where(finding => finding.Message.Contains("must reference", StringComparison.Ordinal)).ToArray();
+
+        Finding[] references = Findings(source, "docs.xml.consistent").Where(
+            finding => finding.Message.Contains("must reference", StringComparison.Ordinal)
+        ).ToArray();
+
         await Assert.That(references.Length).IsEqualTo(3);
         await Assert.That(references.Count(finding => finding.Observation == "missing name")).IsEqualTo(1);
     }
@@ -153,9 +180,17 @@ public sealed class RuleBehaviorTests
             }
 
             """;
+
         Finding[] structural = Findings(source, "docs.xml.consistent");
+
         await Assert.That(structural.Length).IsEqualTo(4);
-        foreach (string expected in new[] { "value-returning callable", "must contain prose", "property or indexer", "exception type" })
+
+        foreach (string expected in new[] {
+            "value-returning callable",
+            "must contain prose",
+            "property or indexer",
+            "exception type"
+        })
         {
             await Assert.That(structural.Any(finding => finding.Message.Contains(expected, StringComparison.Ordinal))).IsTrue();
         }
@@ -175,7 +210,9 @@ public sealed class RuleBehaviorTests
             public class Permissive { }
 
             """;
+
         Finding[] sentences = Findings(source, "docs.text.sentence");
+
         await Assert.That(sentences.Length).IsEqualTo(1);
         await Assert.That(sentences[0].Symbol!).Contains("Unpunctuated");
     }
@@ -197,6 +234,7 @@ public sealed class RuleBehaviorTests
             public class NestedInheritdoc { }
 
             """;
+
         using Scenario scenario = Scenario.Create(source);
         ScanResult result = scenario.Full("docs.summary.quality.review", "docs.summary.required");
         string[] subjects = result.Candidates.Select(candidate => candidate.Item.Symbol).ToArray();
@@ -205,7 +243,10 @@ public sealed class RuleBehaviorTests
         await Assert.That(subjects.Any(name => name.Contains("Value", StringComparison.Ordinal))).IsTrue();
         await Assert.That(subjects.Any(name => name.Contains("Inherited", StringComparison.Ordinal))).IsFalse();
         await Assert.That(subjects.Any(name => name.Contains("optional", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(result.Findings.Any(finding => finding.Symbol!.Contains("NestedInheritdoc", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            result.Findings.Any(finding => finding.Symbol!.Contains("NestedInheritdoc", StringComparison.Ordinal))
+        ).IsTrue();
     }
 
     private const string Rich = """
@@ -250,36 +291,106 @@ public sealed class RuleBehaviorTests
         using Scenario scenario = Scenario.Create(Rich);
         ScanResult result = scenario.Full();
 
-        string[] Subjects(string rule) => result.Candidates.Where(candidate => candidate.RuleId == rule).Select(candidate => candidate.Item.Symbol).ToArray();
+        string[] Subjects(string rule) =>
+            result.Candidates.Where(candidate => candidate.RuleId == rule).Select(candidate => candidate.Item.Symbol).ToArray();
+
         await Assert.That(Subjects("behavior.error.contract").Length).IsGreaterThan(0);
-        await Assert.That(Subjects("behavior.validation.boundary").Any(symbol => symbol.Contains("Parse", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("behavior.state.consistency").Any(symbol => symbol.Contains("SelectAsync", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("behavior.resource.ownership").Any(symbol => symbol.Contains("Stamp", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.authority.uniqueness").Any(symbol => symbol.Contains("Reconfigure", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.lifecycle.binding").Any(symbol => symbol.Contains("Service", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.mechanism.explicitness").Any(symbol => symbol.Contains("CreateInstance", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.indirection.value").Any(symbol => symbol.Contains("Forward", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.abstraction.necessity").Any(symbol => symbol.Contains("IClock", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("architecture.responsibility.cohesion").Any(symbol => symbol.Contains("Service", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            Subjects("behavior.validation.boundary").Any(symbol => symbol.Contains("Parse", StringComparison.Ordinal))
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("behavior.state.consistency").Any(
+                symbol => symbol.Contains("SelectAsync", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("behavior.resource.ownership").Any(symbol => symbol.Contains("Stamp", StringComparison.Ordinal))
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.authority.uniqueness").Any(
+                symbol => symbol.Contains("Reconfigure", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.lifecycle.binding").Any(
+                symbol => symbol.Contains("Service", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.mechanism.explicitness").Any(
+                symbol => symbol.Contains("CreateInstance", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.indirection.value").Any(
+                symbol => symbol.Contains("Forward", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.abstraction.necessity").Any(
+                symbol => symbol.Contains("IClock", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("architecture.responsibility.cohesion").Any(
+                symbol => symbol.Contains("Service", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
         await Assert.That(Subjects("architecture.boundary.ownership").Length).IsGreaterThan(0);
-        await Assert.That(Subjects("tests.assertion.effectiveness").Any(symbol => symbol.Contains("ParsesTheName", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Subjects("tests.isolation.coupling").Any(symbol => symbol.Contains("ParsesTheName", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            Subjects("tests.assertion.effectiveness").Any(
+                symbol => symbol.Contains("ParsesTheName", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
+        await Assert.That(
+            Subjects("tests.isolation.coupling").Any(
+                symbol => symbol.Contains("ParsesTheName", StringComparison.Ordinal)
+            )
+        ).IsTrue();
+
         await Assert.That(Subjects("tests.change-contract.coverage").Length).IsGreaterThan(0);
         await Assert.That(Subjects("comments.intent.review").Length).IsEqualTo(1);
         await Assert.That(Subjects("docs.summary.quality.review")).IsEmpty();
         await Assert.That(result.Findings.Any(finding => finding.RuleId == "docs.summary.required")).IsTrue();
-        await Assert.That(result.Candidates.All(candidate => candidate.Questions.Count > 0 && candidate.Item.LocalityReason == RuleContext.FullScanReason)).IsTrue();
+
+        await Assert.That(
+            result.Candidates.All(
+                candidate => candidate.Questions.Count > 0
+                    && candidate.Item.LocalityReason == RuleContext.FullScanReason
+            )
+        ).IsTrue();
     }
 
     [Test]
     public async Task CandidateEvidenceIsBoundedPerCandidateButNeverInNumber()
     {
-        string methods = string.Concat(Enumerable.Range(1, 30).Select(index =>
-            $"    public int Go{index}(int v) => Step{index}(v);\n    private int Step{index}(int v) {{ return v; /* {new string('é', 2_000)} */ }}\n"));
+        string methods = string.Concat(
+            Enumerable.Range(1, 30).Select(
+                index =>
+                    $"    public int Go{index}(int v) => Step{index}(v);\n    private int Step{index}(int v) {{ return v; /* {new string(
+                        'é',
+                        2_000
+                    )} */ }}\n"
+            )
+        );
+
         using Scenario scenario = Scenario.Create("public class Big\n{\n" + methods + "}\n");
         ScanResult result = scenario.Full("architecture.indirection.value");
 
         await Assert.That(result.Candidates.Count).IsEqualTo(30);
+
         foreach (ReviewCandidate candidate in result.Candidates)
         {
             await Assert.That(candidate.Item.Evidence!.Count).IsLessThanOrEqualTo(8);

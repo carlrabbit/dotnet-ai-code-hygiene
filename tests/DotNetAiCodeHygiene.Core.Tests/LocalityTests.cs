@@ -21,28 +21,46 @@ public sealed class LocalityTests
         ScanResult full = scenario.Full("docs.summary.required");
 
         await Assert.That(delta.Findings.Select(finding => finding.Symbol).ToArray()).IsEquivalentTo(new[] { "B" });
-        await Assert.That(full.Findings.Select(finding => finding.Symbol).Order().ToArray()).IsEquivalentTo(new[] { "A", "B", "C" });
+
+        await Assert.That(full.Findings.Select(finding => finding.Symbol).Order().ToArray()).IsEquivalentTo(
+            new[] { "A", "B", "C" }
+        );
     }
 
     [Test]
     public async Task BodyOnlyEditDoesNotSelectDeclarationContractReview()
     {
         const string old = "public interface IFoo { int Run(); }\npublic class Foo : IFoo { public int Run() { return 1; } }\n";
-        using Scenario scenario = Scenario.Create("public interface IFoo { int Run(); }\npublic class Foo : IFoo { public int Run() { return 2; } }\n");
+
+        using Scenario scenario = Scenario.Create(
+            "public interface IFoo { int Run(); }\npublic class Foo : IFoo { public int Run() { return 2; } }\n"
+        );
+
         const string rule = "architecture.abstraction.necessity";
 
         await Assert.That(Symbols(scenario.Delta(scenario.Edited("src/Code.cs", old), rule), rule)).IsEmpty();
-        await Assert.That(Symbols(scenario.Full(rule), rule).Any(symbol => symbol.Contains("IFoo", StringComparison.Ordinal))).IsTrue();
+
+        await Assert.That(
+            Symbols(scenario.Full(rule), rule).Any(symbol => symbol.Contains("IFoo", StringComparison.Ordinal))
+        ).IsTrue();
     }
 
     [Test]
     public async Task ChangedBaseListSelectsTheUnchangedAbstractionAtItsImplementation()
     {
         const string old = "public interface IFoo { int Run(); }\npublic class Foo : IFoo { public int Run() { return 1; } }\n";
-        using Scenario scenario = Scenario.Create("public interface IFoo { int Run(); }\npublic class Foo : IFoo, System.ICloneable { public int Run() { return 1; } }\n");
+
+        using Scenario scenario = Scenario.Create(
+            "public interface IFoo { int Run(); }\npublic class Foo : IFoo, System.ICloneable { public int Run() { return 1; } }\n"
+        );
+
         ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "architecture.abstraction.necessity");
 
-        ReviewCandidate candidate = delta.Candidates.Single(c => c.Item.Symbol.Contains("IFoo", StringComparison.Ordinal) && !c.Item.Symbol.Contains("Run", StringComparison.Ordinal));
+        ReviewCandidate candidate = delta.Candidates.Single(
+            c => c.Item.Symbol.Contains("IFoo", StringComparison.Ordinal)
+                && !c.Item.Symbol.Contains("Run", StringComparison.Ordinal)
+        );
+
         await Assert.That(candidate.Item.LocalityReason).Contains("base list changed (Foo)");
     }
 
@@ -53,7 +71,9 @@ public sealed class LocalityTests
         using Scenario scenario = Scenario.Create("public interface IFoo { int Run(int extra); }\n");
         ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "architecture.abstraction.necessity");
 
-        await Assert.That(delta.Candidates.Any(candidate => candidate.Item.Symbol.Contains("IFoo", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(
+            delta.Candidates.Any(candidate => candidate.Item.Symbol.Contains("IFoo", StringComparison.Ordinal))
+        ).IsTrue();
     }
 
     [Test]
@@ -67,10 +87,12 @@ public sealed class LocalityTests
             }
 
             """;
+
         using Scenario scenario = Scenario.Create(old.Replace("return -2;", "return -3;"));
         ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "behavior.error.contract");
 
         ReviewCandidate only = delta.Candidates.Single();
+
         await Assert.That(only.Item.Symbol).Contains("Second");
         await Assert.That(only.Item.Line).IsEqualTo(4);
         await Assert.That(scenario.Full("behavior.error.contract").Candidates.Count).IsEqualTo(2);
@@ -88,7 +110,7 @@ public sealed class LocalityTests
     [Test]
     public async Task RemovedSiblingSignalSelectsTheSurvivingCatchWithAnExplicitReason()
     {
-        const string old = """
+        string old = """
             public class Svc
             {
                 public int Run(int v)
@@ -99,11 +121,16 @@ public sealed class LocalityTests
                 }
             }
 
-            """;
-        using Scenario scenario = Scenario.Create(old.Replace("    catch (System.InvalidOperationException) { return -2; }\n", ""));
+            """.ReplaceLineEndings("\n");
+
+        using Scenario scenario = Scenario.Create(
+            old.Replace("    catch (System.InvalidOperationException) { return -2; }\n", "")
+        );
+
         ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), "behavior.error.contract");
 
         ReviewCandidate survivor = delta.Candidates.Single();
+
         await Assert.That(survivor.Item.Line).IsEqualTo(6);
         await Assert.That(survivor.Item.LocalityReason).Contains("lost a comparable");
     }
@@ -116,10 +143,15 @@ public sealed class LocalityTests
         string changed = old.Replace("v + 1", "v + 2");
         const string rule = "tests.change-contract.coverage";
 
-        using (Scenario scenario = Scenario.Create(commentOnly)) { await Assert.That(scenario.Delta(scenario.Edited("src/Code.cs", old), rule).Candidates).IsEmpty(); }
+        using (Scenario scenario = Scenario.Create(commentOnly))
+        {
+            await Assert.That(scenario.Delta(scenario.Edited("src/Code.cs", old), rule).Candidates).IsEmpty();
+        }
+
         using (Scenario scenario = Scenario.Create(changed))
         {
             ScanResult delta = scenario.Delta(scenario.Edited("src/Code.cs", old), rule);
+
             await Assert.That(delta.Candidates.Single().Item.Symbol).Contains("Helper");
         }
     }
@@ -131,10 +163,14 @@ public sealed class LocalityTests
         const string rule = "architecture.indirection.value";
 
         using (Scenario body = Scenario.Create(old.Replace("return v;", "return v + 1;")))
-        { await Assert.That(body.Delta(body.Edited("src/Code.cs", old), rule).Candidates).IsEmpty(); }
+        {
+            await Assert.That(body.Delta(body.Edited("src/Code.cs", old), rule).Candidates).IsEmpty();
+        }
+
         using (Scenario contract = Scenario.Create(old.Replace("int Helper(int v)", "int Helper(int v, int extra = 0)")))
         {
             ReviewCandidate candidate = contract.Delta(contract.Edited("src/Code.cs", old), rule).Candidates.Single();
+
             await Assert.That(candidate.Item.Symbol).Contains("Forward");
             await Assert.That(candidate.Item.LocalityReason).Contains("callee contract changed");
         }
@@ -147,9 +183,18 @@ public sealed class LocalityTests
         const string rule = "architecture.responsibility.cohesion";
 
         using (Scenario literal = Scenario.Create(old.Replace("+= 1", "+= 2")))
-        { await Assert.That(literal.Delta(literal.Edited("src/Code.cs", old), rule).Candidates).IsEmpty(); }
-        using (Scenario field = Scenario.Create(old.Replace("    private int count;\n", "    private int count;\n    private int total;\n")))
-        { await Assert.That(field.Delta(field.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Symbol).Contains("Counter"); }
+        {
+            await Assert.That(literal.Delta(literal.Edited("src/Code.cs", old), rule).Candidates).IsEmpty();
+        }
+
+        using (Scenario field = Scenario.Create(
+            old.Replace("    private int count;\n", "    private int count;\n    private int total;\n")
+        ))
+        {
+            await Assert.That(field.Delta(field.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Symbol).Contains(
+                "Counter"
+            );
+        }
     }
 
     [Test]
@@ -158,10 +203,19 @@ public sealed class LocalityTests
         const string old = "public class Loader\n{\n    public object Make(System.Type t) { return null!; }\n    public object Other() { return 1; }\n}\n";
         const string rule = "architecture.mechanism.explicitness";
 
-        using (Scenario added = Scenario.Create(old.Replace("return null!;", "return System.Activator.CreateInstance(t)!;")))
-        { await Assert.That(added.Delta(added.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Line).IsEqualTo(3); }
+        using (Scenario added = Scenario.Create(
+            old.Replace("return null!;", "return System.Activator.CreateInstance(t)!;")
+        ))
+        {
+            await Assert.That(added.Delta(added.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Line).IsEqualTo(
+                3
+            );
+        }
+
         using (Scenario unrelated = Scenario.Create(old.Replace("return 1;", "return 2;")))
-        { await Assert.That(unrelated.Delta(unrelated.Edited("src/Code.cs", old), rule).Candidates).IsEmpty(); }
+        {
+            await Assert.That(unrelated.Delta(unrelated.Edited("src/Code.cs", old), rule).Candidates).IsEmpty();
+        }
     }
 
     [Test]
@@ -171,20 +225,34 @@ public sealed class LocalityTests
         const string rule = "comments.intent.review";
 
         using (Scenario unrelated = Scenario.Create(old.Replace("return 2;", "return 3;")))
-        { await Assert.That(unrelated.Delta(unrelated.Edited("src/Code.cs", old), rule).Candidates).IsEmpty(); }
+        {
+            await Assert.That(unrelated.Delta(unrelated.Edited("src/Code.cs", old), rule).Candidates).IsEmpty();
+        }
+
         using (Scenario edited = Scenario.Create(old.Replace("retry policy", "backoff policy")))
-        { await Assert.That(edited.Delta(edited.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Line).IsEqualTo(3); }
+        {
+            await Assert.That(edited.Delta(edited.Edited("src/Code.cs", old), rule).Candidates.Single().Item.Line).IsEqualTo(
+                3
+            );
+        }
     }
 
     [Test]
     public async Task FullAndDifferentialScansReportTheSameUnsampledCandidatesOnOneSnapshot()
     {
-        string source = string.Concat(Enumerable.Range(1, 12).Select(index =>
-            $"public class K{index}\n{{\n    public int Go(int v) => Step(v);\n    private int Step(int v) => v;\n}}\n"));
+        string source = string.Concat(
+            Enumerable.Range(1, 12).Select(
+                index =>
+                    $"public class K{index}\n{{\n    public int Go(int v) => Step(v);\n    private int Step(int v) => v;\n}}\n"
+            )
+        );
+
         using Scenario scenario = Scenario.Create(source);
         const string rule = "architecture.indirection.value";
 
-        (string, int)[] Key(ScanResult result) => result.Candidates.Select(candidate => (candidate.Item.Symbol, candidate.Item.Line)).Order().ToArray();
+        (string, int)[] Key(ScanResult result) =>
+            result.Candidates.Select(candidate => (candidate.Item.Symbol, candidate.Item.Line)).Order().ToArray();
+
         ScanResult full = scenario.Full(rule);
         ScanResult differential = scenario.Delta(scenario.Added("src/Code.cs"), rule);
 
@@ -196,36 +264,59 @@ public sealed class LocalityTests
     public async Task SameDisplayNameInTwoProjectsKeepsTwoCandidatesWithProjectQualifiedAnchors()
     {
         const string source = "public class Dup\n{\n    public int Go(int v) => Step(v);\n    private int Step(int v) => v;\n}\n";
+
         using Scenario scenario = Scenario.Create(
             new ScenarioProject("src/A/A.csproj", new Dictionary<string, string> { ["src/A/Dup.cs"] = source }),
-            new ScenarioProject("src/B/B.csproj", new Dictionary<string, string> { ["src/B/Dup.cs"] = source }));
+            new ScenarioProject("src/B/B.csproj", new Dictionary<string, string> { ["src/B/Dup.cs"] = source })
+        );
+
         ScanResult full = scenario.Full("architecture.indirection.value");
 
-        await Assert.That(full.Candidates.Select(candidate => candidate.Item.PrimaryAnchor!.Project).Order().ToArray()).IsEquivalentTo(new[] { "src/A/A.csproj", "src/B/B.csproj" });
+        await Assert.That(full.Candidates.Select(candidate => candidate.Item.PrimaryAnchor!.Project).Order().ToArray()).IsEquivalentTo(
+            new[] { "src/A/A.csproj", "src/B/B.csproj" }
+        );
     }
 
     [Test]
     public async Task GeneratedSourceIsNeverAScanSubject()
     {
         using Scenario scenario = Scenario.Create(
-            new ScenarioProject("src/App.csproj", new Dictionary<string, string>
-            {
-                ["src/Plain.cs"] = "public class Plain { }\n",
-                ["src/Marked.cs"] = "// <auto-generated>\npublic class Marked { }\n",
-                ["src/Named.g.cs"] = "public class Named { }\n"
-            }));
+            new ScenarioProject(
+                "src/App.csproj",
+                new Dictionary<string, string>
+                {
+                    ["src/Plain.cs"] = "public class Plain { }\n",
+                    ["src/Marked.cs"] = "// <auto-generated>\npublic class Marked { }\n",
+                    ["src/Named.g.cs"] = "public class Named { }\n"
+                }
+            )
+        );
 
-        await Assert.That(scenario.Full("docs.summary.required").Findings.Select(finding => finding.Symbol).ToArray()).IsEquivalentTo(new[] { "Plain" });
+        await Assert.That(scenario.Full("docs.summary.required").Findings.Select(finding => finding.Symbol).ToArray()).IsEquivalentTo(
+            new[] { "Plain" }
+        );
     }
 
     [Test]
     public async Task ChangedFileOutsideEveryProjectAndAPatchThatNoLongerMatchesMakeTheAnalysisIncomplete()
     {
         using Scenario scenario = Scenario.Create("public class A { }\npublic sealed class B { }\n");
-        var hunk = new ChangeHunk(new LineRange(2, 1), new LineRange(2, 1), ["public class B { }"], ["public class B { } // not what is on disk"]);
 
-        ScanResult orphan = scenario.Delta(new ChangeSet("0000", [new SourceChange("src/Missing.cs", ChangeKind.Modified, [hunk])]));
-        ScanResult stale = scenario.Delta(new ChangeSet("0000", [new SourceChange("src/Code.cs", ChangeKind.Modified, [hunk])]), "docs.summary.required");
+        ChangeHunk hunk = new(
+            new LineRange(2, 1),
+            new LineRange(2, 1),
+            ["public class B { }"],
+            ["public class B { } // not what is on disk"]
+        );
+
+        ScanResult orphan = scenario.Delta(
+            new ChangeSet("0000", [new SourceChange("src/Missing.cs", ChangeKind.Modified, [hunk])])
+        );
+
+        ScanResult stale = scenario.Delta(
+            new ChangeSet("0000", [new SourceChange("src/Code.cs", ChangeKind.Modified, [hunk])]),
+            "docs.summary.required"
+        );
 
         await Assert.That(orphan.Complete).IsFalse();
         await Assert.That(orphan.IncompleteReasons.Single()).Contains("src/Missing.cs");

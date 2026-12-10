@@ -6,120 +6,320 @@ namespace DotNetAiCodeHygiene.Core;
 internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticReviewRuleModule
 {
     internal const string RuleId = "tests.change-contract.coverage";
-    private static readonly Rule RuleDescriptor = new(RuleId, 4, "review-candidate", "review-candidate", "Review changed production contracts together with compiler-resolved test relationships.");
+
+    private static readonly Rule RuleDescriptor = new(
+        RuleId,
+        4,
+        "review-candidate",
+        "review-candidate",
+        "Review changed production contracts together with compiler-resolved test relationships."
+    );
+
     public Rule Descriptor => RuleDescriptor;
-    public IReadOnlyList<ReviewQuestion> Questions { get; } = [new("Q1", "Do available tests protect the materially changed behavior and relevant failure paths?")];
+
+    public IReadOnlyList<ReviewQuestion> Questions { get; } = [
+        new("Q1", "Do available tests protect the materially changed behavior and relevant failure paths?")
+    ];
+
     public string EscalationCondition => "Escalate to frontier when the observable contract or the available test evidence cannot be established from repository context.";
 
     public RuleModuleResult Evaluate(RuleContext context)
     {
-        var contracts = new Dictionary<string, List<(Document Document, MemberDeclarationSyntax Node, ISymbol Symbol, string Path, string Reason)>>(StringComparer.Ordinal);
+        Dictionary<string, List<(Document Document, MemberDeclarationSyntax Node, ISymbol Symbol, string Path, string Reason)>> contracts = new(
+            StringComparer.Ordinal
+        );
+
         foreach (Document document in context.ScanDocuments.Where(RuleContext.IsEligibleSourceDocument))
         {
-            SyntaxNode root = context.Root(document); SemanticModel model = context.SemanticModel(document);
+            SyntaxNode root = context.Root(document);
+            SemanticModel model = context.SemanticModel(document);
             string path = context.RelativePath(document);
-            foreach (MemberDeclarationSyntax declaration in root.DescendantNodes().OfType<MemberDeclarationSyntax>().Where(IsProductionContract))
+
+            foreach (MemberDeclarationSyntax declaration in root.DescendantNodes().OfType<MemberDeclarationSyntax>().Where(
+                IsProductionContract
+            ))
             {
                 // A type is in scope through its own header; a member through its header and body. Changes elsewhere in the same file are not.
-                string? reason = context.Admit(document, declaration, "production contract changed", node => node is BaseTypeDeclarationSyntax ? Projections.Header(node) : Projections.Tokens(node));
-                if (reason is null) { continue; }
+                string? reason = context.Admit(
+                    document,
+                    declaration,
+                    "production contract changed",
+                    node => node is BaseTypeDeclarationSyntax ? Projections.Header(node) : Projections.Tokens(node)
+                );
+
+                if (reason is null)
+                {
+                    continue;
+                }
+
                 ISymbol? symbol = GetDeclaredSymbol(model, declaration);
-                if (symbol is null) { continue; }
-                string identity = context.ProjectIdentity(document) + "\0" + symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
-                if (!contracts.TryGetValue(identity, out var group)) { contracts[identity] = group = []; }
+
+                if (symbol is null)
+                {
+                    continue;
+                }
+
+                string identity = context.ProjectIdentity(document) + "\0" + symbol.ToDisplayString(
+                    SymbolDisplayFormat.CSharpErrorMessageFormat
+                );
+
+                if (!contracts.TryGetValue(identity, out var group))
+                {
+                    contracts[identity] = group = [];
+                }
+
                 group.Add((document, declaration, symbol, path, reason));
             }
         }
 
-        var subjects = new List<ReviewSubject>();
+        List<ReviewSubject> subjects = new();
+
         foreach ((string identity, var group) in contracts)
         {
-            var entries = group.OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(entry => entry.Node.SpanStart).ToArray();
+            var entries = group.OrderBy(entry => entry.Path, StringComparer.Ordinal).ThenBy(
+                entry => entry.Node.SpanStart
+            ).ToArray();
+
             var primary = entries[0];
             var lines = context.Tree(primary.Document).GetLineSpan(primary.Node.Span).Span;
             string name = primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
             string key = identity + "\0contract:" + name;
-            var item = new ReviewItem(primary.Path, lines.Start.Line + 1, lines.Start.Character + 1, name,
+
+            ReviewItem item = new(
+                primary.Path,
+                lines.Start.Line + 1,
+                lines.Start.Character + 1,
+                name,
                 "Changed compiler-resolved production contract; detailed test-reference relationships are resolved only for selected work.",
-                primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat));
+                primary.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+            );
+
             const string legitimate = "No one-to-one test mapping is required; integration or contract tests may protect the behavior. Same-type references to another member are not exact tests of this changed symbol.";
             ISymbol changed = primary.Symbol;
-            ReviewAnchor[] partials = entries.Skip(1).Select(entry => ReviewRelationshipFacts.Anchor(context, context.Tree(entry.Document), entry.Node.Span, entry.Symbol, "same-symbol-changed-partial-contract")).ToArray();
-            subjects.Add(new ReviewSubject(key, item, string.Join("; ", entries.Select(entry => entry.Reason).Distinct(StringComparer.Ordinal)), RelatedAnchors: partials,
-                ObservedSignal: "Changed compiler-resolved production declaration; direct and indirect test relationships not yet materialized.",
-                LegitimateCase: legitimate,
-                PrimaryAnchor: new ReviewAnchor(context.ProjectIdentity(primary.Document), primary.Path, lines.Start.Line + 1, lines.Start.Character + 1, name, "changed-production-contract"),
-                Enrich: (_, selected) => EnrichProduction(selected, changed)));
+
+            ReviewAnchor[] partials = entries.Skip(1).Select(
+                entry => ReviewRelationshipFacts.Anchor(
+                    context,
+                    context.Tree(entry.Document),
+                    entry.Node.Span,
+                    entry.Symbol,
+                    "same-symbol-changed-partial-contract"
+                )
+            ).ToArray();
+
+            subjects.Add(
+                new ReviewSubject(
+                    key,
+                    item,
+                    string.Join("; ", entries.Select(entry => entry.Reason).Distinct(StringComparer.Ordinal)),
+                    RelatedAnchors: partials,
+                    ObservedSignal: "Changed compiler-resolved production declaration; direct and indirect test relationships not yet materialized.",
+                    LegitimateCase: legitimate,
+                    PrimaryAnchor: new ReviewAnchor(
+                        context.ProjectIdentity(primary.Document),
+                        primary.Path,
+                        lines.Start.Line + 1,
+                        lines.Start.Character + 1,
+                        name,
+                        "changed-production-contract"
+                    ),
+                    Enrich: (_, selected) => EnrichProduction(selected, changed)
+                )
+            );
         }
 
         // Changed tests are inspected only in their reporting scope. Exact source references are
         // retained as evidence; broad type-level association is never described as exact coverage.
         foreach (Document document in context.ScanDocuments.Where(RuleContext.IsEligibleSourceDocument))
         {
-            SyntaxNode root = context.Root(document); SemanticModel model = context.SemanticModel(document);
+            SyntaxNode root = context.Root(document);
+            SemanticModel model = context.SemanticModel(document);
             string path = context.RelativePath(document);
+
             foreach (MethodDeclarationSyntax method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
                 string? testReason = context.Admit(document, method, "test changed", node => Projections.Tokens(node));
-                if (testReason is null) { continue; }
-                if (model.GetDeclaredSymbol(method) is not IMethodSymbol testSymbol || !TestAssertionEffectivenessReviewRuleModule.IsTest(testSymbol)) { continue; }
+
+                if (testReason is null)
+                {
+                    continue;
+                }
+
+                if (model.GetDeclaredSymbol(method) is not IMethodSymbol testSymbol
+                    || !TestAssertionEffectivenessReviewRuleModule.IsTest(testSymbol))
+                {
+                    continue;
+                }
+
                 Microsoft.CodeAnalysis.Text.LinePositionSpan lines = context.Tree(document).GetLineSpan(method.Span).Span;
                 ISymbol[] referenced = References(method, model);
-                ISymbol[] production = referenced.Where(symbol => symbol.ContainingAssembly is not null &&
-                    !SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, testSymbol.ContainingAssembly)).ToArray();
-                if (production.Length == 0) { continue; }
+
+                ISymbol[] production = referenced.Where(
+                    symbol => symbol.ContainingAssembly is not null
+                        && !SymbolEqualityComparer.Default.Equals(
+                            symbol.ContainingAssembly,
+                            testSymbol.ContainingAssembly
+                        )
+                ).ToArray();
+
+                if (production.Length == 0)
+                {
+                    continue;
+                }
+
                 string name = testSymbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
-                ReviewAnchor[] referencedAnchors = ReviewRelationshipFacts.RelatedSymbols(context, production, "compiler-resolved-production-reference-from-changed-test");
-                subjects.Add(new ReviewSubject(context.ProjectIdentity(document) + "\0test-contract:" + name,
-                    new ReviewItem(path, lines.Start.Line + 1, lines.Start.Character + 1, name,
-                        "Changed framework-recognized test with compiler-resolved references to production symbols; reference kind is listed in evidence.",
-                        testSymbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)), testReason,
-                    RelatedAnchors: referencedAnchors, ObservedSignal: "Changed framework-recognized test with compiler-resolved production reference(s); a reference alone does not establish what behavior the test protects.",
-                    LegitimateCase: "A matching reference does not imply that the test protects every implementation detail or failure path.",
-                    PrimaryAnchor: new ReviewAnchor(context.ProjectIdentity(document), path, lines.Start.Line + 1, lines.Start.Character + 1, name, "changed-test-contract")));
+
+                ReviewAnchor[] referencedAnchors = ReviewRelationshipFacts.RelatedSymbols(
+                    context,
+                    production,
+                    "compiler-resolved-production-reference-from-changed-test"
+                );
+
+                subjects.Add(
+                    new ReviewSubject(
+                        context.ProjectIdentity(document) + "\0test-contract:" + name,
+                        new ReviewItem(
+                            path,
+                            lines.Start.Line + 1,
+                            lines.Start.Character + 1,
+                            name,
+                            "Changed framework-recognized test with compiler-resolved references to production symbols; reference kind is listed in evidence.",
+                            testSymbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+                        ),
+                        testReason,
+                        RelatedAnchors: referencedAnchors,
+                        ObservedSignal: "Changed framework-recognized test with compiler-resolved production reference(s); a reference alone does not establish what behavior the test protects.",
+                        LegitimateCase: "A matching reference does not imply that the test protects every implementation detail or failure path.",
+                        PrimaryAnchor: new ReviewAnchor(
+                            context.ProjectIdentity(document),
+                            path,
+                            lines.Start.Line + 1,
+                            lines.Start.Character + 1,
+                            name,
+                            "changed-test-contract"
+                        )
+                    )
+                );
             }
         }
+
         return RuleModuleResult.Subjects(subjects);
 
         ReviewSubject EnrichProduction(ReviewSubject subject, ISymbol changedSymbol)
         {
-            var direct = new List<ReviewAnchor>();
-            var sameTypeOtherMember = new List<ReviewAnchor>();
-            var containingTypeOnly = new List<ReviewAnchor>();
+            List<ReviewAnchor> direct = new();
+            List<ReviewAnchor> sameTypeOtherMember = new();
+            List<ReviewAnchor> containingTypeOnly = new();
+
             foreach (Project project in context.Session.Projects)
             {
                 Compilation compilation = context.Session.GetCompilation(project);
+
                 foreach (SyntaxTree tree in compilation.SyntaxTrees)
                 {
                     SemanticModel model = compilation.GetSemanticModel(tree);
+
                     foreach (MethodDeclarationSyntax testMethod in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
                     {
-                        if (model.GetDeclaredSymbol(testMethod) is not IMethodSymbol test || !TestAssertionEffectivenessReviewRuleModule.IsTest(test)) { continue; }
+                        if (model.GetDeclaredSymbol(testMethod) is not IMethodSymbol test
+                            || !TestAssertionEffectivenessReviewRuleModule.IsTest(test))
+                        {
+                            continue;
+                        }
+
                         ISymbol[] references = References(testMethod, model);
-                        bool exact = references.Any(reference => SymbolEqualityComparer.Default.Equals(reference.OriginalDefinition, changedSymbol.OriginalDefinition));
-                        bool sibling = !exact && references.Any(reference => reference.ContainingType is not null && changedSymbol.ContainingType is not null &&
-                            SymbolEqualityComparer.Default.Equals(reference.ContainingType.OriginalDefinition, changedSymbol.ContainingType.OriginalDefinition));
-                        bool typeOnly = !exact && !sibling && changedSymbol.ContainingType is not null && references.Any(reference => reference is INamedTypeSymbol type &&
-                            SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, changedSymbol.ContainingType.OriginalDefinition));
-                        if (!exact && !sibling && !typeOnly) { continue; }
-                        string relation = exact ? "direct-exact-changed-symbol-reference" : sibling ? "same-containing-type-other-member-reference-not-exact" : "containing-type-reference-only-indirect";
-                        ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(context, tree, testMethod.Span, test, relation);
-                        (exact ? direct : sibling ? sameTypeOtherMember : containingTypeOnly).Add(anchor);
+
+                        bool exact = references.Any(
+                            reference => SymbolEqualityComparer.Default.Equals(
+                                reference.OriginalDefinition,
+                                changedSymbol.OriginalDefinition
+                            )
+                        );
+
+                        bool sibling = !exact
+                            && references.Any(
+                                reference => reference.ContainingType is not null
+                                    && changedSymbol.ContainingType is not null
+                                    && SymbolEqualityComparer.Default.Equals(
+                                        reference.ContainingType.OriginalDefinition,
+                                        changedSymbol.ContainingType.OriginalDefinition
+                                    )
+                            );
+
+                        bool typeOnly = !exact
+                            && !sibling
+                            && changedSymbol.ContainingType is not null
+                            && references.Any(
+                                reference => reference is INamedTypeSymbol type
+                                    && SymbolEqualityComparer.Default.Equals(
+                                        type.OriginalDefinition,
+                                        changedSymbol.ContainingType.OriginalDefinition
+                                    )
+                            );
+
+                        if (!exact
+                            && !sibling
+                            && !typeOnly)
+                        {
+                            continue;
+                        }
+
+                        string relation = exact
+                            ? "direct-exact-changed-symbol-reference"
+                            : sibling
+                                ? "same-containing-type-other-member-reference-not-exact"
+                                : "containing-type-reference-only-indirect";
+
+                        ReviewAnchor anchor = ReviewRelationshipFacts.Anchor(
+                            context,
+                            tree,
+                            testMethod.Span,
+                            test,
+                            relation
+                        );
+
+                        (exact
+                            ? direct
+                            : sibling
+                                ? sameTypeOtherMember
+                                : containingTypeOnly).Add(anchor);
                     }
                 }
             }
+
             ReviewAnchor[] all = direct.Concat(sameTypeOtherMember).Concat(containingTypeOnly).Distinct().ToArray();
             string summary = $"Compiler-resolved test references: direct exact symbol={direct.Count}; same-type other member (not exact)={sameTypeOtherMember.Count}; containing-type only={containingTypeOnly.Count}; other integration/contract coverage remains unverified.";
-            return subject with { RelatedAnchors = all, ObservedSignal = summary,
-                EvidenceLimitation = "Compiler reference analysis does not prove test intent or enumerate integration/contract coverage with no direct symbol relationship." };
+
+            return subject with
+            {
+                RelatedAnchors = all,
+                ObservedSignal = summary,
+                EvidenceLimitation = "Compiler reference analysis does not prove test intent or enumerate integration/contract coverage with no direct symbol relationship."
+            };
         }
     }
 
-    private static ISymbol[] References(MethodDeclarationSyntax method, SemanticModel model) => method.DescendantNodes().OfType<IdentifierNameSyntax>()
-        .Select(identifier => model.GetSymbolInfo(identifier).Symbol?.OriginalDefinition).Where(symbol => symbol is not null).Cast<ISymbol>()
-        .Distinct(SymbolEqualityComparer.Default).ToArray();
+    private static ISymbol[] References(MethodDeclarationSyntax method, SemanticModel model) =>
+        method.DescendantNodes().OfType<IdentifierNameSyntax>()
+        .Select(
+            identifier => model.GetSymbolInfo(identifier).Symbol?.OriginalDefinition
+        ).Where(
+            symbol => symbol is not null
+        ).Cast<ISymbol>()
+        .Distinct(
+            SymbolEqualityComparer.Default
+        ).ToArray();
 
-    private static bool IsProductionContract(MemberDeclarationSyntax declaration) => declaration is MethodDeclarationSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax or ConstructorDeclarationSyntax or ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or InterfaceDeclarationSyntax;
+    private static bool IsProductionContract(MemberDeclarationSyntax declaration) =>
+        declaration is MethodDeclarationSyntax
+            or PropertyDeclarationSyntax
+            or EventDeclarationSyntax
+            or ConstructorDeclarationSyntax
+            or ClassDeclarationSyntax
+            or StructDeclarationSyntax
+            or RecordDeclarationSyntax
+            or InterfaceDeclarationSyntax;
+
     private static ISymbol? GetDeclaredSymbol(SemanticModel model, MemberDeclarationSyntax declaration) => declaration switch
     {
         BaseTypeDeclarationSyntax type => model.GetDeclaredSymbol(type),

@@ -15,10 +15,21 @@ public sealed class SdkInteropTests
 
     private static string Git(string root, params string[] arguments)
     {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (string argument in arguments) { start.ArgumentList.Add(argument); }
+        ProcessStartInfo start = new("git") {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
         using Process process = Process.Start(start)!;
         string output = process.StandardOutput.ReadToEnd();
+
         process.StandardError.ReadToEnd();
         process.WaitForExit();
         return output.Trim();
@@ -28,15 +39,32 @@ public sealed class SdkInteropTests
     public async Task ProductionScannerResolvesProjectReferencesAndScansFullAndDifferentialWithoutWritingState()
     {
         string root = Path.Combine(Path.GetTempPath(), "hygiene-sdk-" + Guid.NewGuid().ToString("N"));
+
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "Provider"));
             Directory.CreateDirectory(Path.Combine(root, "Consumer"));
             File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\n");
             File.WriteAllText(Path.Combine(root, "Provider", "Provider.csproj"), string.Format(ProjectXml, ""));
-            File.WriteAllText(Path.Combine(root, "Provider", "Greeter.cs"), "namespace Provider;\npublic class Greeter\n{\n    public string Greet(string name) => \"Hello \" + name;\n}\n");
-            File.WriteAllText(Path.Combine(root, "Consumer", "Consumer.csproj"), string.Format(ProjectXml, "<ItemGroup><ProjectReference Include=\"../Provider/Provider.csproj\" /></ItemGroup>"));
-            File.WriteAllText(Path.Combine(root, "Consumer", "Caller.cs"), "namespace Consumer;\npublic class Caller\n{\n    public string Run() => new Provider.Greeter().Greet(\"x\");\n}\n");
+
+            File.WriteAllText(
+                Path.Combine(root, "Provider", "Greeter.cs"),
+                "namespace Provider;\npublic class Greeter\n{\n    public string Greet(string name) => \"Hello \" + name;\n}\n"
+            );
+
+            File.WriteAllText(
+                Path.Combine(root, "Consumer", "Consumer.csproj"),
+                string.Format(
+                    ProjectXml,
+                    "<ItemGroup><ProjectReference Include=\"../Provider/Provider.csproj\" /></ItemGroup>"
+                )
+            );
+
+            File.WriteAllText(
+                Path.Combine(root, "Consumer", "Caller.cs"),
+                "namespace Consumer;\npublic class Caller\n{\n    public string Run() => new Provider.Greeter().Greet(\"x\");\n}\n"
+            );
+
             Git(root, "init", "-q", "-b", "main");
             Git(root, "config", "user.email", "fixture@example.invalid");
             Git(root, "config", "user.name", "Fixture");
@@ -44,27 +72,48 @@ public sealed class SdkInteropTests
             Git(root, "add", "-A");
             Git(root, "commit", "-q", "-m", "base");
 
-            var scanner = new HygieneScanner(root);
+            HygieneScanner scanner = new(root);
             ScanResult full = scanner.Check(null, ["architecture.boundary.ownership"]);
 
             await Assert.That(full.Complete).IsTrue();
-            ReviewCandidate crossProject = full.Candidates.Single(candidate => candidate.Item.Path == "Consumer/Caller.cs" && candidate.Item.ObservedSignal!.Contains("Cross-assembly target", StringComparison.Ordinal));
+
+            ReviewCandidate crossProject = full.Candidates.Single(
+                candidate => candidate.Item.Path == "Consumer/Caller.cs"
+                    && candidate.Item.ObservedSignal!.Contains("Cross-assembly target", StringComparison.Ordinal)
+            );
+
             await Assert.That(crossProject.Item.RelatedAnchors!.Single().Project).IsEqualTo("Provider/Provider.csproj");
             await Assert.That(crossProject.Item.RelatedAnchors!.Single().Path).IsEqualTo("Provider/Greeter.cs");
 
             // A header edit in the provider selects the provider's public boundary; the untouched consumer file is not a subject.
-            File.WriteAllText(Path.Combine(root, "Provider", "Greeter.cs"), "namespace Provider;\npublic class Greeter\n{\n    public string Greet(string name, string suffix = \"\") => \"Hello \" + name + suffix;\n}\n");
+            File.WriteAllText(
+                Path.Combine(root, "Provider", "Greeter.cs"),
+                "namespace Provider;\npublic class Greeter\n{\n    public string Greet(string name, string suffix = \"\") => \"Hello \" + name + suffix;\n}\n"
+            );
+
             ScanResult differential = scanner.Check("HEAD", ["architecture.boundary.ownership"]);
 
             await Assert.That(differential.Complete).IsTrue();
             await Assert.That(differential.Mode).IsEqualTo("differential");
-            await Assert.That(differential.Candidates.Select(candidate => candidate.Item.Path).Distinct().ToArray()).IsEquivalentTo(new[] { "Provider/Greeter.cs" });
-            await Assert.That(differential.Candidates.Any(candidate => candidate.Item.Symbol.Contains("Greet", StringComparison.Ordinal) && candidate.Item.LocalityReason!.Contains("public boundary changed", StringComparison.Ordinal))).IsTrue();
+
+            await Assert.That(differential.Candidates.Select(candidate => candidate.Item.Path).Distinct().ToArray()).IsEquivalentTo(
+                new[] { "Provider/Greeter.cs" }
+            );
+
+            await Assert.That(
+                differential.Candidates.Any(
+                    candidate => candidate.Item.Symbol.Contains("Greet", StringComparison.Ordinal)
+                        && candidate.Item.LocalityReason!.Contains("public boundary changed", StringComparison.Ordinal)
+                )
+            ).IsTrue();
 
             // Read-only: the scans left exactly the one intended edit in the worktree and created no Hygiene state.
             await Assert.That(Git(root, "status", "--porcelain")).IsEqualTo("M Provider/Greeter.cs");
             await Assert.That(Directory.Exists(Path.Combine(root, ".hygiene"))).IsFalse();
         }
-        finally { ControlledDependencies.DeleteTree(root); }
+        finally
+        {
+            ControlledDependencies.DeleteTree(root);
+        }
     }
 }
