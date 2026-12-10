@@ -259,24 +259,20 @@ internal static class ReviewRelationshipFacts
         }
     }
 
-    internal static ReviewAnchor[] Callers(RuleContext context, IMethodSymbol target)
-    {
-        string targetKey = KeyOf(context, target);
-        List<ReviewAnchor> anchors = new();
-
-        foreach (Project project in context.Session.Projects)
-        {
-            Compilation compilation = context.Session.GetCompilation(project);
-
-            foreach (SyntaxTree tree in compilation.SyntaxTrees)
+    internal static ReviewAnchor[] Callers(RuleContext context, IMethodSymbol target) =>
+        Build(
+            context,
+            "callers",
+            (
+                _,
+                tree,
+                model,
+                add
+            ) =>
             {
-                SemanticModel model = compilation.GetSemanticModel(tree);
-
                 foreach (InvocationExpressionSyntax invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
-                    if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol called
-                        || called.Name != target.Name
-                        || KeyOf(context, called) != targetKey)
+                    if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol called)
                     {
                         continue;
                     }
@@ -295,15 +291,12 @@ internal static class ReviewRelationshipFacts
                         _ => null
                     };
 
-                    anchors.Add(
-                        Anchor(context, tree, owner.Span, ownerSymbol, "compiler-resolved-caller-of-intermediary")
-                    );
+                    add(called, Anchor(context, tree, owner.Span, ownerSymbol, "compiler-resolved-caller-of-intermediary"));
                 }
             }
-        }
-
-        return anchors.Distinct().ToArray();
-    }
+        ).Get(
+            target
+        ).ToArray();
 
     internal static ReviewAnchor[] RelatedSymbols(
         RuleContext context,

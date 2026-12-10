@@ -298,14 +298,10 @@ internal sealed class TestChangeContractCoverageReviewRuleModule : ISemanticRevi
                 continue;
             }
 
-            Project? owner = context.OwningProject(deleted.Path);
+            Project? owner = context.OwningProject(deleted.Path, "the production contracts its tests referenced");
 
             if (owner is null)
             {
-                context.AddNote(
-                    $"Deleted C# file '{deleted.Path}' lies outside every loaded project; the production contracts its tests referenced could not be attributed."
-                );
-
                 continue;
             }
 

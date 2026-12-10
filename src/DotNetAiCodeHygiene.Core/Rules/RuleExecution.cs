@@ -563,22 +563,47 @@ internal sealed class RuleContext
         _ => ""
     };
 
-    /// <summary>The loaded project whose directory most closely contains a repository-relative path (used for deleted files, which no project loads), or null.</summary>
-    internal Project? OwningProject(string relativePath)
+    /// <summary>
+    /// The inferred owner of a deleted file (which no project loads): a directory heuristic, not historical project membership.
+    /// Every loaded project whose directory contains the path is a plausible owner; nearness is not proof. A single plausible
+    /// project is returned. No containing project, or several (same directory, or nested/ancestor directories), return null with a
+    /// deterministic note that states the deleted path, the plausible projects when ambiguous, and what could not be attributed
+    /// (<paramref name="unattributed"/>). The note limits attribution; it does not prove the absence of a relationship.
+    /// </summary>
+    internal Project? OwningProject(string relativePath, string unattributed)
     {
         string full = Path.GetFullPath(
             Path.Combine(Session.Root, relativePath.Replace('/', Path.DirectorySeparatorChar))
         );
 
-        return Session.Projects.Where(
+        Project[] plausible = Session.Projects.Where(
             project => project.FilePath is string file
                 && full.StartsWith(
                     Path.GetDirectoryName(file)! + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase
                 )
-        ).OrderByDescending(
-            project => Path.GetDirectoryName(project.FilePath)!.Length
-        ).FirstOrDefault();
+        ).GroupBy(
+            ProjectIdentity,
+            StringComparer.Ordinal
+        ).OrderBy(
+            group => group.Key,
+            StringComparer.Ordinal
+        ).Select(
+            group => group.First()
+        ).ToArray();
+
+        if (plausible.Length == 1)
+        {
+            return plausible[0];
+        }
+
+        AddNote(
+            plausible.Length == 0
+                ? $"Deleted C# file '{relativePath}' lies outside every loaded project; {unattributed} could not be attributed."
+                : $"Deleted C# file '{relativePath}' has ambiguous project ownership (directory heuristic; plausible projects: {string.Join(", ", plausible.Select(ProjectIdentity))}); {unattributed} was not attributed to any of them."
+        );
+
+        return null;
     }
 
     internal Document? DocumentOf(SyntaxTree tree)

@@ -406,14 +406,10 @@ internal sealed class AbstractionNecessityReviewRuleModule : ISemanticReviewRule
                         continue;
                     }
 
-                    Project? owner = context.OwningProject(deleted.Path);
+                    Project? owner = context.OwningProject(deleted.Path, "the relationships of its types");
 
                     if (owner is null)
                     {
-                        context.AddNote(
-                            $"Deleted C# file '{deleted.Path}' lies outside every loaded project; the relationships of its types could not be attributed."
-                        );
-
                         continue;
                     }
 
