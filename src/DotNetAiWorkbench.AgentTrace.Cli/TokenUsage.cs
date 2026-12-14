@@ -256,6 +256,13 @@ internal static class TokenUsageCollector
                     input.Position = cursor.Offset;
 
                     var existing = ReadLines(input, cursor.Offset, cursor.BaselineEndOffset);
+
+                    if (existing.PartialTail && cursor.BaselineEndOffset < input.Length
+                        && FindNextLineEnd(input, cursor.Offset) is long completedBoundary)
+                    {
+                        cursor = cursor with { BaselineEndOffset = completedBoundary };
+                        existing = ReadLines(input, cursor.Offset, completedBoundary);
+                    }
                     string? providerVersion = cursor.ProviderVersion;
 
                     foreach (var line in existing.Lines)
@@ -1049,6 +1056,21 @@ internal static class TokenUsageCollector
 
         return (result, complete, line, ms.Length != 0 || more, skipLine || (skipStart > start), skipLine,
             skipStart, more, readLimit);
+    }
+
+    private static long? FindNextLineEnd(Stream stream, long start)
+    {
+        stream.Position = start;
+
+        for (long offset = start; offset - start < 262_144 && offset < stream.Length; offset++)
+        {
+            if (stream.ReadByte() == '\n')
+            {
+                return offset + 1;
+            }
+        }
+
+        return null;
     }
 
     private static void Save(string path, Cursor cursor)

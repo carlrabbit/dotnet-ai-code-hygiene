@@ -417,12 +417,15 @@ internal static class TraceReports
                     "AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider AND later.usage_identity=recovered.usage_identity " +
                     "AND later.capture_status IN ('partial','failed') AND (COALESCE(later.source_time_utc,later.capture_time_utc)>COALESCE(recovered.source_time_utc,recovered.capture_time_utc) " +
                     "OR (COALESCE(later.source_time_utc,later.capture_time_utc)=COALESCE(recovered.source_time_utc,recovered.capture_time_utc) AND later.usage_revision>recovered.usage_revision)))) THEN 'recovered' " +
+                    "WHEN provider='codex' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM codex_usage effective WHERE effective.usage_identity=token_captures.usage_identity AND effective.capture_status!='complete') THEN 'partial' " +
                     "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
-                    "AND recovered.capture_identity=token_captures.capture_identity AND recovered.capture_status='complete') THEN 'recovered' " +
+                    "AND recovered.capture_identity=token_captures.capture_identity AND recovered.capture_status='complete' " +
+                    "AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider AND later.capture_identity=recovered.capture_identity AND later.event_id>recovered.event_id)) THEN 'recovered' " +
                     "WHEN provider='claude' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM events ambiguous WHERE ambiguous.source='claude' AND ambiguous.usage_identity=token_captures.usage_identity AND ambiguous.native_origin_session_id IS NULL GROUP BY ambiguous.usage_identity HAVING COUNT(DISTINCT ambiguous.session)>1) THEN 'partial' " +
                     "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
                     "AND recovered.native_thread_id=token_captures.native_thread_id AND recovered.native_turn_id=token_captures.native_turn_id " +
-                    "AND recovered.capture_status='complete') THEN 'recovered' ELSE capture_status END AS effective_status," +
+                    "AND recovered.capture_status='complete' AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider " +
+                    "AND later.native_thread_id=recovered.native_thread_id AND later.native_turn_id=recovered.native_turn_id AND later.event_id>recovered.event_id)) THEN 'recovered' ELSE capture_status END AS effective_status," +
                     "COALESCE(capture_identity,usage_identity,CAST(event_id AS TEXT)) AS quality_identity FROM token_captures " +
                     "WHERE session IN (SELECT session FROM scope_session) AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source)" +
                     " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)) " +

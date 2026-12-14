@@ -843,6 +843,50 @@ public sealed class TokenUsageTests
     }
 
     [Test]
+    public async Task CodexUnknownMetricStaysNullAndIncompleteRevisionStaysPartial()
+    {
+        TraceEvent incomplete = new()
+        {
+            Session = "codex:thread", Actor = "codex:thread", Source = "codex", Type = "token-usage",
+            UsageIdentity = "codex:response:thread:unknown", UsageRevision = 1, NativeThreadId = "thread",
+            NativeResponseId = "unknown", UsageJson = "{\"input_tokens\":\"unknown\",\"output_tokens\":4}",
+            CaptureStatus = "partial", TimestampUtc = DateTimeOffset.UtcNow
+        };
+        using AnalyticalDatabase db = new(TraceSnapshot.Build([new StoredEvent(1, incomplete)]));
+        await Assert.That(db.Query("probe", "SELECT input_tokens FROM codex_usage").Rows.Single()[0]).IsNull();
+        await Assert.That(db.Query("probe", "SELECT output_tokens FROM codex_usage").Rows.Single()[0]).IsEqualTo(4L);
+        await Assert.That(db.Query("probe", "SELECT capture_status FROM codex_usage").Rows.Single()[0]).IsEqualTo("partial");
+    }
+
+    [Test]
+    public async Task CaptureQualityUsesLatestBacklogAndConflictingCodexDecision()
+    {
+        TraceEvent Capture(string status, long second) => new()
+        {
+            Session = "codex:thread", Actor = "codex:thread", Source = "codex", Type = "token-capture",
+            CaptureIdentity = "backlog:stream", CaptureStatus = status,
+            TimestampUtc = DateTimeOffset.Parse("2026-12-14T08:00:00Z").AddSeconds(second)
+        };
+        TraceEvent Usage(long seq, int input) => new()
+        {
+            Session = "codex:thread", Actor = "codex:thread", Source = "codex", Type = "token-usage",
+            UsageIdentity = "codex:response:thread:conflict", UsageRevision = seq,
+            NativeThreadId = "thread", NativeResponseId = "conflict", UsageJson = "{\"input_tokens\":" + input + "}",
+            CaptureStatus = "complete", TimestampUtc = DateTimeOffset.Parse("2026-12-14T08:00:00Z").AddSeconds(seq)
+        };
+        TraceSnapshot snapshot = TraceSnapshot.Build([
+            new StoredEvent(1, Capture("partial", 1)), new StoredEvent(2, Capture("complete", 2)),
+            new StoredEvent(3, Capture("partial", 3)), new StoredEvent(4, Usage(1, 10)), new StoredEvent(5, Usage(2, 20))
+        ]);
+        ReportDocument report = TraceReports.Build("tokens", snapshot, ReportSelection.Unfiltered, "jsonl");
+        ReportTable quality = report.Tables.Single(x => x.Name == "capture_quality");
+        int statusColumn = quality.Columns.ToList().IndexOf("capture_status");
+        await Assert.That(quality.Rows.Any(row => Equals(row[statusColumn], "partial"))).IsTrue();
+        using AnalyticalDatabase db = new(snapshot);
+        await Assert.That(db.Query("probe", "SELECT capture_status FROM codex_usage").Rows.Single()[0]).IsEqualTo("partial");
+    }
+
+    [Test]
     public async Task CodexOversizedRecordDoesNotBlockFollowingUsage()
     {
         using HookFixture fx = new();
@@ -922,6 +966,32 @@ public sealed class TokenUsageTests
 
         await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(7L);
+    }
+
+    [Test]
+    public async Task CodexBaselineCompletesStraddlingRecordThenCapturesNewUsage()
+    {
+        using HookFixture fx = new();
+        string repo = fx.NewRepo("codex-baseline-straddle");
+        string transcript = Path.Combine(fx.Root, "straddled.jsonl");
+        string inherited = CodexResponse("inherited-partial", 500, 0, 1, 0, 501, 0);
+        File.WriteAllText(transcript, inherited[..^5]);
+        JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+        start["transcript_path"] = transcript;
+        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+        File.AppendAllText(transcript, inherited[^5..] + "\n" + CodexResponse("new-after-straddle", 9, 0, 2, 0, 11, 0) + "\n");
+        JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+        stop["hook_event_name"] = "Stop";
+        stop["transcript_path"] = transcript;
+        stop["turn_id"] = "turn-1";
+        for (int i = 0; i < 3; i++)
+        {
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        }
+        var store = TraceRepository.Open(repo).Store;
+        using AnalyticalDatabase db = new(TraceSnapshot.Build(store.ReadAll()));
+        await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
+        await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(9L);
     }
 
     [Test]

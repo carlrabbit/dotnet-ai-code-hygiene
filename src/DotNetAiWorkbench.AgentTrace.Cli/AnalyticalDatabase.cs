@@ -890,6 +890,7 @@ internal sealed class AnalyticalDatabase : IDisposable
                         using JsonDocument json = JsonDocument.Parse(x.Event.UsageJson ?? "{}");
 
                         return json.RootElement.TryGetProperty(name, out JsonElement value)
+                            && value.ValueKind == JsonValueKind.Number
                             && value.TryGetInt64(out long n)
                             ? (long?)n
                             : null;
@@ -917,7 +918,9 @@ internal sealed class AnalyticalDatabase : IDisposable
                         {
                             using JsonDocument json = JsonDocument.Parse(x.Event.UsageJson ?? "{}");
 
-                            return json.RootElement.TryGetProperty(name, out JsonElement v) && v.TryGetInt64(out long n)
+                            return json.RootElement.TryGetProperty(name, out JsonElement v)
+                                && v.ValueKind == JsonValueKind.Number
+                                && v.TryGetInt64(out long n)
                                 ? (long?)n
                                 : null;
                         }
