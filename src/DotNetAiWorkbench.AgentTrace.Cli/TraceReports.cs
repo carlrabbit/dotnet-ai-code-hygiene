@@ -418,6 +418,9 @@ internal static class TraceReports
                     "AND later.capture_status IN ('partial','failed') AND (COALESCE(later.source_time_utc,later.capture_time_utc)>COALESCE(recovered.source_time_utc,recovered.capture_time_utc) " +
                     "OR (COALESCE(later.source_time_utc,later.capture_time_utc)=COALESCE(recovered.source_time_utc,recovered.capture_time_utc) AND later.usage_revision>recovered.usage_revision)))) THEN 'recovered' " +
                     "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
+                    "AND recovered.capture_identity=token_captures.capture_identity AND recovered.capture_status='complete') THEN 'recovered' " +
+                    "WHEN provider='claude' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM events ambiguous WHERE ambiguous.source='claude' AND ambiguous.usage_identity=token_captures.usage_identity AND ambiguous.native_origin_session_id IS NULL GROUP BY ambiguous.usage_identity HAVING COUNT(DISTINCT ambiguous.session)>1) THEN 'partial' " +
+                    "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
                     "AND recovered.native_thread_id=token_captures.native_thread_id AND recovered.native_turn_id=token_captures.native_turn_id " +
                     "AND recovered.capture_status='complete') THEN 'recovered' ELSE capture_status END AS effective_status," +
                     "COALESCE(capture_identity,usage_identity,CAST(event_id AS TEXT)) AS quality_identity FROM token_captures " +

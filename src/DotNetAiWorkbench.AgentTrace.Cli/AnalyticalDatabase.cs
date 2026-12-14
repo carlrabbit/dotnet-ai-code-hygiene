@@ -702,7 +702,7 @@ internal sealed class AnalyticalDatabase : IDisposable
         List<object?[]> captures = new();
         List<object?[]> codexUsage = new();
         List<object?[]> codexContext = new();
-        HashSet<string> codexIdentities = new(StringComparer.Ordinal);
+        Dictionary<string, List<(string Session, string Actor, TraceEvent Event)>> codexObservations = new(StringComparer.Ordinal);
         List<object?[]> claudeUsage = new();
 
         foreach (SessionAnalysis session in snapshot.Sessions)
@@ -784,45 +784,13 @@ internal sealed class AnalyticalDatabase : IDisposable
                     && (recorded.Actor == session.Session
                         ? session.Session == "codex:" + recorded.NativeThreadId
                         : recorded.Actor == session.Session + ":" + recorded.NativeThreadId)
-                    && codexIdentities.Add(recorded.UsageIdentity))
+                    )
                 {
-                    using JsonDocument doc = JsonDocument.Parse(recorded.UsageJson ?? "{}");
-                    JsonElement root = doc.RootElement;
-
-                    object? N(string name) =>
-                        root.TryGetProperty(name, out JsonElement value)
-                            && value.ValueKind == JsonValueKind.Number
-                            && value.TryGetInt64(out long n)
-                            ? n
-                            : null;
-
-                    codexUsage.Add(
-                        [
-                            recorded.UsageIdentity,
-                            recorded.NativeThreadId,
-                            recorded.NativeSessionId,
-                            recorded.NativeTurnId,
-                            recorded.NativeRootTurnId,
-                            recorded.NativeResponseId,
-                            session.Session,
-                            recorded.Actor,
-                            recorded.UsageModel,
-                            recorded.UsageTimestampUtc is null
-                                ? null
-                                : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value),
-                            CommandDisplay.Utc(recorded.TimestampUtc),
-                            N("input_tokens"),
-                            N("cached_input_tokens"),
-                            N("cache_write_input_tokens"),
-                            N("output_tokens"),
-                            N("reasoning_output_tokens"),
-                            N("total_tokens"),
-                            recorded.ProviderVersion,
-                            recorded.AgentTraceVersion,
-                            recorded.CaptureStatus ?? "partial",
-                            recorded.CaptureReason
-                        ]
-                    );
+                    if (!codexObservations.TryGetValue(recorded.UsageIdentity!, out var responseRows))
+                    {
+                        codexObservations[recorded.UsageIdentity!] = responseRows = [];
+                    }
+                    responseRows.Add((session.Session, recorded.Actor ?? session.Session, recorded));
                 }
 
                 if (recorded.Type == "token-context" && recorded.Source == "codex")
@@ -896,6 +864,35 @@ internal sealed class AnalyticalDatabase : IDisposable
                     operations.Add([span.SpanId, .. common, span.Kind, span.Name, span.Label, span.InvocationId]);
                 }
             }
+        }
+
+        foreach (var group in codexObservations)
+        {
+            var rows = group.Value.OrderBy(x => x.Event.UsageTimestampUtc ?? x.Event.TimestampUtc)
+                .ThenBy(x => x.Event.UsageRevision).ToArray();
+            TraceEvent first = rows[0].Event;
+            var complete = rows.Where(x => x.Event.CaptureStatus == "complete").ToArray();
+            var sourceRows = complete.Length > 0 ? complete : rows;
+            object? Metric(string name)
+            {
+                var values = sourceRows.Select(x =>
+                {
+                    using JsonDocument json = JsonDocument.Parse(x.Event.UsageJson ?? "{}");
+                    return json.RootElement.TryGetProperty(name, out JsonElement value) && value.TryGetInt64(out long n) ? (long?)n : null;
+                }).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
+                return values.Length == 1 ? values[0] : null;
+            }
+            bool conflict = new[] { "input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens" }
+                .Any(name => sourceRows.Select(x => { using JsonDocument json = JsonDocument.Parse(x.Event.UsageJson ?? "{}"); return json.RootElement.TryGetProperty(name, out JsonElement v) && v.TryGetInt64(out long n) ? (long?)n : null; })
+                    .Where(x => x.HasValue).Select(x => x!.Value).Distinct().Count() > 1);
+            var models = sourceRows.Select(x => x.Event.UsageModel).Where(x => x is not null).Distinct(StringComparer.Ordinal).ToArray();
+            codexUsage.Add([group.Key, first.NativeThreadId, first.NativeSessionId, first.NativeTurnId, first.NativeRootTurnId,
+                first.NativeResponseId, rows[0].Session, rows[0].Actor, models.Length == 1 ? models[0] : null,
+                first.UsageTimestampUtc is null ? null : CommandDisplay.Utc(first.UsageTimestampUtc.Value),
+                CommandDisplay.Utc(first.TimestampUtc), Metric("input_tokens"), Metric("cached_input_tokens"),
+                Metric("cache_write_input_tokens"), Metric("output_tokens"), Metric("reasoning_output_tokens"), Metric("total_tokens"),
+                first.ProviderVersion, first.AgentTraceVersion, conflict ? "partial" : complete.Length > 0 ? "complete" : "partial",
+                conflict ? "conflicting-response-revisions" : null]);
         }
 
         var claudeEvents = snapshot.Sessions.SelectMany(s => s.Events.Select(e => (s.Session, Item: e)))

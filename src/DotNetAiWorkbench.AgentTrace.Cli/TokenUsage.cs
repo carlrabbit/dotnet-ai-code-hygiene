@@ -15,7 +15,11 @@ internal static class TokenUsageCollector
         bool Initialized,
         string? ProviderVersion,
         string? BaselineReason,
-        long FileCreatedUtcTicks
+        long FileCreatedUtcTicks,
+        long? BaselineEndOffset = null,
+        bool SkippingOversizedLine = false,
+        long? OversizedLineStartOffset = null,
+        bool BacklogPending = false
     )
     {
         public List<string> CodexTurnIds { get; init; } = [];
@@ -60,10 +64,12 @@ internal static class TokenUsageCollector
             // SessionEnd and repeated no-op boundaries are not evidence of a missing request.
             // Legacy synthetic hook payloads did not carry transcript_path; keep their original behavior. Native provider payloads
             // include the nullable path field, so an unavailable path there is explicit capture-gap evidence.
-            if ((hook.ContainsKey("transcript_path") || hook.ContainsKey("agent_transcript_path"))
-                && eventName is "Stop"
-                    or "SubagentStop"
-                    or "PostCompact")
+            bool expectedCodexCompletion = source == NativeHooks.Codex
+                && eventName is ("Stop" or "SubagentStop")
+                && hook["turn_id"] is not null;
+
+            if ((hook.ContainsKey("transcript_path") || hook.ContainsKey("agent_transcript_path") || expectedCodexCompletion)
+                && eventName is ("Stop" or "SubagentStop" or "PostCompact"))
             {
                 string? turnId = source == NativeHooks.Codex ? String(hook, "turn_id") : null;
                 string? threadId = turnId is null ? null : CodexThreadId(session, actor);
@@ -234,9 +240,10 @@ internal static class TokenUsageCollector
                 if (baseline)
                 {
                     // Existing/resumed content is a baseline. Empty newly-created streams remain at offset zero.
+                    cursor = cursor with { BaselineEndOffset = cursor.BaselineEndOffset ?? input.Length };
                     input.Position = cursor.Offset;
 
-                    var existing = ReadLines(input, cursor.Offset);
+                    var existing = ReadLines(input, cursor.Offset, cursor.BaselineEndOffset);
                     string? providerVersion = cursor.ProviderVersion;
 
                     foreach (var line in existing.Lines)
@@ -251,6 +258,14 @@ internal static class TokenUsageCollector
                         }
 
 
+                    }
+
+                    if (existing.BacklogRemains)
+                    {
+                        RecordCapture(source, session, actor, "partial", "usage-backlog-pending", service,
+                            cursor.Line + existing.Line,
+                            captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full));
+                        cursor = cursor with { BacklogPending = true };
                     }
 
                     if (cursor.BaselineReason is string baselineReason)
@@ -271,8 +286,9 @@ internal static class TokenUsageCollector
                     {
                         Offset = existing.CompleteOffset,
                         Line = cursor.Line + existing.Line,
-                        Initialized = !existing.PartialTail,
+                        Initialized = !existing.PartialTail && existing.CompleteOffset >= cursor.BaselineEndOffset,
                         ProviderVersion = providerVersion,
+                        BaselineEndOffset = cursor.BaselineEndOffset,
                     };
 
                     Save(statePath, cursor);
@@ -281,8 +297,17 @@ internal static class TokenUsageCollector
 
                 input.Position = cursor.Offset;
 
-                var read = ReadLines(input, cursor.Offset);
+                var read = ReadLines(input, cursor.Offset, skipLine: cursor.SkippingOversizedLine,
+                    skipStartOffset: cursor.OversizedLineStartOffset);
                 Cursor next = cursor;
+
+                if (read.SkippedOversizedLine)
+                {
+                    RecordCapture(source, session, actor, "partial", "oversized-transcript-record-skipped", service,
+                        next.Line, captureIdentity: "oversized:" + Hash(full + "\n" + read.SkipStartOffset));
+                    next = next with { Offset = read.CompleteOffset, SkippingOversizedLine = read.SkipIncomplete,
+                        OversizedLineStartOffset = read.SkipIncomplete ? read.SkipStartOffset : null };
+                }
 
                 foreach (var line in read.Lines)
                 {
@@ -313,6 +338,20 @@ internal static class TokenUsageCollector
                         Line = next.Line + 1,
                         Initialized = true
                     };
+                }
+
+                if (read.BacklogRemains)
+                {
+                    string identity = "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full);
+                    RecordCapture(source, session, actor, "partial", "usage-backlog-pending", service, next.Line,
+                        captureIdentity: identity);
+                    next = next with { BacklogPending = true };
+                }
+                else if (next.BacklogPending)
+                {
+                    RecordCapture(source, session, actor, "complete", null, service, next.Line,
+                        captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full));
+                    next = next with { BacklogPending = false };
                 }
 
                 if (source == NativeHooks.Codex && eventName is "Stop" or "SubagentStop")
@@ -861,37 +900,75 @@ internal static class TokenUsageCollector
                     ? actor[(session.Length + 1)..]
                     : null;
 
-    private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail) ReadLines(Stream stream, long start)
+    private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail,
+        bool SkippedOversizedLine, bool SkipIncomplete, long SkipStartOffset, bool BacklogRemains, long ObservedEnd)
+        ReadLines(Stream stream, long start, long? endBoundary = null, bool skipLine = false, long? skipStartOffset = null)
     {
         List<(string, long)> result = new();
         using MemoryStream ms = new();
         int b;
         long position = start, line = 0;
+        long skipStart = skipStartOffset ?? start;
 
         const long maxBytes = 262_144;
         const int maxLines = 32;
 
+        long readLimit = Math.Min(stream.Length, endBoundary ?? stream.Length);
+
         while (position - start < maxBytes
             && result.Count < maxLines
+            && position < readLimit
             && (b = stream.ReadByte()) >= 0)
         {
             position++;
 
             if (b == '\n')
             {
+                if (skipLine)
+                {
+                    skipLine = false;
+                    ms.SetLength(0);
+                    skipStart = position;
+                    continue;
+                }
                 result.Add((Encoding.UTF8.GetString(ms.ToArray()).TrimEnd('\r'), position));
                 ms.SetLength(0);
                 line++;
             }
             else
             {
-                ms.WriteByte((byte)b);
+                if (!skipLine && ms.Length == maxBytes)
+                {
+                    skipLine = true;
+                    skipStart = start;
+                    ms.SetLength(0);
+                }
+                if (!skipLine)
+                {
+                    ms.WriteByte((byte)b);
+                }
             }
         }
 
-        bool more = position - start >= maxBytes || result.Count >= maxLines;
+        bool more = position < readLimit;
+        if (more && !skipLine && ms.Length >= maxBytes)
+        {
+            skipLine = true;
+            skipStart = start;
+            ms.SetLength(0);
+        }
 
-        return (result, result.Count == 0 ? start : result[^1].Item2, line, ms.Length != 0 || more);
+        long complete = result.Count == 0 ? start : result[^1].Item2;
+        if (skipStart > start && !skipLine)
+        {
+            complete = Math.Max(complete, skipStart);
+        }
+        if (skipLine && position > start)
+        {
+            complete = position;
+        }
+        return (result, complete, line, ms.Length != 0 || more, skipLine || (skipStart > start), skipLine,
+            skipStart, more, readLimit);
     }
 
     private static void Save(string path, Cursor cursor)
