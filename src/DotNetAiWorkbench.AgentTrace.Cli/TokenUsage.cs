@@ -17,6 +17,7 @@ internal static class TokenUsageCollector
         string? BaselineReason,
         long FileCreatedUtcTicks,
         long? BaselineEndOffset = null,
+        long? BaselineExclusionEndOffset = null,
         bool SkippingOversizedLine = false,
         long? OversizedLineStartOffset = null,
         bool BacklogPending = false
@@ -250,24 +251,21 @@ internal static class TokenUsageCollector
                     // Existing/resumed content is a baseline. Empty newly-created streams remain at offset zero.
                     cursor = cursor with
                     {
-                        BaselineEndOffset = cursor.BaselineEndOffset ?? input.Length
+                        BaselineEndOffset = cursor.BaselineEndOffset ?? input.Length,
+                        BaselineExclusionEndOffset = cursor.BaselineExclusionEndOffset ?? input.Length
                     };
 
-                    input.Position = cursor.Offset;
-
-                    var existing = ReadLines(input, cursor.Offset, cursor.BaselineEndOffset);
-
-                    if (existing.PartialTail
-                        && cursor.BaselineEndOffset < input.Length
-                        && FindNextLineEnd(input, cursor.Offset) is long completedBoundary)
+                    long exclusionEnd = cursor.BaselineExclusionEndOffset.Value;
+                    long? frozenEnd = cursor.BaselineEndOffset;
+                    if (frozenEnd > 0 && !HasNewlineAt(input, frozenEnd.Value - 1)
+                        && FindNextLineEnd(input, frozenEnd.Value) is long completedBoundary)
                     {
-                        cursor = cursor with
-                        {
-                            BaselineEndOffset = completedBoundary
-                        };
-
-                        existing = ReadLines(input, cursor.Offset, completedBoundary);
+                        exclusionEnd = Math.Max(exclusionEnd, completedBoundary);
+                        cursor = cursor with { BaselineExclusionEndOffset = exclusionEnd };
                     }
+
+                    input.Position = cursor.Offset;
+                    var existing = ReadLines(input, cursor.Offset, exclusionEnd);
 
                     string? providerVersion = cursor.ProviderVersion;
 
@@ -322,9 +320,10 @@ internal static class TokenUsageCollector
                     {
                         Offset = existing.CompleteOffset,
                         Line = cursor.Line + existing.Line,
-                        Initialized = !existing.PartialTail && existing.CompleteOffset >= cursor.BaselineEndOffset,
+                        Initialized = !existing.PartialTail && existing.CompleteOffset >= exclusionEnd,
                         ProviderVersion = providerVersion,
-                        BaselineEndOffset = cursor.BaselineEndOffset,
+                        BaselineEndOffset = frozenEnd,
+                        BaselineExclusionEndOffset = exclusionEnd,
                     };
 
                     Save(statePath, cursor);
@@ -1077,6 +1076,20 @@ internal static class TokenUsageCollector
         }
 
         return null;
+    }
+
+    private static bool HasNewlineAt(Stream stream, long offset)
+    {
+        if (offset < 0 || offset >= stream.Length)
+        {
+            return false;
+        }
+
+        long position = stream.Position;
+        stream.Position = offset;
+        bool result = stream.ReadByte() == '\n';
+        stream.Position = position;
+        return result;
     }
 
     private static void Save(string path, Cursor cursor)

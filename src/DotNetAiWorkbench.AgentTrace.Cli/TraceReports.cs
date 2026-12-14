@@ -411,13 +411,15 @@ internal static class TraceReports
         result.Add(
             database.Query(
                 "capture_quality",
-                "WITH selected AS (SELECT provider,provider_version,agenttrace_version," +
-                    "CASE WHEN capture_status!='complete' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
+                "WITH selected AS (SELECT provider,provider_version,agenttrace_version,session,actor,event_id,source_time_utc,capture_time_utc,usage_revision," +
+                    "CASE WHEN provider='codex' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM codex_usage effective WHERE effective.usage_identity=token_captures.usage_identity AND effective.capture_status!='complete') THEN 'partial' " +
+                    "WHEN capture_status='complete' AND ((capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures prior WHERE prior.provider=token_captures.provider AND prior.capture_identity=token_captures.capture_identity AND prior.capture_status IN ('partial','failed') AND prior.event_id<token_captures.event_id)) " +
+                    "OR (usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures prior WHERE prior.provider=token_captures.provider AND prior.usage_identity=token_captures.usage_identity AND prior.capture_status IN ('partial','failed') AND prior.event_id<token_captures.event_id))) THEN 'recovered' " +
+                    "WHEN capture_status!='complete' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
                     "AND recovered.usage_identity=token_captures.usage_identity AND recovered.capture_status='complete' " +
                     "AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider AND later.usage_identity=recovered.usage_identity " +
                     "AND later.capture_status IN ('partial','failed') AND (COALESCE(later.source_time_utc,later.capture_time_utc)>COALESCE(recovered.source_time_utc,recovered.capture_time_utc) " +
                     "OR (COALESCE(later.source_time_utc,later.capture_time_utc)=COALESCE(recovered.source_time_utc,recovered.capture_time_utc) AND later.usage_revision>recovered.usage_revision)))) THEN 'recovered' " +
-                    "WHEN provider='codex' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM codex_usage effective WHERE effective.usage_identity=token_captures.usage_identity AND effective.capture_status!='complete') THEN 'partial' " +
                     "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
                     "AND recovered.capture_identity=token_captures.capture_identity AND recovered.capture_status='complete' " +
                     "AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider AND later.capture_identity=recovered.capture_identity AND later.event_id>recovered.event_id)) THEN 'recovered' " +
@@ -426,12 +428,14 @@ internal static class TraceReports
                     "AND recovered.native_thread_id=token_captures.native_thread_id AND recovered.native_turn_id=token_captures.native_turn_id " +
                     "AND recovered.capture_status='complete' AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider " +
                     "AND later.native_thread_id=recovered.native_thread_id AND later.native_turn_id=recovered.native_turn_id AND later.event_id>recovered.event_id)) THEN 'recovered' ELSE capture_status END AS effective_status," +
-                    "COALESCE(capture_identity,usage_identity,CAST(event_id AS TEXT)) AS quality_identity FROM token_captures " +
-                    "WHERE session IN (SELECT session FROM scope_session) AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source)" +
-                    " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)) " +
+                    "COALESCE(capture_identity,usage_identity,CAST(event_id AS TEXT)) AS quality_identity FROM token_captures), " +
+                    "ranked AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY provider,quality_identity ORDER BY event_id DESC) AS identity_rank FROM selected), " +
+                    "effective_quality AS (SELECT * FROM ranked WHERE identity_rank=1) " +
                     "SELECT provider,COALESCE(provider_version,'(unknown)') AS provider_version," +
                     "COALESCE(agenttrace_version,'(unknown)') AS agenttrace_version,effective_status AS capture_status," +
-                    "COUNT(DISTINCT quality_identity) AS capture_records FROM selected " +
+                    "COUNT(*) AS capture_records FROM effective_quality WHERE session IN (SELECT session FROM scope_session) " +
+                    "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source) " +
+                    "AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until) " +
                     "GROUP BY provider,provider_version,agenttrace_version,effective_status ORDER BY provider,provider_version,agenttrace_version,capture_status",
                 args
             )
