@@ -75,7 +75,7 @@ If an older tool or ancestor local manifest shadows the intended executable, cor
 
 Agents **use AgentTrace directly during their work**. This is an execution instruction, not a request to add tracing to a product. Prefer installed native hooks for Claude Code and Codex; otherwise use the installed CLI and skill to record actual development commands and outcomes. Do not create consumer wrappers, custom hooks, scripts or application integration. Do not trace AgentTrace's own recording calls.
 
-`agenttrace` is an independent local append-only event recorder. It has no process runner, transcript or model integration, MCP client, background service, or Autoformat/Hygiene dependency. Its only automatic source is the explicitly installed native hook registration for Claude Code and Codex described under [Hook-first recording](#hook-first-recording); it never blocks or changes a runtime decision. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions. The following commands illustrate manual mode:
+`agenttrace` is an independent local append-only event recorder. It has no process runner, model client, MCP client, background service, or Autoformat/Hygiene dependency. Native token accounting reads allowlisted provider counters from the transcript path named by eligible Claude Code and Codex callbacks; it does not retain transcript content or paths. Other automatic observations come from the explicitly installed native hooks described under [Hook-first recording](#hook-first-recording); they never block or change a runtime decision. The caller chooses a shared work key and optional actor key; lifecycle markers do not register or gate sessions. The following commands illustrate manual mode:
 
 ```powershell
 agenttrace start --session PR-45 --actor agent-a
@@ -135,6 +135,25 @@ Run these commands only for the runtimes you use, after deploying the updated Wo
 **Adoption (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. Other repositories are skipped without creating any files. Each callback is routed to the Git root of its payload's working directory, so a runtime that moves between repositories records each callback in the repository it reports.
 
 **Native identity (no launch variables).** Each hook event carries the runtime's own identity. The session is `<runtime>:<native session id>` (for example `claude:<id>` or `codex:<id>`), and the actor is that session, or `<session>:<agent id>` for a subagent. Two concurrent sessions therefore never share a stream, even when they use the same tool-use identifier. Use the printed key with reports: `agenttrace sessions` lists them, `agenttrace report --session <key>` reports one session (add `--actor <actor>` to select a subagent), and `agenttrace report --all` reports every session with no cross-session pairing. Launch keys such as `AGENTTRACE_SESSION`, `AGENTTRACE_ACTOR` and `AGENTTRACE_CAPTURE_COMMANDS` are no longer read and are reported by status if they remain set.
+
+**Provider-native token accounting.** The installed native hooks collect provider-recorded token counters on `Stop`, subagent stops, compaction and session boundaries. `Stop` triggers a usage read; it does not append another session-stop event. Transcript reads are limited to eligible lifecycle callbacks and the path named by that callback. Claude subagent collection uses `agent_transcript_path`; it does not assign the parent's transcript to the child. Existing registrations are partial until you explicitly run `agenttrace hooks install claude` and/or `agenttrace hooks install codex` for the updated tool, then review and trust the new Stop handler using the runtime's normal approval flow. `agenttrace hooks status` reports registration only, not trust or live execution.
+
+Run `agenttrace report tokens [--session <key>|--last [N]|--all] [--source claude|codex] [--actor <key>] [--today|--yesterday|--since <time>|--until <time>]`. It keeps Claude and Codex metrics separate, groups by session/actor/model, and reports capture quality by provider and AgentTrace version. Claude request snapshots are reconciled by request/message identity; Codex cumulative token counters are converted to per-observation deltas. Optional Codex `cache_write_input_tokens` is retained only when the source provides it. Cache and reasoning values keep each provider's definitions and are not added into total counters. Unknown values remain unknown; a report with no usage says no data, not zero consumption. A partial capture can still show known sums, with status alongside them. Provider timestamps drive time filters when present; collection time is labeled when used as a fallback. Context capacity is a gauge and is never summed.
+
+SQL uses the same transient analytical database: `claude_usage` contains the effective request snapshots, `codex_usage` contains effective deltas, and `token_captures` contains usage observations and sanitized capture diagnostics. For example:
+
+```sql
+SELECT session, model, SUM(cache_read_input_tokens) AS cache_read, SUM(cache_creation_input_tokens) AS cache_created
+FROM claude_usage WHERE capture_status = 'complete' GROUP BY session, model;
+
+SELECT session, model, SUM(cache_write_input_tokens) AS cache_write, SUM(reasoning_output_tokens) AS reasoning
+FROM codex_usage GROUP BY session, model;
+
+SELECT provider, provider_version, agenttrace_version, capture_status, COUNT(*) AS observations
+FROM token_captures GROUP BY provider, provider_version, agenttrace_version, capture_status;
+```
+
+Use `agenttrace sql --schema` to inspect the full table and column definitions. Raw reports and `agenttrace export` retain recorded usage facts and snapshot revisions; sum the effective provider tables instead. AgentTrace stores recognized numeric metrics, bounded model/version labels, offsets and counters. It does not retain transcript paths, prompts, responses or tool output, estimate costs, combine provider totals, or allocate tokens to commands. Codex threads remain separate; existing copied/forked history is baselined at the first eligible callback, and ambiguous cross-thread parentage is not inferred. Source counters can omit work upstream, and a process that cannot run its final hook cannot be observed. Capture status describes parsing and accounting coverage, not a guarantee of billed usage.
 
 **Command capture policy (operator, per repository).** By default a hook records the command fingerprint, never the command text. Full command text on command starts is an explicit operator setting stored outside the repository, in `DotNetAiWorkbench/agenttrace-settings.json` under your local application data folder, for one canonical repository root:
 

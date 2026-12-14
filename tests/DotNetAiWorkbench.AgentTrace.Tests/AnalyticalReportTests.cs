@@ -40,10 +40,31 @@ public sealed class AnalyticalReportTests
         using var repo = new TemporaryRepository();
         ProcessResult result = await repo.Cli("sql", "--schema");
         await Assert.That(result.ExitCode).IsEqualTo(0);
-        foreach (string table in new[] { "events", "commands", "operations", "sessions", "actors", "gaps" })
+        foreach (string table in new[] { "events", "commands", "operations", "sessions", "actors", "gaps", "claude_usage", "codex_usage", "token_captures" })
         {
             await Assert.That(result.Stdout.Contains(table, StringComparison.Ordinal)).IsTrue();
         }
+    }
+
+    [Test]
+    public async Task TokenReportRejectsActivityFiltersAndStatesNoDataDistinctFromZero()
+    {
+        using TemporaryRepository repo = await RecordedRepositoryAsync();
+        ProcessResult tokens = await repo.Cli("report", "tokens", "--session", "analysis", "--format", "json");
+        await Assert.That(tokens.ExitCode).IsEqualTo(0);
+        await Assert.That(tokens.Stdout.Contains("No token usage or capture data matched the selection; no data is not zero consumption.", StringComparison.Ordinal)).IsTrue();
+        ProcessResult text = await repo.Cli("report", "tokens", "--session", "analysis");
+        await Assert.That(text.ExitCode).IsEqualTo(0);
+        await Assert.That(text.Stdout.Contains("no data is not zero consumption", StringComparison.Ordinal)).IsTrue();
+        ProcessResult csv = await repo.Cli("report", "tokens", "--session", "analysis", "--format", "csv");
+        await Assert.That(csv.ExitCode).IsEqualTo(0);
+        await Assert.That(csv.Stdout.Contains("# section: claude_usage", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(csv.Stdout.Contains("# section: capture_quality", StringComparison.Ordinal)).IsTrue();
+        ProcessResult invalid = await repo.Cli("report", "tokens", "--command", "dotnet");
+        await Assert.That(invalid.ExitCode).IsNotEqualTo(0);
+        await Assert.That(invalid.Stderr.Contains("does not accept --command", StringComparison.Ordinal)).IsTrue();
+        ProcessResult schema = await repo.Cli("sql", "--schema", "--format", "json");
+        await Assert.That(schema.Stdout.Contains("cache_write_input_tokens", StringComparison.Ordinal)).IsTrue();
     }
 
     [Test]

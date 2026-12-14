@@ -322,8 +322,8 @@ public sealed class NativeHookTests
     public async Task RegistrationPreservesUnrelatedConfigurationIsIdempotentAndRemovesOnlyOwnedGroups()
     {
         using var fx = new HookFixture();
-        string[] claudeEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"];
-        string[] codexEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
+        string[] claudeEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact"];
+        string[] codexEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
 
         foreach (string runtime in new[] { "claude", "codex" })
         {

@@ -1,5 +1,7 @@
 using DotNetAiWorkbench.ExecutionMetrics;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace DotNetAiWorkbench.AgentTrace;
 
@@ -20,6 +22,19 @@ internal sealed class TraceService
 
     /// <summary>The configured store as reported to people: provider and full location.</summary>
     public string StoreDescription => $"{_repository.Store.Provider} store at '{_repository.Store.Location}'";
+    public string TokenStateDirectory
+    {
+        get
+        {
+            string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_repository.Store.Provider + "\n" + _repository.Store.Location))).ToLowerInvariant();
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(local))
+            {
+                local = Path.GetTempPath();
+            }
+            return Path.Combine(local, "DotNetAiWorkbench", "AgentTrace", "token-state", key);
+        }
+    }
 
     public void RecordMarker(string session, string? actor, string type, string? note = null)
     {

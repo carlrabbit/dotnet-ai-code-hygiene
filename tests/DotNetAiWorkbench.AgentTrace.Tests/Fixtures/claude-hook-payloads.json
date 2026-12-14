@@ -1,14 +1,12 @@
 {
   "sessionStart": {
     "session_id": "claude-sess-1",
-    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
     "cwd": "{{CWD}}",
     "hook_event_name": "SessionStart",
     "source": "startup"
   },
   "sessionEnd": {
     "session_id": "claude-sess-1",
-    "transcript_path": "/example/.claude/projects/example/transcript.jsonl",
     "cwd": "{{CWD}}",
     "hook_event_name": "SessionEnd",
     "reason": "other"

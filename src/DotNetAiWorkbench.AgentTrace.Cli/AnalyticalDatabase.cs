@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace DotNetAiWorkbench.AgentTrace;
 
@@ -18,7 +19,7 @@ internal static class AnalyticalSchema
             ["event_id INTEGER PRIMARY KEY", "session_seq INTEGER NOT NULL", "session TEXT NOT NULL", "actor TEXT", "source TEXT NOT NULL",
              "raw_source TEXT", "timestamp_utc TEXT NOT NULL", "type TEXT NOT NULL", "command_text TEXT", "command_fingerprint TEXT",
              "sensitive INTEGER NOT NULL", "label TEXT", "kind TEXT", "name TEXT", "exit_code INTEGER", "status TEXT", "note TEXT",
-             "invocation_id TEXT", "schema_version INTEGER NOT NULL"],
+             "invocation_id TEXT", "schema_version INTEGER NOT NULL", "usage_identity TEXT", "usage_revision INTEGER", "provider_version TEXT", "agenttrace_version TEXT", "capture_status TEXT", "capture_reason TEXT", "usage_model TEXT", "usage_json TEXT", "usage_timestamp_utc TEXT"],
             [
                 new("event_id", "Snapshot-local identifier, assigned per session in recorded order; joins to start_event_id and end_event_id."),
                 new("session_seq", "1-based position of the event within its session in recorded order; identical across JSONL and SQLite."),
@@ -27,7 +28,7 @@ internal static class AnalyticalSchema
                 new("source", "Normalized source: claude or codex for hook observations, manual when the stored source is absent."),
                 new("raw_source", "Stored source exactly as recorded; NULL for manual and historical events."),
                 new("timestamp_utc", "UTC timestamp, fixed-width text yyyy-MM-ddTHH:mm:ss.fffffffZ; sorts lexically as time."),
-                new("type", "Event type: command-start, command-end, operation-start, operation-end, start, stop, pause, resume or mark."),
+                new("type", "Event type: command/operation edges, lifecycle markers, mark, token-usage or token-capture."),
                 new("command_text", "Captured exact command text on command-start events only; NULL when fingerprint-only, sensitive or on any end event."),
                 new("command_fingerprint", "Unkeyed SHA-256 of the exact command text, lowercase hex. Exact identity for command aggregation."),
                 new("sensitive", "1 when the command was recorded with a sensitivity flag, otherwise 0."),
@@ -38,7 +39,16 @@ internal static class AnalyticalSchema
                 new("status", "Recorded status exactly as reported (end events)."),
                 new("note", "Note of a lifecycle or mark annotation."),
                 new("invocation_id", "Native hook invocation key for hook observations; NULL for manual events."),
-                new("schema_version", "Raw event schema version (1).")
+                new("schema_version", "Raw event schema version (1)."),
+                new("usage_identity", "Provider-native request or observation identity; NULL for ordinary events."),
+                new("usage_revision", "Transcript byte offset or snapshot revision used for replay-safe reconciliation."),
+                new("provider_version", "Provider-produced transcript version; NULL when unknown."),
+                new("agenttrace_version", "Capturing AgentTrace version."),
+                new("capture_status", "complete, partial or failed capture quality."),
+                new("capture_reason", "Sanitized diagnostic code."),
+                new("usage_model", "Provider-reported model; NULL when unknown."),
+                new("usage_json", "Allowlisted provider-native numeric metrics only; never raw transcript JSON."),
+                new("usage_timestamp_utc", "Provider timestamp for usage, NULL when absent; capture time remains timestamp_utc.")
             ]),
         new("commands", "One row per command execution: a matched start and end pair, or an unmatched start or end on its own.",
             ["span_id INTEGER PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "source TEXT NOT NULL", "pairing_status TEXT NOT NULL",
@@ -142,7 +152,16 @@ internal static class AnalyticalSchema
                 new("start_utc", "UTC start of the unattributed interval."),
                 new("end_utc", "UTC end of the unattributed interval."),
                 new("duration_ms", "Length of the unattributed interval in milliseconds.")
-            ])
+            ]),
+        new("claude_usage", "One effective request snapshot per Claude native request/message identity; safe to sum by session/model/time.",
+            ["usage_identity TEXT PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "model TEXT", "source_time_utc TEXT", "captured_utc TEXT NOT NULL", "input_tokens INTEGER", "output_tokens INTEGER", "cache_creation_input_tokens INTEGER", "cache_read_input_tokens INTEGER", "ephemeral_5m_input_tokens INTEGER", "ephemeral_1h_input_tokens INTEGER", "service_tier TEXT", "provider_version TEXT", "agenttrace_version TEXT", "capture_status TEXT NOT NULL", "capture_reason TEXT"],
+            [new("usage_identity", "Provider request/message identity after reconciliation."), new("session", "Original session that first observed this request."), new("actor", "Original actor credited with this request."), new("model", "Provider-reported model; unknown remains NULL."), new("source_time_utc", "Provider transcript timestamp; NULL when absent."), new("captured_utc", "AgentTrace observation timestamp; used only as labeled fallback."), new("input_tokens", "Claude input_tokens; unknown is NULL."), new("output_tokens", "Claude output_tokens; unknown is NULL."), new("cache_creation_input_tokens", "Claude cache creation input tokens."), new("cache_read_input_tokens", "Claude cache read input tokens."), new("ephemeral_5m_input_tokens", "Optional Claude 5 minute cache creation metric."), new("ephemeral_1h_input_tokens", "Optional Claude 1 hour cache creation metric."), new("service_tier", "Optional source service_tier."), new("provider_version", "Version recorded in the source transcript."), new("agenttrace_version", "Version of AgentTrace that captured this row."), new("capture_status", "complete, partial or failed; quality of observed structure, not billing completeness."), new("capture_reason", "Sanitized diagnostic code; no transcript content." )]),
+        new("codex_usage", "One row per Codex cumulative token_count observation, represented as its nonnegative delta from the prior observation.",
+            ["usage_identity TEXT PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "model TEXT", "source_time_utc TEXT", "captured_utc TEXT NOT NULL", "input_tokens INTEGER", "cached_input_tokens INTEGER", "cache_write_input_tokens INTEGER", "output_tokens INTEGER", "reasoning_output_tokens INTEGER", "total_tokens INTEGER", "model_context_window INTEGER", "provider_version TEXT", "agenttrace_version TEXT", "capture_status TEXT NOT NULL", "capture_reason TEXT"],
+            [new("usage_identity", "Stable transcript stream and record offset identity."), new("session", "Native Codex session."), new("actor", "Native thread actor; unresolved lineage is not inferred."), new("model", "Model only when available from native metadata."), new("source_time_utc", "Provider transcript timestamp; NULL when absent."), new("captured_utc", "AgentTrace observation timestamp."), new("input_tokens", "Codex input token delta."), new("cached_input_tokens", "Codex cached input token delta; subset, not added to total."), new("cache_write_input_tokens", "Optional Codex cache-write input delta when present in the native counters."), new("output_tokens", "Codex output token delta."), new("reasoning_output_tokens", "Codex reasoning output token delta; subset, not added to total."), new("total_tokens", "Codex total token delta."), new("model_context_window", "Observed context capacity gauge; never summed."), new("provider_version", "session_meta.payload.cli_version when present."), new("agenttrace_version", "Version of AgentTrace that captured this row."), new("capture_status", "complete, partial or failed."), new("capture_reason", "Sanitized diagnostic code.")]),
+        new("token_captures", "One row per usage record or sanitized capture diagnostic event; retries do not represent model requests.",
+            ["event_id INTEGER PRIMARY KEY", "session TEXT NOT NULL", "actor TEXT", "provider TEXT NOT NULL", "capture_time_utc TEXT NOT NULL", "source_time_utc TEXT", "provider_version TEXT", "agenttrace_version TEXT", "capture_status TEXT NOT NULL", "capture_reason TEXT", "usage_identity TEXT"],
+            [new("event_id", "Recorded event identifier."), new("session", "Session key."), new("actor", "Actor key."), new("provider", "claude or codex."), new("capture_time_utc", "Time the callback recorded this observation."), new("source_time_utc", "Provider time when available."), new("provider_version", "Transcript-produced version; NULL means unknown."), new("agenttrace_version", "Capturing AgentTrace version."), new("capture_status", "complete, partial or failed."), new("capture_reason", "Sanitized diagnostic code."), new("usage_identity", "Model usage identity when a token observation exists.")])
     ];
 }
 
@@ -309,6 +328,10 @@ internal sealed class AnalyticalDatabase : IDisposable
         var events = new List<object?[]>();
         var commands = new List<object?[]>();
         var operations = new List<object?[]>();
+        var captures = new List<object?[]>();
+        var codexUsage = new List<object?[]>();
+        var codexIdentities = new HashSet<string>(StringComparer.Ordinal);
+        var claudeUsage = new List<object?[]>();
         foreach (SessionAnalysis session in snapshot.Sessions)
         {
             foreach (AnalysisEvent item in session.Events)
@@ -318,8 +341,26 @@ internal sealed class AnalyticalDatabase : IDisposable
                     item.EventId, item.SessionSequence, session.Session, recorded.Actor, item.Source, recorded.Source,
                     CommandDisplay.Utc(recorded.TimestampUtc), recorded.Type, recorded.CommandText, recorded.CommandFingerprint,
                     Flag(recorded.Sensitive), recorded.Label, recorded.Kind, recorded.Name, recorded.ExitCode, recorded.Status,
-                    recorded.Note, recorded.InvocationId, recorded.SchemaVersion
+                    recorded.Note, recorded.InvocationId, recorded.SchemaVersion, recorded.UsageIdentity, recorded.UsageRevision,
+                    recorded.ProviderVersion, recorded.AgentTraceVersion, recorded.CaptureStatus, recorded.CaptureReason, recorded.UsageModel,
+                    recorded.UsageJson, recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value)
                 ]);
+                if (recorded.Type is "token-usage" or "token-capture")
+                {
+                    captures.Add([item.EventId, session.Session, recorded.Actor, item.Source, CommandDisplay.Utc(recorded.TimestampUtc),
+                        recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value), recorded.ProviderVersion,
+                        recorded.AgentTraceVersion, recorded.CaptureStatus ?? "partial", recorded.CaptureReason, recorded.UsageIdentity]);
+                }
+                if (recorded.Type == "token-usage" && recorded.Source == "codex" && recorded.UsageIdentity is not null && codexIdentities.Add(recorded.UsageIdentity))
+                {
+                    using JsonDocument doc = JsonDocument.Parse(recorded.UsageJson ?? "{}");
+                    JsonElement root = doc.RootElement;
+                    object? N(string name) => root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) ? n : null;
+                    codexUsage.Add([recorded.UsageIdentity, session.Session, recorded.Actor, recorded.UsageModel,
+                        recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value), CommandDisplay.Utc(recorded.TimestampUtc),
+                        N("input_tokens"), N("cached_input_tokens"), N("cache_write_input_tokens"), N("output_tokens"), N("reasoning_output_tokens"), N("total_tokens"), N("model_context_window"),
+                        recorded.ProviderVersion, recorded.AgentTraceVersion, recorded.CaptureStatus ?? "partial", recorded.CaptureReason]);
+                }
             }
 
             foreach (AnalysisSpan span in session.Spans.OrderBy(span => span.StartEventId ?? span.EndEventId ?? 0))
@@ -342,9 +383,45 @@ internal sealed class AnalyticalDatabase : IDisposable
             }
         }
 
+        var claudeEvents = snapshot.Sessions.SelectMany(s => s.Events.Select(e => (Session: s.Session, Item: e)))
+            .Where(x => x.Item.Event.Type == "token-usage" && x.Item.Event.Source == "claude" && x.Item.Event.UsageIdentity is not null)
+            .GroupBy(x => x.Item.Event.UsageIdentity!, StringComparer.Ordinal);
+        foreach (var group in claudeEvents)
+        {
+            var ordered = group.OrderBy(x => x.Item.EventId).ToArray();
+            TraceEvent first = ordered[0].Item.Event, latest = ordered[^1].Item.Event;
+            var metrics = new Dictionary<string, long?>();
+            string? serviceTier = null;
+            foreach (var revision in ordered)
+            {
+                using JsonDocument doc = JsonDocument.Parse(revision.Item.Event.UsageJson ?? "{}");
+                JsonElement root = doc.RootElement;
+                foreach (string name in new[] { "input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens" })
+                {
+                    if (root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) && n >= 0)
+                    {
+                        metrics[name] = n;
+                    }
+                }
+                if (root.TryGetProperty("service_tier", out JsonElement tier) && tier.ValueKind == JsonValueKind.String)
+                {
+                    serviceTier = tier.GetString();
+                }
+            }
+            object? N(string name) => metrics.GetValueOrDefault(name);
+            claudeUsage.Add([group.Key, ordered[0].Session, first.Actor, latest.UsageModel,
+                first.UsageTimestampUtc is null ? null : CommandDisplay.Utc(first.UsageTimestampUtc.Value), CommandDisplay.Utc(first.TimestampUtc),
+                N("input_tokens"), N("output_tokens"), N("cache_creation_input_tokens"), N("cache_read_input_tokens"),
+                N("ephemeral_5m_input_tokens"), N("ephemeral_1h_input_tokens"), serviceTier, latest.ProviderVersion,
+                latest.AgentTraceVersion, latest.CaptureStatus ?? "partial", latest.CaptureReason]);
+        }
+
         Insert("events", transaction, events);
         Insert("commands", transaction, commands);
         Insert("operations", transaction, operations);
+        Insert("claude_usage", transaction, claudeUsage);
+        Insert("codex_usage", transaction, codexUsage);
+        Insert("token_captures", transaction, captures);
 
         // Interval facts are the only C# computed here: every record is relevant and inside the unbounded window. SQL then derives
         // the counts and the schema tables from the base rows and these facts, so the full-store tables use the same engine.

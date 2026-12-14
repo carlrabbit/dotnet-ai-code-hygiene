@@ -106,9 +106,9 @@ sessions.Options.Add(sessionsRepo); sessions.Options.Add(sessionsFormat);
 Handle(sessions, p => Task.FromResult(WriteSessions(Service(p.GetValue(sessionsRepo)).Sessions(), p.GetValue(sessionsFormat) ?? "text")));
 root.Subcommands.Add(sessions);
 
-var reportCommand = new Command("report", "Analytical report over selected sessions: summary (default), commands, operations, timeline, failures, sessions, gaps or raw. Default: most recently active session; a time window without an explicit session selector searches all sessions. Use --format json for structured analysis." + Environment.NewLine + ReportPlanner.DescribeOptions());
+var reportCommand = new Command("report", "Analytical report over selected sessions: summary (default), commands, operations, timeline, failures, sessions, gaps, raw or provider-native tokens. Default: most recently active session; a time window without an explicit session selector searches all sessions. Use --format json for structured analysis." + Environment.NewLine + ReportPlanner.DescribeOptions());
 {
-    var reportName = new Argument<string?>("report") { Arity = ArgumentArity.ZeroOrOne, Description = "summary (default), commands, operations, timeline, failures, sessions, gaps or raw." };
+    var reportName = new Argument<string?>("report") { Arity = ArgumentArity.ZeroOrOne, Description = "summary (default), commands, operations, timeline, failures, sessions, gaps, raw or tokens." };
     var repo = Repo();
     var session = Optional("--session", "Exact session key, as listed by 'sessions'. Mutually exclusive with --last and --all.");
     var last = new Option<string?>("--last") { Arity = ArgumentArity.ZeroOrOne, Description = "The N most recently active sessions (positive integer; default 1 when no value is given). Mutually exclusive with --session and --all." };
@@ -162,7 +162,7 @@ var reportCommand = new Command("report", "Analytical report over selected sessi
     root.Subcommands.Add(reportCommand);
 }
 
-var sqlCommand = new Command("sql", "Run native SQLite SQL over a transient in-memory copy of every configured event. Use one SQL argument, --file, or --schema. Discover tables with --schema --format json. SQL sees all sessions; add your own predicates. AgentTrace does not attach or write back to the persistent store. Trusted SQL is not sandboxed and explicit SQLite operations may access external files. contains_text(text, pattern) performs Unicode-aware case-insensitive substring matching.");
+var sqlCommand = new Command("sql", "Run SQLite SQL over a transient in-memory copy of the configured store, including provider-native claude_usage and codex_usage facts and token_captures quality records. Use one SQL argument, --file, or --schema. Discover exact columns with --schema --format json. Effective usage tables are safe to sum; raw events retain snapshots. AgentTrace does not attach or write back to the persistent store. Trusted SQL is not sandboxed and explicit SQLite operations may access external files. contains_text(text, pattern) performs Unicode-aware case-insensitive substring matching.");
 {
     var query = new Argument<string?>("sql") { Arity = ArgumentArity.ZeroOrOne, Description = "SQL text to execute (quote it). One or more statements." };
     var file = Optional("--file", "SQL file to execute, resolved from the working directory.");
@@ -181,7 +181,7 @@ var sqlCommand = new Command("sql", "Run native SQLite SQL over a transient in-m
     root.Subcommands.Add(sqlCommand);
 }
 
-var exportCommand = new Command("export", "Export raw versioned events and labeled derived interpretations for one session.");
+var exportCommand = new Command("export", "Export raw versioned events, including token observations and sanitized capture diagnostics, plus labeled derived interpretations for one session.");
 {
     var session = Session(); var repo = Repo();
     var format = new Option<string>("--format") { DefaultValueFactory = _ => "json", Description = "json or jsonl." };

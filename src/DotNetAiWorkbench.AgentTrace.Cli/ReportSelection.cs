@@ -84,7 +84,7 @@ internal sealed record ReportSelection(
 internal static class ReportPlanner
 {
     public const string Summary = "summary";
-    public static readonly string[] ReportNames = ["summary", "commands", "operations", "timeline", "failures", "sessions", "gaps", "raw"];
+    public static readonly string[] ReportNames = ["summary", "commands", "operations", "timeline", "failures", "sessions", "gaps", "raw", "tokens"];
     public static readonly string[] Formats = ["text", "markdown", "json", "csv"];
 
     private const string SessionOpt = "--session", LastOpt = "--last", AllOpt = "--all", TodayOpt = "--today", YesterdayOpt = "--yesterday";
@@ -107,6 +107,7 @@ internal static class ReportPlanner
         ["sessions"] = [.. SessionSet, .. TimeSet, .. Shared, CommandOpt, KindOpt, StatusOpt, MinOpt],
         ["gaps"] = [.. SessionSet, .. TimeSet, .. Shared],
         ["raw"] = [.. SessionSet, .. TimeSet, .. Shared, CommandOpt, KindOpt, StatusOpt],
+        ["tokens"] = [.. SessionSet, .. TimeSet, .. Shared],
     };
 
     /// <summary>Report-specific help derived from the same option matrix used for validation.</summary>
@@ -122,6 +123,10 @@ internal static class ReportPlanner
         {
             string[] additional = Accepted[report].Except(shared, StringComparer.Ordinal).ToArray();
             lines.Add($"  {report}: {(additional.Length == 0 ? "none" : string.Join(", ", additional))}");
+            if (report == "tokens")
+            {
+                lines.Add("    Uses provider-native counters and capture quality; command, kind, status, duration, top and detailed filters have no token meaning.");
+            }
         }
 
         return string.Join(Environment.NewLine, lines);

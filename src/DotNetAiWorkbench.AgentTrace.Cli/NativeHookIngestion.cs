@@ -19,7 +19,7 @@ internal static class NativeHooks
     public const string Codex = "codex";
     public const int HookTimeoutSeconds = 5;
 
-    private static readonly string[] SharedEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
+    private static readonly string[] SharedEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
 
     public static bool IsSupported(string source) => source is Claude or Codex;
 
@@ -73,12 +73,25 @@ internal static class NativeHookRecorder
         (CommandCaptureMode mode, string? warning) = CommandCapturePolicy.Effective(settingsPath ?? CommandCapturePolicy.DefaultPath(), root);
 
         TraceEvent? item = Translate(source, eventName, payload, nativeSession, agentId, session, actor, mode == CommandCaptureMode.Full);
-        if (item is null)
+        bool usageBoundary = eventName is "SessionStart" or "SubagentStart" or "Stop" or "SubagentStop" or "PreCompact" or "PostCompact" or "SessionEnd";
+        if (item is null && !usageBoundary)
         {
             return new HookIngestOutcome(false, null);
         }
 
-        new TraceService(root).RecordHookEvent(item);
+        var service = new TraceService(root);
+        if (item is not null)
+        {
+            service.RecordHookEvent(item);
+        }
+        try
+        {
+            TokenUsageCollector.Collect(source, eventName, payload, root, session, actor, service);
+        }
+        catch (Exception)
+        {
+            // Usage capture is opportunistic; the lifecycle/operation event above remains recorded and the host hook stays quiet.
+        }
         return new HookIngestOutcome(true, warning);
     }
 
@@ -95,6 +108,9 @@ internal static class NativeHookRecorder
             case "SessionEnd":
             case "SubagentStop":
                 return Base("stop");
+            case "Stop":
+                // Stop is a usage flush trigger; it is not a session lifecycle stop.
+                return null;
             case "PreCompact":
                 return Base("operation-start") with { Kind = "compaction", Name = "context", InvocationId = Scope(nativeSession, agentId) };
             case "PostCompact":

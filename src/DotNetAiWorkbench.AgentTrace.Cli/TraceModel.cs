@@ -27,6 +27,17 @@ internal sealed record TraceEvent
 
     /// <summary>Opaque native correlation key for hook observations; null when the native payload carried no usable ID.</summary>
     public string? InvocationId { get; init; }
+
+    // Provider-native usage facts. Values are intentionally provider-shaped JSON containing only allowlisted numbers/labels.
+    public string? UsageIdentity { get; init; }
+    public long? UsageRevision { get; init; }
+    public string? ProviderVersion { get; init; }
+    public string? AgentTraceVersion { get; init; }
+    public string? CaptureStatus { get; init; }
+    public string? CaptureReason { get; init; }
+    public string? UsageModel { get; init; }
+    public string? UsageJson { get; init; }
+    public DateTimeOffset? UsageTimestampUtc { get; init; }
 }
 
 internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
