@@ -1,9 +1,11 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** ready
+**State:** corrections required — C1 ready (2026-12-14)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
+
+**Effective correction:** [C1 — Correct provider-native accounting and capture quality](M0053-agenttrace-token-accounting-C1.md). Read with this milestone; all original material obligations remain effective. The initial implementation completion note below is historical pending C1 review.
 
 ## Implementation responsibility
 
