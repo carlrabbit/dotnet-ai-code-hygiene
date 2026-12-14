@@ -257,12 +257,18 @@ internal static class TokenUsageCollector
 
                     var existing = ReadLines(input, cursor.Offset, cursor.BaselineEndOffset);
 
-                    if (existing.PartialTail && cursor.BaselineEndOffset < input.Length
+                    if (existing.PartialTail
+                        && cursor.BaselineEndOffset < input.Length
                         && FindNextLineEnd(input, cursor.Offset) is long completedBoundary)
                     {
-                        cursor = cursor with { BaselineEndOffset = completedBoundary };
+                        cursor = cursor with
+                        {
+                            BaselineEndOffset = completedBoundary
+                        };
+
                         existing = ReadLines(input, cursor.Offset, completedBoundary);
                     }
+
                     string? providerVersion = cursor.ProviderVersion;
 
                     foreach (var line in existing.Lines)
