@@ -915,11 +915,13 @@ public sealed class TokenUsageTests
         ReportTable quality = report.Tables.Single(x => x.Name == "capture_quality");
         int statusColumn = quality.Columns.ToList().IndexOf("capture_status");
         int countColumn = quality.Columns.ToList().IndexOf("capture_records");
+
         await Assert.That(quality.Rows.Count).IsEqualTo(1);
         await Assert.That(quality.Rows.Single()[statusColumn]).IsEqualTo("partial");
         await Assert.That(quality.Rows.Single()[countColumn]).IsEqualTo(2L);
 
         using AnalyticalDatabase db = new(snapshot);
+
         await Assert.That(db.Query("probe", "SELECT capture_status FROM codex_usage").Rows.Single()[0]).IsEqualTo(
             "partial"
         );
@@ -934,13 +936,17 @@ public sealed class TokenUsageTests
                 new StoredEvent(6, Capture("complete", 4))
             ]
         );
+
         ReportDocument afterDrain = TraceReports.Build("tokens", drained, ReportSelection.Unfiltered, "jsonl");
         ReportTable afterQuality = afterDrain.Tables.Single(x => x.Name == "capture_quality");
         var counts = afterQuality.Rows.ToDictionary(row => (string)row[statusColumn]!, row => (long)row[countColumn]!);
+
         await Assert.That(counts.GetValueOrDefault("partial")).IsEqualTo(1L);
         await Assert.That(counts.GetValueOrDefault("recovered")).IsEqualTo(1L);
         await Assert.That(counts.GetValueOrDefault("complete")).IsEqualTo(0L);
+
         using AnalyticalDatabase history = new(drained);
+
         await Assert.That(history.Query("probe", "SELECT COUNT(*) FROM token_captures").Rows.Single()[0]).IsEqualTo(6L);
     }
 
@@ -1024,12 +1030,21 @@ public sealed class TokenUsageTests
 
         await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(7L);
-        await Assert.That(db.Query("probe", "SELECT native_response_id FROM codex_usage").Rows.Single()[0]).IsEqualTo("new-after-attach");
+
+        await Assert.That(db.Query("probe", "SELECT native_response_id FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+            "new-after-attach"
+        );
+
         await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+
         var replay = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase replayDb = new(TraceSnapshot.Build(replay.ReadAll()));
+
         await Assert.That(replayDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
-        await Assert.That(replayDb.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(7L);
+
+        await Assert.That(replayDb.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+            7L
+        );
     }
 
     [Test]
@@ -1040,7 +1055,10 @@ public sealed class TokenUsageTests
         string transcript = Path.Combine(fx.Root, "straddled.jsonl");
         string inherited = CodexResponse("inherited-partial", 500, 0, 1, 0, 501, 0);
 
-        File.WriteAllText(transcript, string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n")) + inherited[..^5]);
+        File.WriteAllText(
+            transcript,
+            string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n")) + inherited[..^5]
+        );
 
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 

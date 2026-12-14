@@ -257,14 +257,21 @@ internal static class TokenUsageCollector
 
                     long exclusionEnd = cursor.BaselineExclusionEndOffset.Value;
                     long? frozenEnd = cursor.BaselineEndOffset;
-                    if (frozenEnd > 0 && !HasNewlineAt(input, frozenEnd.Value - 1)
+
+                    if (frozenEnd > 0
+                        && !HasNewlineAt(input, frozenEnd.Value - 1)
                         && FindNextLineEnd(input, frozenEnd.Value) is long completedBoundary)
                     {
                         exclusionEnd = Math.Max(exclusionEnd, completedBoundary);
-                        cursor = cursor with { BaselineExclusionEndOffset = exclusionEnd };
+
+                        cursor = cursor with
+                        {
+                            BaselineExclusionEndOffset = exclusionEnd
+                        };
                     }
 
                     input.Position = cursor.Offset;
+
                     var existing = ReadLines(input, cursor.Offset, exclusionEnd);
 
                     string? providerVersion = cursor.ProviderVersion;
@@ -1086,8 +1093,11 @@ internal static class TokenUsageCollector
         }
 
         long position = stream.Position;
+
         stream.Position = offset;
+
         bool result = stream.ReadByte() == '\n';
+
         stream.Position = position;
         return result;
     }
