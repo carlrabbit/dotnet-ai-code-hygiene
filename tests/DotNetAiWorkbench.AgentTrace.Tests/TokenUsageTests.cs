@@ -742,6 +742,7 @@ public sealed class TokenUsageTests
         using (new SessionLock(lockDirectory, key))
         {
             HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+
             await Assert.That(contended.Warning).IsNull();
         }
 
@@ -772,6 +773,41 @@ public sealed class TokenUsageTests
         );
 
         await Assert.That(ReportTables.Rows(sql.Stdout, "result-1").Single()["n"]).IsEqualTo("80");
+    }
+
+    [Test]
+    public async Task CodexSqliteStoreLockContentionDefersCheckpointUntilDurableRetry()
+    {
+        using HookFixture fx = new();
+        string repo = fx.NewRepo("codex-sqlite-lock", gitignore: null);
+        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), "{\"schemaVersion\":1,\"storage\":{\"provider\":\"sqlite\",\"path\":\"trace.db\"}}");
+        string transcript = Path.Combine(fx.Root, "codex-sqlite-lock.jsonl");
+        File.WriteAllText(transcript, string.Empty);
+        JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+        start["transcript_path"] = transcript;
+        await Assert.That((await fx.Ingest("codex", start, repo)).ExitCode).IsEqualTo(0);
+        File.AppendAllText(transcript, CodexMeta() + "\n" + CodexResponse("sqlite-lock-response", 5, 2, 1, 0, 6, 0) + "\n");
+
+        JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+        stop["hook_event_name"] = "Stop";
+        stop["transcript_path"] = transcript;
+        stop["turn_id"] = "turn-1";
+        string session = "codex:codex-thread-1";
+        string storeLockDirectory = TraceRepository.Open(repo).Store.LockDirectory;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        using (new SessionLock(storeLockDirectory, session))
+        {
+            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+            await Assert.That(contended.Warning).IsNull();
+        }
+        await Assert.That(timer.Elapsed < TimeSpan.FromSeconds(2)).IsTrue();
+
+        HookIngestOutcome retry = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+        await Assert.That(retry.Warning).IsNull();
+        ProcessResult sql = await fx.Cli(repo, "sql", "SELECT COUNT(*) AS n,SUM(input_tokens) AS tokens FROM codex_usage", "--format", "json", "--repo", repo);
+        var row = ReportTables.Rows(sql.Stdout, "result-1").Single();
+        await Assert.That(row["n"]).IsEqualTo("1");
+        await Assert.That(row["tokens"]).IsEqualTo("5");
     }
 
     private static string ClaudeLine(
@@ -813,18 +849,18 @@ public sealed class TokenUsageTests
 
     private static string CodexContextGauge(long capacity) =>
         new JsonObject
-    {
-        ["type"] = "event_msg",
-        ["payload"] = new JsonObject
         {
-            ["type"] = "token_count",
-            ["info"] = new JsonObject
+            ["type"] = "event_msg",
+            ["payload"] = new JsonObject
             {
-                ["total_token_usage"] = new JsonObject { ["total_tokens"] = 999999 },
-                ["model_context_window"] = capacity
+                ["type"] = "token_count",
+                ["info"] = new JsonObject
+                {
+                    ["total_token_usage"] = new JsonObject { ["total_tokens"] = 999999 },
+                    ["model_context_window"] = capacity
+                }
             }
-        }
-    }.ToJsonString();
+        }.ToJsonString();
 
     private static string CodexResponse(
         string response,
@@ -839,26 +875,26 @@ public sealed class TokenUsageTests
     )
         =>
             new JsonObject
-        {
-            ["type"] = "token_usage_record",
-            ["timestamp"] = "2026-12-14T08:00:00Z",
-            ["payload"] = new JsonObject
             {
-                ["thread_id"] = "codex-thread-1",
-                ["session_id"] = "root-thread",
-                ["turn_id"] = turnId,
-                ["root_turn_id"] = "turn-1",
-                ["response_id"] = response,
-                ["model"] = model,
-                ["usage"] = new JsonObject
+                ["type"] = "token_usage_record",
+                ["timestamp"] = "2026-12-14T08:00:00Z",
+                ["payload"] = new JsonObject
                 {
-                    ["input_tokens"] = input,
-                    ["cached_input_tokens"] = cached,
-                    ["cache_write_input_tokens"] = cacheWrite,
-                    ["output_tokens"] = output,
-                    ["reasoning_output_tokens"] = reasoning,
-                    ["total_tokens"] = total
+                    ["thread_id"] = "codex-thread-1",
+                    ["session_id"] = "root-thread",
+                    ["turn_id"] = turnId,
+                    ["root_turn_id"] = "turn-1",
+                    ["response_id"] = response,
+                    ["model"] = model,
+                    ["usage"] = new JsonObject
+                    {
+                        ["input_tokens"] = input,
+                        ["cached_input_tokens"] = cached,
+                        ["cache_write_input_tokens"] = cacheWrite,
+                        ["output_tokens"] = output,
+                        ["reasoning_output_tokens"] = reasoning,
+                        ["total_tokens"] = total
+                    }
                 }
-            }
-        }.ToJsonString();
+            }.ToJsonString();
 }
