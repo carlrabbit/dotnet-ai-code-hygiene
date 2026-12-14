@@ -27,7 +27,7 @@
 - Clean implementation checkpoint `5acae22` was used for scoped Autoformat normalization in a clean disposable worktree; the ignored, pre-existing `.execution/validation/` remained untouched. Formatter changes were reviewed and transferred to the branch.
 - Final affected validation: `eng/agenttrace/validate.ps1` — 65/65 passed in 33.3 seconds after normalization. Focused results are recorded in VAL-01 above. Content-only embedded skill changes were verified with candidate `skill show` bytes after newline normalization; `eng/agentskills/validate.ps1` was not required because discovery/sync behavior did not change.
 - Final installed AgentTrace report for the active native Codex session showed 486 hook-observed events, 130 paired commands, 2 command starts without ends, and no unmatched ends or cross-actor overlaps. The session was still active; no manual or synthetic stop was added. The report is activity-trace evidence from the installed tool, not candidate token-accounting output.
-- Remaining delivery step: commit the final ledger/evidence update and push the existing `planning/M0053-agenttrace-token-accounting` branch to origin for PR #82. No merge, release, publish, deployment or persistent hook/trust change was made.
+- Final delivery: commits `5acae22` (implementation/checkpoint) and `a7ea084` (completion evidence) are pushed to `planning/M0053-agenttrace-token-accounting`; PR #82 is open as a draft at head `a7ea084`. No merge, release, publish, deployment or persistent hook/trust change was made.
 
 ## Completion accounting
 
