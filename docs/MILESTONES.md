@@ -420,7 +420,7 @@ Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C2.md`.
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C3.md`.
 
 ## M0053 — AgentTrace provider-native token accounting
-**State:** CORRECTIONS REQUIRED — C2 ready (2026-12-14); PR #82; A1/C1 reported 69/69, independent review identified four remaining progress/accounting-quality defects.
+**State:** CORRECTIONS REQUIRED — C4 ready (2026-12-14); PR #82; C3 reported 75/75, independent review identified two remaining baseline/quality defects.
 **Mode:** AI-executed; ordinary independent PR review
 
 Hook-triggered incremental Claude Code and Codex token capture with independent native accounting, provider/capture version provenance, complete/partial/failed diagnostics, replay-safe JSONL/SQLite persistence and provider-specific reports on the existing SQL engine. No cross-provider normalization, historical import, background service, cost estimates or deployment. Bounded actual-runtime verification inside the milestone.
@@ -430,3 +430,4 @@ Planner-seeded ledger: `.execution/M0053-agenttrace-token-accounting.md`.
 Correction: `docs/milestones/M0053-agenttrace-token-accounting-C1.md`.
 Amendment A1: `docs/milestones/M0053-agenttrace-token-accounting-A1.md` (authoritative Codex response records; no legacy cumulative accounting).
 Correction: `docs/milestones/M0053-agenttrace-token-accounting-C2.md`.
+Correction: `docs/milestones/M0053-agenttrace-token-accounting-C4.md` (C3 was prompt-only).
