@@ -848,24 +848,44 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-oversized-progress");
         string transcript = Path.Combine(fx.Root, "oversized.jsonl");
+
         File.WriteAllText(transcript, string.Empty);
+
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+
         start["transcript_path"] = transcript;
         await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
-        File.AppendAllText(transcript, "{\"type\":\"tool_output\",\"payload\":\"" + new string('x', 524288) + "\"}\n"
-            + CodexResponse("after-oversized", 7, 0, 3, 0, 10, 0) + "\n");
+
+        File.AppendAllText(
+            transcript,
+            "{\"type\":\"tool_output\",\"payload\":\"" + new string('x', 524288) + "\"}\n"
+                + CodexResponse("after-oversized", 7, 0, 3, 0, 10, 0) + "\n"
+        );
+
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
+
         for (int i = 0; i < 5; i++)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
         }
+
         var store = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase db = new(TraceSnapshot.Build(store.ReadAll()));
+
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(7L);
-        await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM token_captures WHERE capture_reason='oversized-transcript-record-skipped'").Rows.Single()[0]).IsNotEqualTo(0L);
+
+        await Assert.That(
+            db.Query(
+                "probe",
+                "SELECT COUNT(*) FROM token_captures WHERE capture_reason='oversized-transcript-record-skipped'"
+            ).Rows.Single()[0]
+        ).IsNotEqualTo(
+            0L
+        );
     }
 
     [Test]
@@ -874,21 +894,32 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-frozen-baseline");
         string transcript = Path.Combine(fx.Root, "frozen.jsonl");
-        File.WriteAllText(transcript, string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n")));
+
+        File.WriteAllText(
+            transcript,
+            string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n"))
+        );
+
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+
         start["transcript_path"] = transcript;
         await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
         File.AppendAllText(transcript, CodexResponse("new-after-attach", 7, 0, 3, 0, 10, 0) + "\n");
+
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
+
         for (int i = 0; i < 5; i++)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
         }
+
         var store = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase db = new(TraceSnapshot.Build(store.ReadAll()));
+
         await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(7L);
     }
@@ -896,7 +927,13 @@ public sealed class TokenUsageTests
     [Test]
     public async Task CodexEffectiveProjectionReconcilesPartialAndCompleteResponseRevisions()
     {
-        TraceEvent Event(string identity, long sequence, string? input, string output, string status) => new()
+        TraceEvent Event(
+            string identity,
+            long sequence,
+            string? input,
+            string output,
+            string status
+        ) => new()
         {
             Session = "codex:thread",
             Actor = "codex:thread",
@@ -912,17 +949,33 @@ public sealed class TokenUsageTests
             UsageModel = "model-a",
             TimestampUtc = DateTimeOffset.Parse("2026-12-14T08:00:00Z").AddSeconds(sequence)
         };
-        TraceSnapshot snapshot = TraceSnapshot.Build([
-            new StoredEvent(1, Event("codex:response:thread:R", 1, null, "10", "partial")),
-            new StoredEvent(2, Event("codex:response:thread:R", 2, "100", "10", "complete")),
-            new StoredEvent(3, Event("codex:response:thread:R", 3, "100", "10", "complete")),
-            new StoredEvent(4, Event("codex:response:thread:S", 4, "100", "10", "complete"))
-        ]);
+
+        TraceSnapshot snapshot = TraceSnapshot.Build(
+            [
+                new StoredEvent(1, Event("codex:response:thread:R", 1, null, "10", "partial")),
+                new StoredEvent(2, Event("codex:response:thread:R", 2, "100", "10", "complete")),
+                new StoredEvent(3, Event("codex:response:thread:R", 3, "100", "10", "complete")),
+                new StoredEvent(4, Event("codex:response:thread:S", 4, "100", "10", "complete"))
+            ]
+        );
+
         using AnalyticalDatabase db = new(snapshot);
+
         await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(2L);
-        await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(200L);
-        await Assert.That(db.Query("probe", "SELECT SUM(output_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(20L);
-        await Assert.That(db.Query("probe", "SELECT capture_status FROM codex_usage WHERE native_response_id='R'").Rows.Single()[0]).IsEqualTo("complete");
+
+        await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+            200L
+        );
+
+        await Assert.That(db.Query("probe", "SELECT SUM(output_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+            20L
+        );
+
+        await Assert.That(
+            db.Query("probe", "SELECT capture_status FROM codex_usage WHERE native_response_id='R'").Rows.Single()[0]
+        ).IsEqualTo(
+            "complete"
+        );
     }
 
     private static string ClaudeLine(

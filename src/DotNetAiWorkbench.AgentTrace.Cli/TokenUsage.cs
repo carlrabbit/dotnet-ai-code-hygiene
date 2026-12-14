@@ -68,8 +68,16 @@ internal static class TokenUsageCollector
                 && eventName is ("Stop" or "SubagentStop")
                 && hook["turn_id"] is not null;
 
-            if ((hook.ContainsKey("transcript_path") || hook.ContainsKey("agent_transcript_path") || expectedCodexCompletion)
-                && eventName is ("Stop" or "SubagentStop" or "PostCompact"))
+            if ((
+                hook.ContainsKey("transcript_path")
+                || hook.ContainsKey("agent_transcript_path")
+                || expectedCodexCompletion
+            )
+                && eventName is (
+                    "Stop"
+                    or "SubagentStop"
+                    or "PostCompact"
+                ))
             {
                 string? turnId = source == NativeHooks.Codex ? String(hook, "turn_id") : null;
                 string? threadId = turnId is null ? null : CodexThreadId(session, actor);
@@ -240,7 +248,11 @@ internal static class TokenUsageCollector
                 if (baseline)
                 {
                     // Existing/resumed content is a baseline. Empty newly-created streams remain at offset zero.
-                    cursor = cursor with { BaselineEndOffset = cursor.BaselineEndOffset ?? input.Length };
+                    cursor = cursor with
+                    {
+                        BaselineEndOffset = cursor.BaselineEndOffset ?? input.Length
+                    };
+
                     input.Position = cursor.Offset;
 
                     var existing = ReadLines(input, cursor.Offset, cursor.BaselineEndOffset);
@@ -262,10 +274,21 @@ internal static class TokenUsageCollector
 
                     if (existing.BacklogRemains)
                     {
-                        RecordCapture(source, session, actor, "partial", "usage-backlog-pending", service,
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "usage-backlog-pending",
+                            service,
                             cursor.Line + existing.Line,
-                            captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full));
-                        cursor = cursor with { BacklogPending = true };
+                            captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full)
+                        );
+
+                        cursor = cursor with
+                        {
+                            BacklogPending = true
+                        };
                     }
 
                     if (cursor.BaselineReason is string baselineReason)
@@ -297,16 +320,34 @@ internal static class TokenUsageCollector
 
                 input.Position = cursor.Offset;
 
-                var read = ReadLines(input, cursor.Offset, skipLine: cursor.SkippingOversizedLine,
-                    skipStartOffset: cursor.OversizedLineStartOffset);
+                var read = ReadLines(
+                    input,
+                    cursor.Offset,
+                    skipLine: cursor.SkippingOversizedLine,
+                    skipStartOffset: cursor.OversizedLineStartOffset
+                );
+
                 Cursor next = cursor;
 
                 if (read.SkippedOversizedLine)
                 {
-                    RecordCapture(source, session, actor, "partial", "oversized-transcript-record-skipped", service,
-                        next.Line, captureIdentity: "oversized:" + Hash(full + "\n" + read.SkipStartOffset));
-                    next = next with { Offset = read.CompleteOffset, SkippingOversizedLine = read.SkipIncomplete,
-                        OversizedLineStartOffset = read.SkipIncomplete ? read.SkipStartOffset : null };
+                    RecordCapture(
+                        source,
+                        session,
+                        actor,
+                        "partial",
+                        "oversized-transcript-record-skipped",
+                        service,
+                        next.Line,
+                        captureIdentity: "oversized:" + Hash(full + "\n" + read.SkipStartOffset)
+                    );
+
+                    next = next with
+                    {
+                        Offset = read.CompleteOffset,
+                        SkippingOversizedLine = read.SkipIncomplete,
+                        OversizedLineStartOffset = read.SkipIncomplete ? read.SkipStartOffset : null
+                    };
                 }
 
                 foreach (var line in read.Lines)
@@ -343,15 +384,40 @@ internal static class TokenUsageCollector
                 if (read.BacklogRemains)
                 {
                     string identity = "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full);
-                    RecordCapture(source, session, actor, "partial", "usage-backlog-pending", service, next.Line,
-                        captureIdentity: identity);
-                    next = next with { BacklogPending = true };
+
+                    RecordCapture(
+                        source,
+                        session,
+                        actor,
+                        "partial",
+                        "usage-backlog-pending",
+                        service,
+                        next.Line,
+                        captureIdentity: identity
+                    );
+
+                    next = next with
+                    {
+                        BacklogPending = true
+                    };
                 }
                 else if (next.BacklogPending)
                 {
-                    RecordCapture(source, session, actor, "complete", null, service, next.Line,
-                        captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full));
-                    next = next with { BacklogPending = false };
+                    RecordCapture(
+                        source,
+                        session,
+                        actor,
+                        "complete",
+                        null,
+                        service,
+                        next.Line,
+                        captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full)
+                    );
+
+                    next = next with
+                    {
+                        BacklogPending = false
+                    };
                 }
 
                 if (source == NativeHooks.Codex && eventName is "Stop" or "SubagentStop")
@@ -902,7 +968,13 @@ internal static class TokenUsageCollector
 
     private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail,
         bool SkippedOversizedLine, bool SkipIncomplete, long SkipStartOffset, bool BacklogRemains, long ObservedEnd)
-        ReadLines(Stream stream, long start, long? endBoundary = null, bool skipLine = false, long? skipStartOffset = null)
+        ReadLines(
+            Stream stream,
+            long start,
+            long? endBoundary = null,
+            bool skipLine = false,
+            long? skipStartOffset = null
+        )
     {
         List<(string, long)> result = new();
         using MemoryStream ms = new();
@@ -931,6 +1003,7 @@ internal static class TokenUsageCollector
                     skipStart = position;
                     continue;
                 }
+
                 result.Add((Encoding.UTF8.GetString(ms.ToArray()).TrimEnd('\r'), position));
                 ms.SetLength(0);
                 line++;
@@ -943,6 +1016,7 @@ internal static class TokenUsageCollector
                     skipStart = start;
                     ms.SetLength(0);
                 }
+
                 if (!skipLine)
                 {
                     ms.WriteByte((byte)b);
@@ -951,7 +1025,10 @@ internal static class TokenUsageCollector
         }
 
         bool more = position < readLimit;
-        if (more && !skipLine && ms.Length >= maxBytes)
+
+        if (more
+            && !skipLine
+            && ms.Length >= maxBytes)
         {
             skipLine = true;
             skipStart = start;
@@ -959,14 +1036,17 @@ internal static class TokenUsageCollector
         }
 
         long complete = result.Count == 0 ? start : result[^1].Item2;
+
         if (skipStart > start && !skipLine)
         {
             complete = Math.Max(complete, skipStart);
         }
+
         if (skipLine && position > start)
         {
             complete = position;
         }
+
         return (result, complete, line, ms.Length != 0 || more, skipLine || (skipStart > start), skipLine,
             skipStart, more, readLimit);
     }
