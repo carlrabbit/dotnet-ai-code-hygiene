@@ -165,7 +165,7 @@ The original completion block above records the initial implementation and its t
 
 ### Correction verification
 
-The corrected focused results, source CLI verification against genuine Codex 0.174.0 data, final normalized C# delta, final AgentTrace validation, active AgentTrace report and pushed commit are recorded in `.execution/M0053-agenttrace-token-accounting.md` after the final gate.
+The final correction gate passed after scoped Autoformat normalization: `eng/agenttrace/validate.ps1` passed 69/69 with zero failures and zero skips (38.743 s test duration; 39.9 s script duration). Focused results were TokenUsageTests 11/11, AnalyticalReportTests 9/9, and the repaired Claude subagent native-identity case 1/1. Candidate source CLI verification against genuine Codex 0.174.0 data matched one response's model, additive usage fields and native thread/turn/response IDs. CLI help, SQL schema and embedded skill were checked for response-level semantics and the separate context gauge. Stream-lock pressure returned in 391.2 ms in the observed run and resumed to account for all 80 responses; SQLite store-lock pressure deferred then retried exactly one response (5 input tokens) within the test's <2 s bound. The installed combined AgentTrace report was inspected and contained two sessions. See `.execution/M0053-agenttrace-token-accounting.md` for decisions, the initial failed fixture run, and limitations.
 
 ### Known limits
 
