@@ -92,6 +92,15 @@ internal sealed record TraceEvent
         get; init;
     }
 
+    public string? NativeThreadId { get; init; }
+    public string? NativeOriginSessionId { get; init; }
+    public string? NativeOriginAgentId { get; init; }
+    public string? NativeSessionId { get; init; }
+    public string? NativeTurnId { get; init; }
+    public string? NativeRootTurnId { get; init; }
+    public string? NativeResponseId { get; init; }
+    public string? CaptureIdentity { get; init; }
+
     public long? UsageRevision
     {
         get; init;

@@ -452,7 +452,7 @@ Command reportCommand = new Command(
 
 Command sqlCommand = new Command(
     "sql",
-    "Run SQLite SQL over a transient in-memory copy of the configured store, including provider-native claude_usage and codex_usage facts and token_captures quality records. Use one SQL argument, --file, or --schema. Discover exact columns with --schema --format json. Effective usage tables are safe to sum; raw events retain snapshots. AgentTrace does not attach or write back to the persistent store. Trusted SQL is not sandboxed and explicit SQLite operations may access external files. contains_text(text, pattern) performs Unicode-aware case-insensitive substring matching."
+    "Run SQLite SQL over a transient in-memory copy of the configured store, including provider-native claude_usage and response-level codex_usage facts and token_captures quality records. Codex additive values come only from token_usage_record.payload.usage; cumulative counters and legacy token_count events are not consumption. Use one SQL argument, --file, or --schema. Discover exact columns with --schema --format json. Effective usage tables are safe to sum; raw events retain snapshots. AgentTrace does not attach or write back to the persistent store. Trusted SQL is not sandboxed and explicit SQLite operations may access external files. contains_text(text, pattern) performs Unicode-aware case-insensitive substring matching."
 );
 
 {

@@ -7,6 +7,7 @@ internal interface ITraceStore
 {
     public IReadOnlyList<StoredEvent> ReadAll();
     public bool Append(TraceEvent item);
+    public bool TryAppend(TraceEvent item, TimeSpan budget);
     public string Provider { get; }
     public string Location { get; }
     public string LockDirectory { get; }
@@ -189,6 +190,26 @@ internal sealed class JsonlTraceStore : ITraceStore
         stream.Write(data);
         stream.Flush(true);
         return recoveredTail;
+    }
+
+    public bool TryAppend(TraceEvent item, TimeSpan budget)
+    {
+        // Token collection never performs an unbounded repair scan of a malformed tail.
+        // The cursor remains unchanged and a later callback can retry after ordinary repair.
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJson.Options) + "\n");
+        using var stream = new FileStream(FileFor(item.Session), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite, 4096, FileOptions.WriteThrough);
+        if (stream.Length > 0)
+        {
+            stream.Position = stream.Length - 1;
+            if (stream.ReadByte() != '\n')
+            {
+                throw new IOException("Token observation append deferred because the JSONL tail needs repair.");
+            }
+        }
+        stream.Position = stream.Length;
+        stream.Write(data);
+        stream.Flush(true);
+        return false;
     }
 
     private static bool RecoverUnterminatedTail(FileStream stream)
@@ -429,11 +450,37 @@ internal sealed class SqliteTraceStore : ITraceStore
         transaction.Commit();
         return false;
     }
+
+    public bool TryAppend(TraceEvent item, TimeSpan budget)
+    {
+        string bounded = new SqliteConnectionStringBuilder
+        {
+            DataSource = Location,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = true,
+            DefaultTimeout = Math.Max(0, (int)Math.Floor(budget.TotalSeconds))
+        }.ToString();
+        using var connection = new SqliteConnection(bounded);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA busy_timeout={(int)Math.Max(1, budget.TotalMilliseconds)};";
+        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO trace_events(session_key,payload) VALUES($session,$payload)";
+        command.Parameters.AddWithValue("$session", item.Session);
+        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(item, TraceJson.Options));
+        command.ExecuteNonQuery();
+        transaction.Commit();
+        return false;
+    }
 }
 
-internal sealed class SessionLock(string directory, string session) : IDisposable
+internal sealed class SessionLock : IDisposable
 {
-    private readonly FileStream _stream = Acquire(Path.Combine(directory, JsonlTraceStore.SessionFileName(session) + ".lock"));
+    private readonly FileStream _stream;
+
+    public SessionLock(string directory, string session) => _stream = Acquire(Path.Combine(directory, JsonlTraceStore.SessionFileName(session) + ".lock"));
 
     private static FileStream Acquire(string path)
     {
@@ -449,6 +496,28 @@ internal sealed class SessionLock(string directory, string session) : IDisposabl
             }
         }
     }
+
+    public static bool TryAcquire(string directory, string session, TimeSpan budget, out SessionLock? sessionLock)
+    {
+        string path = Path.Combine(directory, JsonlTraceStore.SessionFileName(session) + ".lock");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (timer.Elapsed < budget)
+        {
+            try
+            {
+                sessionLock = new SessionLock(path, isPath: true);
+                return true;
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(10);
+            }
+        }
+        sessionLock = null;
+        return false;
+    }
+
+    private SessionLock(string lockPath, bool isPath) => _stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
     public void Dispose() => _stream.Dispose();
 }

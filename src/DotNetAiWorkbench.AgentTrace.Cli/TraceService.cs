@@ -159,6 +159,34 @@ internal sealed class TraceService
         Append(item);
     }
 
+    /// <summary>Best-effort native token observation append with a strict lock/write budget.</summary>
+    public bool TryRecordTokenEvent(TraceEvent item, TimeSpan budget)
+    {
+        ValidateCallerKey(item.Session, "session");
+        if (item.Actor is not null)
+        {
+            ValidateCallerKey(item.Actor, "actor");
+        }
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        if (!SessionLock.TryAcquire(_repository.Store.LockDirectory, item.Session, budget, out SessionLock? held))
+        {
+            throw new TokenAppendDeferredException();
+        }
+        using (held)
+        {
+            TimeSpan remaining = budget - timer.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new TokenAppendDeferredException();
+            }
+            try { _repository.Store.TryAppend(item, remaining); return true; }
+            catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException or UnauthorizedAccessException or TimeoutException)
+            {
+                throw new TokenAppendDeferredException(ex);
+            }
+        }
+    }
+
     public IReadOnlyList<StoredEvent> Events()
     {
         using ExecutionScope? read = scope?.Child("store.read");
@@ -450,3 +478,5 @@ internal sealed class TraceService
         string? Label
     );
 }
+
+internal sealed class TokenAppendDeferredException(Exception? inner = null) : Exception("Token observation append exceeded its bounded attempt.", inner);

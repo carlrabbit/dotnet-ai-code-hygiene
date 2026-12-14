@@ -123,7 +123,7 @@ Use existing AgentTrace during implementation according to the installed dotnet-
 
 Update actual CLI help (report tokens, selection, raw/export and SQL schema discovery), README AgentTrace section (including operator re-running hooks install/status to obtain Stop registration and existing trust/approval disclaimer), src/DotNetAiWorkbench.AgentTrace.Cli/Skill/SKILL.md, directly affected docs/ARCHITECTURE.md and docs/ENGINEERING.md. Explain native accounting distinctions, request/delta units, time/attribution, versions, capture quality meaning, source limitations, safe SQL query examples, privacy and exclusions. Do not turn docs into a new schema compatibility policy or retroactively modify accepted milestones. No guide upgrade.
 
-## Completion note (filled after implementation)
+## Initial implementation completion note (historical; superseded by A1/C1 correction)
 
 Record delivered outcomes, consequential implementation decisions and deviations with reasons, actual validation and runtime evidence, known upstream capture/accounting limitations and deferred operator/release checks. Reconcile every effective obligation; no merge or deployment.
 
@@ -151,3 +151,22 @@ Record delivered outcomes, consequential implementation decisions and deviations
 - Codex lineage across separate thread IDs is not inferred. New/resumed streams baseline their existing cumulative prefix and expose a gap where continuity is unknown; this avoids charging a copied prefix twice but cannot identify every fork's precise inherited boundary or parent model. Counter decreases remain partial unless a future source provides reset evidence.
 - File replacement detection uses creation time and truncation/offset evidence; a same-length replacement with indistinguishable creation metadata is not proven. The local checkpoint is reconstructible but is not synchronized across different machines.
 - Installed hook configuration/trust and packaged-tool qualification remain deferred operator/release work. The existing user hook files were not edited; no release, merge, publish or deployment was performed.
+
+## A1/C1 correction completion note
+
+The original completion block above records the initial implementation and its then-current cumulative Codex design. It is historical after owner-approved A1 and revised C1; use this section and the execution ledger for the correction outcome.
+
+### Correction outcomes and decisions
+
+- Codex additive values now come only from top-level `token_usage_record.payload.usage`; response identity is the native thread/response pair. Cumulative usage objects and legacy `event_msg.payload.type=token_count` values never add consumption. Response model and native thread/session/turn/root-turn/response IDs are retained. The separate `codex_context` relation holds only `token_count.info.model_context_window` gauges.
+- Claude effective ownership uses native transcript `sessionId` and `agentId` where present; revisions remain scoped to the owning actor stream and use provider source ordering. Cross-stream observations lacking enough provenance are withheld from trusted usage. Child records without matching native agent provenance retain an explicit prefix uncertainty and are excluded from trusted totals; the collector no longer clears that uncertainty after the first parsed row.
+- Expected Codex response gaps are keyed by native thread/turn, retained in raw `token_captures`, and shown as `recovered` only when a complete matching response is observed. Duplicated callbacks group by stable capture identity. Unknown values stay NULL; measured zero remains zero.
+- Transcript reading now stops at 32 complete records or 256 KiB per callback, persists safe complete-record offsets, resumes on the next eligible boundary, and uses timed stream/store locks with a bounded SQLite wait. A failed durable append leaves the cursor unchanged so retry can replay safely. The five-second hook timeout and persistent runtime configuration were not changed.
+
+### Correction verification
+
+The corrected focused results, source CLI verification against genuine Codex 0.174.0 data, final normalized C# delta, final AgentTrace validation, active AgentTrace report and pushed commit are recorded in `.execution/M0053-agenttrace-token-accounting.md` after the final gate.
+
+### Known limits
+
+Ownership across Claude streams is withheld when native origin metadata is missing or cannot be mapped. A same-length transcript replacement with unchanged creation metadata remains indistinguishable. Token records emitted only after the final eligible callback remain unseen until another callback arrives. Pressure coverage is bounded to the tested representative JSONL stream-lock and incremental batch path; installed hook registration qualification remains an operator/release step.

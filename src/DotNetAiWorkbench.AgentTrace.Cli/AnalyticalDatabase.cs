@@ -51,7 +51,14 @@ internal static class AnalyticalSchema
                 "capture_reason TEXT",
                 "usage_model TEXT",
                 "usage_json TEXT",
-                "usage_timestamp_utc TEXT"
+                "usage_timestamp_utc TEXT",
+                "native_thread_id TEXT",
+                "native_session_id TEXT",
+                "native_turn_id TEXT",
+                "native_root_turn_id TEXT",
+                "native_response_id TEXT",
+                "native_origin_session_id TEXT",
+                "capture_identity TEXT"
             ],
             [
                 new(
@@ -108,7 +115,14 @@ internal static class AnalyticalSchema
                 new(
                     "usage_timestamp_utc",
                     "Provider timestamp for usage, NULL when absent; capture time remains timestamp_utc."
-                )
+                ),
+                new("native_thread_id", "Provider-native Codex thread identity when available."),
+                new("native_session_id", "Provider-native Codex root session identity when available."),
+                new("native_turn_id", "Provider-native Codex turn identity when available."),
+                new("native_root_turn_id", "Provider-native Codex root turn identity when available."),
+                new("native_response_id", "Provider-native Codex response identity when available."),
+                new("native_origin_session_id", "Provider-native Claude origin session when available."),
+                new("capture_identity", "Stable logical turn/stream identity for a coverage observation.")
             ]
         ),
         new(
@@ -368,9 +382,14 @@ internal static class AnalyticalSchema
         ),
         new(
             "codex_usage",
-            "One row per Codex cumulative token_count observation, represented as its nonnegative delta from the prior observation.",
+            "One additive Codex response row from native token_usage_record.payload.usage; cumulative fields are excluded.",
             [
                 "usage_identity TEXT PRIMARY KEY",
+                "native_thread_id TEXT",
+                "native_session_id TEXT",
+                "native_turn_id TEXT",
+                "native_root_turn_id TEXT",
+                "native_response_id TEXT",
                 "session TEXT NOT NULL",
                 "actor TEXT",
                 "model TEXT",
@@ -382,33 +401,58 @@ internal static class AnalyticalSchema
                 "output_tokens INTEGER",
                 "reasoning_output_tokens INTEGER",
                 "total_tokens INTEGER",
-                "model_context_window INTEGER",
                 "provider_version TEXT",
                 "agenttrace_version TEXT",
                 "capture_status TEXT NOT NULL",
                 "capture_reason TEXT"
             ],
             [
-                new("usage_identity", "Stable transcript stream and record offset identity."),
+                new("usage_identity", "Stable original native thread and response identity."),
+                new("native_thread_id", "Provider-native Codex thread ID."),
+                new("native_session_id", "Provider-native Codex root session ID."),
+                new("native_turn_id", "Provider-native Codex turn ID."),
+                new("native_root_turn_id", "Provider-native Codex root turn ID."),
+                new("native_response_id", "Provider-native response ID."),
                 new("session", "Native Codex session."),
                 new("actor", "Native thread actor; unresolved lineage is not inferred."),
                 new("model", "Model only when available from native metadata."),
                 new("source_time_utc", "Provider transcript timestamp; NULL when absent."),
                 new("captured_utc", "AgentTrace observation timestamp."),
-                new("input_tokens", "Codex input token delta."),
-                new("cached_input_tokens", "Codex cached input token delta; subset, not added to total."),
+                new("input_tokens", "Codex response input_tokens."),
+                new("cached_input_tokens", "Codex response cached_input_tokens; subset, not added to total."),
                 new(
                     "cache_write_input_tokens",
-                    "Optional Codex cache-write input delta when present in the native counters."
+                    "Optional response cache-write input tokens, retained when observed."
                 ),
-                new("output_tokens", "Codex output token delta."),
-                new("reasoning_output_tokens", "Codex reasoning output token delta; subset, not added to total."),
-                new("total_tokens", "Codex total token delta."),
-                new("model_context_window", "Observed context capacity gauge; never summed."),
+                new("output_tokens", "Codex response output_tokens."),
+                new("reasoning_output_tokens", "Codex response reasoning_output_tokens; subset, not added to total."),
+                new("total_tokens", "Codex response total_tokens."),
                 new("provider_version", "session_meta.payload.cli_version when present."),
                 new("agenttrace_version", "Version of AgentTrace that captured this row."),
                 new("capture_status", "complete, partial or failed."),
                 new("capture_reason", "Sanitized diagnostic code.")
+            ]
+        ),
+        new(
+            "codex_context",
+            "Non-additive model_context_window observations from native token_count.info; never consumption.",
+            [
+                "event_id INTEGER PRIMARY KEY",
+                "session TEXT NOT NULL",
+                "actor TEXT",
+                "native_thread_id TEXT",
+                "model_context_window INTEGER",
+                "source_time_utc TEXT",
+                "capture_time_utc TEXT NOT NULL"
+            ],
+            [
+                new("event_id", "Observed event identifier."),
+                new("session", "AgentTrace native thread session."),
+                new("actor", "Thread actor where the gauge was observed."),
+                new("native_thread_id", "Provider-native Codex thread ID."),
+                new("model_context_window", "Context window capacity gauge; not token consumption."),
+                new("source_time_utc", "Provider transcript timestamp when available."),
+                new("capture_time_utc", "AgentTrace observation timestamp.")
             ]
         ),
         new(
@@ -425,7 +469,11 @@ internal static class AnalyticalSchema
                 "agenttrace_version TEXT",
                 "capture_status TEXT NOT NULL",
                 "capture_reason TEXT",
-                "usage_identity TEXT"
+                "usage_identity TEXT",
+                "usage_revision INTEGER",
+                "capture_identity TEXT",
+                "native_thread_id TEXT",
+                "native_turn_id TEXT"
             ],
             [
                 new("event_id", "Recorded event identifier."),
@@ -439,6 +487,10 @@ internal static class AnalyticalSchema
                 new("capture_status", "complete, partial or failed."),
                 new("capture_reason", "Sanitized diagnostic code."),
                 new("usage_identity", "Model usage identity when a token observation exists.")
+                ,new("usage_revision", "Provider observation revision/stream offset when available.")
+                ,new("capture_identity", "Stable logical turn/stream identity for unresolved coverage.")
+                ,new("native_thread_id", "Native thread identity when known.")
+                ,new("native_turn_id", "Native turn identity when known.")
             ]
         )
     ];
@@ -645,6 +697,7 @@ internal sealed class AnalyticalDatabase : IDisposable
         List<object?[]> operations = new();
         List<object?[]> captures = new();
         List<object?[]> codexUsage = new();
+        List<object?[]> codexContext = new();
         HashSet<string> codexIdentities = new(StringComparer.Ordinal);
         List<object?[]> claudeUsage = new();
 
@@ -683,7 +736,14 @@ internal sealed class AnalyticalDatabase : IDisposable
                         recorded.CaptureReason,
                         recorded.UsageModel,
                         recorded.UsageJson,
-                        recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value)
+                        recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value),
+                        recorded.NativeThreadId,
+                        recorded.NativeSessionId,
+                        recorded.NativeTurnId,
+                        recorded.NativeRootTurnId,
+                        recorded.NativeResponseId,
+                        recorded.NativeOriginSessionId,
+                        recorded.CaptureIdentity
                     ]
                 );
 
@@ -703,7 +763,11 @@ internal sealed class AnalyticalDatabase : IDisposable
                             recorded.AgentTraceVersion,
                             recorded.CaptureStatus ?? "partial",
                             recorded.CaptureReason,
-                            recorded.UsageIdentity
+                            recorded.UsageIdentity,
+                            recorded.UsageRevision,
+                            recorded.CaptureIdentity,
+                            recorded.NativeThreadId,
+                            recorded.NativeTurnId
                         ]
                     );
                 }
@@ -711,6 +775,11 @@ internal sealed class AnalyticalDatabase : IDisposable
                 if (recorded.Type == "token-usage"
                     && recorded.Source == "codex"
                     && recorded.UsageIdentity is not null
+                    && recorded.UsageIdentity.StartsWith("codex:response:", StringComparison.Ordinal)
+                    && recorded.NativeThreadId is not null
+                    && (recorded.Actor == session.Session
+                        ? session.Session == "codex:" + recorded.NativeThreadId
+                        : recorded.Actor == session.Session + ":" + recorded.NativeThreadId)
                     && codexIdentities.Add(recorded.UsageIdentity))
                 {
                     using JsonDocument doc = JsonDocument.Parse(recorded.UsageJson ?? "{}");
@@ -726,6 +795,11 @@ internal sealed class AnalyticalDatabase : IDisposable
                     codexUsage.Add(
                         [
                             recorded.UsageIdentity,
+                            recorded.NativeThreadId,
+                            recorded.NativeSessionId,
+                            recorded.NativeTurnId,
+                            recorded.NativeRootTurnId,
+                            recorded.NativeResponseId,
                             session.Session,
                             recorded.Actor,
                             recorded.UsageModel,
@@ -739,13 +813,25 @@ internal sealed class AnalyticalDatabase : IDisposable
                             N("output_tokens"),
                             N("reasoning_output_tokens"),
                             N("total_tokens"),
-                            N("model_context_window"),
                             recorded.ProviderVersion,
                             recorded.AgentTraceVersion,
                             recorded.CaptureStatus ?? "partial",
                             recorded.CaptureReason
                         ]
                     );
+                }
+
+                if (recorded.Type == "token-context" && recorded.Source == "codex")
+                {
+                    using JsonDocument doc = JsonDocument.Parse(recorded.UsageJson ?? "{}");
+                    JsonElement root = doc.RootElement;
+                    long? capacity = root.TryGetProperty("model_context_window", out JsonElement value)
+                        && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) && n >= 0 ? n : null;
+                    if (capacity is not null)
+                    {
+                        codexContext.Add([item.EventId, session.Session, recorded.Actor, recorded.NativeThreadId, capacity,
+                            recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value), CommandDisplay.Utc(recorded.TimestampUtc)]);
+                    }
                 }
             }
 
@@ -804,8 +890,43 @@ internal sealed class AnalyticalDatabase : IDisposable
 
         foreach (var group in claudeEvents)
         {
-            var ordered = group.OrderBy(x => x.Item.EventId).ToArray();
+            // Provider source time identifies the first native occurrence independently of
+            // session-key/row ordering and callback arrival. Revisions are stream-local.
+            var originId = group.Select(x => x.Item.Event.NativeOriginSessionId)
+                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            var observedStreams = group.Select(x => (x.Session, x.Item.Event.Actor)).Distinct().Count();
+            if (originId is null && observedStreams > 1)
+            {
+                continue;
+            }
+            var originAgentId = group.Select(x => x.Item.Event.NativeOriginAgentId)
+                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            IEnumerable<(string Session, AnalysisEvent Item)> ownerCandidates = group;
+            if (originId is not null)
+            {
+                string nativeSession = group.First().Item.Event.Source == "claude" ? "claude:" + originId : originId;
+                ownerCandidates = group.Where(x => x.Session == nativeSession
+                    && (originAgentId is null ? x.Item.Event.Actor == nativeSession : x.Item.Event.Actor == nativeSession + ":" + originAgentId));
+            }
+            if (!ownerCandidates.Any())
+            {
+                // Native origin was present but cannot be mapped to an AgentTrace session.
+                continue;
+            }
+            var sourceOrdered = ownerCandidates.OrderBy(x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc)
+                .ThenBy(x => x.Item.Event.TimestampUtc).ToArray();
+            var firstObservation = sourceOrdered[0];
+            var ordered = group.Where(x => x.Session == firstObservation.Session
+                    && x.Item.Event.Actor == firstObservation.Item.Event.Actor)
+                .OrderBy(x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc)
+                .ThenBy(x => x.Item.Event.UsageRevision)
+                .ThenBy(x => x.Item.Event.TimestampUtc)
+                .ToArray();
             TraceEvent first = ordered[0].Item.Event, latest = ordered[^1].Item.Event;
+            if (ordered.Any(x => x.Item.Event.CaptureReason == "subagent-prefix-lineage-unknown"))
+            {
+                continue;
+            }
             Dictionary<string, long?> metrics = new();
             string? serviceTier = null;
 
@@ -868,6 +989,7 @@ internal sealed class AnalyticalDatabase : IDisposable
         Insert("operations", transaction, operations);
         Insert("claude_usage", transaction, claudeUsage);
         Insert("codex_usage", transaction, codexUsage);
+        Insert("codex_context", transaction, codexContext);
         Insert("token_captures", transaction, captures);
 
         // Interval facts are the only C# computed here: every record is relevant and inside the unbounded window. SQL then derives

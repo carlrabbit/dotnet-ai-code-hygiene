@@ -398,9 +398,11 @@ internal static class TraceReports
             result.Add(
                 database.Query(
                     "codex_context_capacity",
-                    "SELECT session,COALESCE(actor,'(unknown)') AS actor,COALESCE(model,'(unknown)') AS model," +
-                        "MAX(model_context_window) AS maximum_observed_context_window FROM codex_usage WHERE session IN (SELECT session FROM scope_session) " +
-                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR @source='codex')" + time + " GROUP BY session,actor,model ORDER BY session,actor,model",
+                    "SELECT session,COALESCE(actor,'(unknown)') AS actor,'(unknown)' AS model," +
+                        "MAX(model_context_window) AS maximum_observed_context_window FROM codex_context WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR @source='codex')" +
+                        " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)" +
+                        " GROUP BY session,actor,model ORDER BY session,actor,model",
                     args
                 )
             );
@@ -409,11 +411,22 @@ internal static class TraceReports
         result.Add(
             database.Query(
                 "capture_quality",
-                "SELECT provider,COALESCE(provider_version,'(unknown)') AS provider_version," +
-                    "COALESCE(agenttrace_version,'(unknown)') AS agenttrace_version,capture_status,COUNT(*) AS capture_records FROM token_captures " +
+                "WITH selected AS (SELECT provider,provider_version,agenttrace_version," +
+                    "CASE WHEN capture_status!='complete' AND usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
+                    "AND recovered.usage_identity=token_captures.usage_identity AND recovered.capture_status='complete' " +
+                    "AND NOT EXISTS (SELECT 1 FROM token_captures later WHERE later.provider=recovered.provider AND later.usage_identity=recovered.usage_identity " +
+                    "AND later.capture_status IN ('partial','failed') AND (COALESCE(later.source_time_utc,later.capture_time_utc)>COALESCE(recovered.source_time_utc,recovered.capture_time_utc) " +
+                    "OR (COALESCE(later.source_time_utc,later.capture_time_utc)=COALESCE(recovered.source_time_utc,recovered.capture_time_utc) AND later.usage_revision>recovered.usage_revision)))) THEN 'recovered' " +
+                    "WHEN capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures recovered WHERE recovered.provider=token_captures.provider " +
+                    "AND recovered.native_thread_id=token_captures.native_thread_id AND recovered.native_turn_id=token_captures.native_turn_id " +
+                    "AND recovered.capture_status='complete') THEN 'recovered' ELSE capture_status END AS effective_status," +
+                    "COALESCE(capture_identity,usage_identity,CAST(event_id AS TEXT)) AS quality_identity FROM token_captures " +
                     "WHERE session IN (SELECT session FROM scope_session) AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source)" +
-                    " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)" +
-                    " GROUP BY provider,provider_version,agenttrace_version,capture_status ORDER BY provider,provider_version,agenttrace_version,capture_status",
+                    " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)) " +
+                    "SELECT provider,COALESCE(provider_version,'(unknown)') AS provider_version," +
+                    "COALESCE(agenttrace_version,'(unknown)') AS agenttrace_version,effective_status AS capture_status," +
+                    "COUNT(DISTINCT quality_identity) AS capture_records FROM selected " +
+                    "GROUP BY provider,provider_version,agenttrace_version,effective_status ORDER BY provider,provider_version,agenttrace_version,capture_status",
                 args
             )
         );
