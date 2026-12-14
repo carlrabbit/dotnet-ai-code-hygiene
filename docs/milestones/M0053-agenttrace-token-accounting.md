@@ -1,11 +1,11 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** corrections required — C4 ready (2026-12-14)
+**State:** corrections required — C5 ready (2026-12-14)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
 
-**Effective amendment:** [A1 — Codex response-level token accounting](M0053-agenttrace-token-accounting-A1.md), owner approved 2026-12-14; replaces legacy cumulative accounting and AC-03 with AC-03.1. **Effective correction:** [revised C1](M0053-agenttrace-token-accounting-C1.md). **Earlier correction:** [C2 — Bounded progress and consistent effective accounting](M0053-agenttrace-token-accounting-C2.md); C3 was prompt-only. **Current correction:** [C4 — Stable baseline boundary and effective quality aggregation](M0053-agenttrace-token-accounting-C4.md). Read with this milestone, A1, C1 and C2. C4 is the focused continuation and verification route; earlier completion results are historical. Historical research on cumulative counters and the initial implementation completion note do not prescribe amended behavior.
+**Effective amendment:** [A1 — Codex response-level token accounting](M0053-agenttrace-token-accounting-A1.md), owner approved 2026-12-14; replaces legacy cumulative accounting and AC-03 with AC-03.1. **Effective correction:** [revised C1](M0053-agenttrace-token-accounting-C1.md). **Earlier correction:** [C2 — Bounded progress and consistent effective accounting](M0053-agenttrace-token-accounting-C2.md); C3 was prompt-only. **Earlier correction:** [C4 — Stable baseline boundary and effective quality aggregation](M0053-agenttrace-token-accounting-C4.md). **Current correction:** [C5 — Bounded baseline continuation and authoritative quality ownership](M0053-agenttrace-token-accounting-C5.md). Read with this milestone, A1, C1, C2 and C4. C5 is the focused continuation and verification route; earlier completion results are historical. Historical research on cumulative counters and the initial implementation completion note do not prescribe amended behavior.
 
 ## Implementation responsibility
 
