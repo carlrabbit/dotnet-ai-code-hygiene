@@ -565,6 +565,8 @@ public sealed class TokenUsageTests
 
         JsonObject subStart = HookFixture.Payload("claude", "subagentStart", repo);
 
+        subStart["agent_id"] = "agent-abc123";
+
         await Assert.That((await fx.Ingest("claude", subStart, repo)).ExitCode).IsEqualTo(0);
 
         File.AppendAllText(
@@ -579,6 +581,7 @@ public sealed class TokenUsageTests
 
         JsonObject subStop = HookFixture.Payload("claude", "subagentStop", repo);
 
+        subStop["agent_id"] = "agent-abc123";
         subStop["transcript_path"] = parentPath;
         subStop["agent_transcript_path"] = childPath;
         await Assert.That((await fx.Ingest("claude", subStop, repo)).ExitCode).IsEqualTo(0);
@@ -780,32 +783,61 @@ public sealed class TokenUsageTests
     {
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-sqlite-lock", gitignore: null);
-        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), "{\"schemaVersion\":1,\"storage\":{\"provider\":\"sqlite\",\"path\":\"trace.db\"}}");
+
+        File.WriteAllText(
+            Path.Combine(repo, ".agenttrace.json"),
+            "{\"schemaVersion\":1,\"storage\":{\"provider\":\"sqlite\",\"path\":\"trace.db\"}}"
+        );
+
         string transcript = Path.Combine(fx.Root, "codex-sqlite-lock.jsonl");
+
         File.WriteAllText(transcript, string.Empty);
+
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+
         start["transcript_path"] = transcript;
         await Assert.That((await fx.Ingest("codex", start, repo)).ExitCode).IsEqualTo(0);
-        File.AppendAllText(transcript, CodexMeta() + "\n" + CodexResponse("sqlite-lock-response", 5, 2, 1, 0, 6, 0) + "\n");
+
+        File.AppendAllText(
+            transcript,
+            CodexMeta() + "\n" + CodexResponse("sqlite-lock-response", 5, 2, 1, 0, 6, 0) + "\n"
+        );
 
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
+
         string session = "codex:codex-thread-1";
         string storeLockDirectory = TraceRepository.Open(repo).Store.LockDirectory;
         var timer = System.Diagnostics.Stopwatch.StartNew();
+
         using (new SessionLock(storeLockDirectory, session))
         {
             HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+
             await Assert.That(contended.Warning).IsNull();
         }
+
         await Assert.That(timer.Elapsed < TimeSpan.FromSeconds(2)).IsTrue();
 
         HookIngestOutcome retry = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+
         await Assert.That(retry.Warning).IsNull();
-        ProcessResult sql = await fx.Cli(repo, "sql", "SELECT COUNT(*) AS n,SUM(input_tokens) AS tokens FROM codex_usage", "--format", "json", "--repo", repo);
+
+        ProcessResult sql = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT COUNT(*) AS n,SUM(input_tokens) AS tokens FROM codex_usage",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         var row = ReportTables.Rows(sql.Stdout, "result-1").Single();
+
         await Assert.That(row["n"]).IsEqualTo("1");
         await Assert.That(row["tokens"]).IsEqualTo("5");
     }
