@@ -1,11 +1,11 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** corrections required — C1 ready (2026-12-14)
+**State:** corrections required — C2 ready (2026-12-14)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
 
-**Effective amendment:** [A1 — Codex response-level token accounting](M0053-agenttrace-token-accounting-A1.md), owner approved 2026-12-14; replaces legacy cumulative accounting and AC-03 with AC-03.1. **Effective correction:** [revised C1](M0053-agenttrace-token-accounting-C1.md). Read both with this milestone. Historical research on cumulative counters and the initial implementation completion note do not prescribe amended behavior.
+**Effective amendment:** [A1 — Codex response-level token accounting](M0053-agenttrace-token-accounting-A1.md), owner approved 2026-12-14; replaces legacy cumulative accounting and AC-03 with AC-03.1. **Effective correction:** [revised C1](M0053-agenttrace-token-accounting-C1.md). **Current correction:** [C2 — Bounded progress and consistent effective accounting](M0053-agenttrace-token-accounting-C2.md). Read with this milestone, A1 and C1; C2 is the current focused continuation and verification route. Historical research on cumulative counters and the initial implementation completion note do not prescribe amended behavior.
 
 ## Implementation responsibility
 
