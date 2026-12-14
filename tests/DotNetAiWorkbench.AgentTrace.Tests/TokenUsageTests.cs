@@ -105,38 +105,97 @@ public sealed class TokenUsageTests
         string repo = fx.NewRepo("claude-origin-replay");
         string original = Path.Combine(fx.Root, "session-z.jsonl");
         string replay = Path.Combine(fx.Root, "session-a.jsonl");
+
         File.WriteAllText(original, string.Empty);
         File.WriteAllText(replay, string.Empty);
+
         JsonObject startZ = HookFixture.Payload("claude", "sessionStart", repo);
+
         startZ["session_id"] = "session-z";
         startZ["transcript_path"] = original;
         await Assert.That((await fx.Ingest("claude", startZ, repo)).ExitCode).IsEqualTo(0);
+
         JsonObject startA = HookFixture.Payload("claude", "sessionStart", repo);
+
         startA["session_id"] = "session-a";
         startA["transcript_path"] = replay;
         await Assert.That((await fx.Ingest("claude", startA, repo)).ExitCode).IsEqualTo(0);
 
-        File.AppendAllText(original,
-            ClaudeLine("req-origin", "msg-origin", 10, 2, "private", "2026-12-14T08:00:00Z", originSessionId: "session-z") + "\n" +
-            ClaudeLine("req-origin", "msg-origin", 10, 9, "private", "2026-12-14T08:01:00Z", originSessionId: "session-z") + "\n" +
-            ClaudeLine("req-distinct", "msg-distinct", 10, 9, "private", "2026-12-14T08:02:00Z", originSessionId: "session-z") + "\n");
+        File.AppendAllText(
+            original,
+            ClaudeLine(
+                "req-origin",
+                "msg-origin",
+                10,
+                2,
+                "private",
+                "2026-12-14T08:00:00Z",
+                originSessionId: "session-z"
+            ) + "\n" +
+            ClaudeLine(
+                "req-origin",
+                "msg-origin",
+                10,
+                9,
+                "private",
+                "2026-12-14T08:01:00Z",
+                originSessionId: "session-z"
+            ) + "\n" +
+            ClaudeLine(
+                "req-distinct",
+                "msg-distinct",
+                10,
+                9,
+                "private",
+                "2026-12-14T08:02:00Z",
+                originSessionId: "session-z"
+            ) + "\n"
+        );
+
         JsonObject stopZ = HookFixture.Payload("claude", "sessionStart", repo);
+
         stopZ["session_id"] = "session-z";
         stopZ["hook_event_name"] = "Stop";
         stopZ["transcript_path"] = original;
         await Assert.That((await fx.Ingest("claude", stopZ, repo)).ExitCode).IsEqualTo(0);
 
-        File.AppendAllText(replay, ClaudeLine("req-origin", "msg-origin", 10, 2, "private-replay", "2026-12-14T08:00:00Z", originSessionId: "session-z", model: "legacy-model") + "\n");
+        File.AppendAllText(
+            replay,
+            ClaudeLine(
+                "req-origin",
+                "msg-origin",
+                10,
+                2,
+                "private-replay",
+                "2026-12-14T08:00:00Z",
+                originSessionId: "session-z",
+                model: "legacy-model"
+            ) + "\n"
+        );
+
         JsonObject stopA = HookFixture.Payload("claude", "sessionStart", repo);
+
         stopA["session_id"] = "session-a";
         stopA["hook_event_name"] = "Stop";
         stopA["transcript_path"] = replay;
         await Assert.That((await fx.Ingest("claude", stopA, repo)).ExitCode).IsEqualTo(0);
 
-        ProcessResult sql = await fx.Cli(repo, "sql", "SELECT session,usage_identity,model,output_tokens,source_time_utc FROM claude_usage ORDER BY usage_identity", "--format", "json", "--repo", repo);
+        ProcessResult sql = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT session,usage_identity,model,output_tokens,source_time_utc FROM claude_usage ORDER BY usage_identity",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         var rows = ReportTables.Rows(sql.Stdout, "result-1");
+
         await Assert.That(rows.Count).IsEqualTo(2);
+
         var revised = rows.Single(row => row["usage_identity"].EndsWith("req-origin", StringComparison.Ordinal));
+
         await Assert.That(revised["session"]).IsEqualTo("claude:session-z");
         await Assert.That(revised["output_tokens"]).IsEqualTo("9");
         await Assert.That(revised["model"]).IsEqualTo("claude-opus-4");
@@ -159,7 +218,25 @@ public sealed class TokenUsageTests
 
         File.AppendAllText(
             transcript,
-            CodexMeta() + "\n" + CodexResponse("r1", 100, 80, 10, 4, 110, 20, "model-a") + "\n" + CodexResponse("r1", 100, 80, 10, 4, 110, 20, "model-a") + "\n" + CodexResponse("r2", 50, 20, 8, 2, 58, 5, "model-b") + "\n" + CodexResponse("r3", 10, 10, 1, 0, 11, 0, null) + "\n" + CodexContextGauge(999_999) + "\n"
+            CodexMeta() + "\n" + CodexResponse("r1", 100, 80, 10, 4, 110, 20, "model-a") + "\n" + CodexResponse(
+                "r1",
+                100,
+                80,
+                10,
+                4,
+                110,
+                20,
+                "model-a"
+            ) + "\n" + CodexResponse("r2", 50, 20, 8, 2, 58, 5, "model-b") + "\n" + CodexResponse(
+                "r3",
+                10,
+                10,
+                1,
+                0,
+                11,
+                0,
+                null
+            ) + "\n" + CodexContextGauge(999_999) + "\n"
         );
 
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
@@ -196,10 +273,21 @@ public sealed class TokenUsageTests
         await Assert.That(rows.Any(row => row["model"] == "model-a")).IsTrue();
         await Assert.That(rows.Any(row => row["model"] == "model-b")).IsTrue();
         await Assert.That(rows.Any(row => row["model"] == "(unknown)")).IsTrue();
+
         var context = ReportTables.Rows(tokens.Stdout, "codex_context_capacity").Single();
+
         await Assert.That(context["maximum_observed_context_window"]).IsEqualTo("999999");
 
-        ProcessResult nativeIds = await fx.Cli(repo, "sql", "SELECT COUNT(*) AS n FROM codex_usage WHERE native_thread_id='codex-thread-1' AND native_session_id='root-thread' AND native_turn_id='turn-1' AND native_root_turn_id='turn-1' AND native_response_id='r2'", "--format", "json", "--repo", repo);
+        ProcessResult nativeIds = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT COUNT(*) AS n FROM codex_usage WHERE native_thread_id='codex-thread-1' AND native_session_id='root-thread' AND native_turn_id='turn-1' AND native_root_turn_id='turn-1' AND native_response_id='r2'",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         await Assert.That(ReportTables.Rows(nativeIds.Stdout, "result-1").Single()["n"]).IsEqualTo("1");
 
         using JsonDocument export = await fx.Export(repo, "codex:codex-thread-1");
@@ -309,11 +397,41 @@ public sealed class TokenUsageTests
 
         await Assert.That(export.RootElement.GetRawText().Contains("private", StringComparison.Ordinal)).IsFalse();
 
-        File.AppendAllText(transcript, ClaudeLine("stable-request", "stable-message", 10, 4, "private", "2026-12-14T08:01:00Z") + "\n");
+        File.AppendAllText(
+            transcript,
+            ClaudeLine("stable-request", "stable-message", 10, 4, "private", "2026-12-14T08:01:00Z") + "\n"
+        );
+
         await Assert.That((await fx.Ingest("claude", stop, repo)).ExitCode).IsEqualTo(0);
-        ProcessResult recovered = await fx.Cli(repo, "report", "tokens", "--session", "claude:claude-sess-1", "--source", "claude", "--format", "json", "--repo", repo);
-        await Assert.That(ReportTables.Rows(recovered.Stdout, "capture_quality").Any(row => row["capture_status"] == "recovered")).IsTrue();
-        ProcessResult history = await fx.Cli(repo, "sql", "SELECT COUNT(*) AS n FROM token_captures WHERE capture_status='partial' AND usage_identity LIKE '%stable-request'", "--format", "json", "--repo", repo);
+
+        ProcessResult recovered = await fx.Cli(
+            repo,
+            "report",
+            "tokens",
+            "--session",
+            "claude:claude-sess-1",
+            "--source",
+            "claude",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
+        await Assert.That(
+            ReportTables.Rows(recovered.Stdout, "capture_quality").Any(row => row["capture_status"] == "recovered")
+        ).IsTrue();
+
+        ProcessResult history = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT COUNT(*) AS n FROM token_captures WHERE capture_status='partial' AND usage_identity LIKE '%stable-request'",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         await Assert.That(ReportTables.Rows(history.Stdout, "result-1").Single()["n"]).IsEqualTo("1");
     }
 
@@ -323,17 +441,37 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("claude-unknown-completion");
         string transcript = Path.Combine(fx.Root, "unknown-shape.jsonl");
+
         File.WriteAllText(transcript, string.Empty);
+
         JsonObject start = HookFixture.Payload("claude", "sessionStart", repo);
+
         start["transcript_path"] = transcript;
         await Assert.That((await fx.Ingest("claude", start, repo)).ExitCode).IsEqualTo(0);
-        File.AppendAllText(transcript, "{\"type\":\"assistant\",\"stopReason\":\"end_turn\",\"version\":\"2.1.0\",\"sessionId\":\"claude-sess-1\"}\n");
+
+        File.AppendAllText(
+            transcript,
+            "{\"type\":\"assistant\",\"stopReason\":\"end_turn\",\"version\":\"2.1.0\",\"sessionId\":\"claude-sess-1\"}\n"
+        );
+
         JsonObject stop = HookFixture.Payload("claude", "sessionStart", repo);
+
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         await Assert.That((await fx.Ingest("claude", stop, repo)).ExitCode).IsEqualTo(0);
-        ProcessResult sql = await fx.Cli(repo, "sql", "SELECT capture_status,capture_reason,provider_version FROM token_captures", "--format", "json", "--repo", repo);
+
+        ProcessResult sql = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT capture_status,capture_reason,provider_version FROM token_captures",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         var capture = ReportTables.Rows(sql.Stdout, "result-1").Single();
+
         await Assert.That(capture["capture_status"]).IsEqualTo("failed");
         await Assert.That(capture["capture_reason"]).IsEqualTo("completed-assistant-shape-unrecognized");
         await Assert.That(capture["provider_version"]).IsEqualTo("2.1.0");
@@ -527,11 +665,41 @@ public sealed class TokenUsageTests
         await Assert.That(capture["capture_status"]).IsEqualTo("failed");
         await Assert.That(capture["capture_reason"]).IsEqualTo("completed-turn-missing-response-usage");
 
-        File.AppendAllText(transcript, CodexResponse("late-response", 6, 2, 1, 0, 7, 0, "model-a", "turn-missing") + "\n");
+        File.AppendAllText(
+            transcript,
+            CodexResponse("late-response", 6, 2, 1, 0, 7, 0, "model-a", "turn-missing") + "\n"
+        );
+
         await Assert.That((await fx.Ingest("codex", stop, repo)).ExitCode).IsEqualTo(0);
-        ProcessResult tokens = await fx.Cli(repo, "report", "tokens", "--session", "codex:codex-thread-1", "--source", "codex", "--format", "json", "--repo", repo);
-        await Assert.That(ReportTables.Rows(tokens.Stdout, "capture_quality").Any(row => row["capture_status"] == "recovered")).IsTrue();
-        ProcessResult history = await fx.Cli(repo, "sql", "SELECT COUNT(*) AS n FROM token_captures WHERE capture_status='failed' AND capture_reason='completed-turn-missing-response-usage'", "--format", "json", "--repo", repo);
+
+        ProcessResult tokens = await fx.Cli(
+            repo,
+            "report",
+            "tokens",
+            "--session",
+            "codex:codex-thread-1",
+            "--source",
+            "codex",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
+        await Assert.That(
+            ReportTables.Rows(tokens.Stdout, "capture_quality").Any(row => row["capture_status"] == "recovered")
+        ).IsTrue();
+
+        ProcessResult history = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT COUNT(*) AS n FROM token_captures WHERE capture_status='failed' AND capture_reason='completed-turn-missing-response-usage'",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         await Assert.That(ReportTables.Rows(history.Stdout, "result-1").Single()["n"]).IsEqualTo("1");
     }
 
@@ -541,41 +709,68 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-bounded-progress");
         string transcript = Path.Combine(fx.Root, "codex-bounded.jsonl");
+
         File.WriteAllText(transcript, string.Empty);
+
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
+
         start["transcript_path"] = transcript;
         await Assert.That((await fx.Ingest("codex", start, repo)).ExitCode).IsEqualTo(0);
 
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
+
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
 
         string session = "codex:codex-thread-1";
         string actor = session;
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("codex\n" + session + "\n" + actor + "\n" + Path.GetFullPath(transcript)))).ToLowerInvariant();
+
+        string key = Convert.ToHexString(
+            SHA256.HashData(
+                Encoding.UTF8.GetBytes("codex\n" + session + "\n" + actor + "\n" + Path.GetFullPath(transcript))
+            )
+        ).ToLowerInvariant();
+
         TraceService trace = new(repo);
         string lockDirectory = Path.Combine(trace.TokenStateDirectory, "response-cursors", "locks");
+
         Directory.CreateDirectory(lockDirectory);
+
         var timer = System.Diagnostics.Stopwatch.StartNew();
+
         using (new SessionLock(lockDirectory, key))
         {
-            await Assert.That((await fx.Ingest("codex", stop, repo)).ExitCode).IsEqualTo(0);
+            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+            await Assert.That(contended.Warning).IsNull();
         }
+
         await Assert.That(timer.Elapsed < TimeSpan.FromSeconds(2)).IsTrue();
 
         StringBuilder suffix = new();
+
         for (int i = 0; i < 80; i++)
         {
             suffix.AppendLine(CodexResponse("bounded-" + i, 1, 0, 1, 0, 2, 0));
         }
+
         File.AppendAllText(transcript, CodexMeta() + "\n" + suffix);
+
         for (int attempt = 0; attempt < 6; attempt++)
         {
             await Assert.That((await fx.Ingest("codex", stop, repo)).ExitCode).IsEqualTo(0);
         }
 
-        ProcessResult sql = await fx.Cli(repo, "sql", "SELECT SUM(input_tokens) AS n FROM codex_usage", "--format", "json", "--repo", repo);
+        ProcessResult sql = await fx.Cli(
+            repo,
+            "sql",
+            "SELECT SUM(input_tokens) AS n FROM codex_usage",
+            "--format",
+            "json",
+            "--repo",
+            repo
+        );
+
         await Assert.That(ReportTables.Rows(sql.Stdout, "result-1").Single()["n"]).IsEqualTo("80");
     }
 
@@ -592,30 +787,32 @@ public sealed class TokenUsageTests
     )
         =>
             new JsonObject
-        {
-            ["type"] = "assistant",
-            ["timestamp"] = timestamp,
-            ["version"] = "2.1.0",
-            ["requestId"] = request,
-            ["sessionId"] = originSessionId,
-            ["agentId"] = agentId,
-            ["message"] = new JsonObject
             {
-                ["id"] = message,
-                ["model"] = model,
-                ["content"] = secret,
-                ["usage"] = new JsonObject {
-                    ["input_tokens"] = input,
-                    ["output_tokens"] = output,
-                    ["cache_creation_input_tokens"] = 3,
-                    ["cache_read_input_tokens"] = 100
+                ["type"] = "assistant",
+                ["timestamp"] = timestamp,
+                ["version"] = "2.1.0",
+                ["requestId"] = request,
+                ["sessionId"] = originSessionId,
+                ["agentId"] = agentId,
+                ["message"] = new JsonObject
+                {
+                    ["id"] = message,
+                    ["model"] = model,
+                    ["content"] = secret,
+                    ["usage"] = new JsonObject
+                    {
+                        ["input_tokens"] = input,
+                        ["output_tokens"] = output,
+                        ["cache_creation_input_tokens"] = 3,
+                        ["cache_read_input_tokens"] = 100
+                    }
                 }
-            }
-        }.ToJsonString();
+            }.ToJsonString();
 
     private static string CodexMeta() => "{\"type\":\"session_meta\",\"payload\":{\"cli_version\":\"0.80.0\",\"model\":\"gpt-5.2-codex\"}}";
 
-    private static string CodexContextGauge(long capacity) => new JsonObject
+    private static string CodexContextGauge(long capacity) =>
+        new JsonObject
     {
         ["type"] = "event_msg",
         ["payload"] = new JsonObject
@@ -629,8 +826,19 @@ public sealed class TokenUsageTests
         }
     }.ToJsonString();
 
-    private static string CodexResponse(string response, long input, long cached, long output, long reasoning, long total, long cacheWrite, string? model = "gpt-model", string turnId = "turn-1")
-        => new JsonObject
+    private static string CodexResponse(
+        string response,
+        long input,
+        long cached,
+        long output,
+        long reasoning,
+        long total,
+        long cacheWrite,
+        string? model = "gpt-model",
+        string turnId = "turn-1"
+    )
+        =>
+            new JsonObject
         {
             ["type"] = "token_usage_record",
             ["timestamp"] = "2026-12-14T08:00:00Z",

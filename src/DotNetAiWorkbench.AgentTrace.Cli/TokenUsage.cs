@@ -21,7 +21,8 @@ internal static class TokenUsageCollector
         public List<string> CodexTurnIds { get; init; } = [];
     }
 
-    private static readonly JsonSerializerOptions CursorOptions = new() {
+    private static readonly JsonSerializerOptions CursorOptions = new()
+    {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
@@ -66,9 +67,20 @@ internal static class TokenUsageCollector
             {
                 string? turnId = source == NativeHooks.Codex ? String(hook, "turn_id") : null;
                 string? threadId = turnId is null ? null : CodexThreadId(session, actor);
-                RecordCapture(source, session, actor, "failed", "transcript-path-missing", service,
-                    captureIdentity: turnId is not null && threadId is not null ? "codex:turn:" + Hash(threadId + "\n" + turnId) : null,
-                    nativeThreadId: threadId, nativeTurnId: turnId);
+
+                RecordCapture(
+                    source,
+                    session,
+                    actor,
+                    "failed",
+                    "transcript-path-missing",
+                    service,
+                    captureIdentity: turnId is not null && threadId is not null
+                        ? "codex:turn:" + Hash(threadId + "\n" + turnId)
+                        : null,
+                    nativeThreadId: threadId,
+                    nativeTurnId: turnId
+                );
             }
 
             return;
@@ -77,228 +89,265 @@ internal static class TokenUsageCollector
         try
         {
             string full = Path.GetFullPath(path);
+
             // Response-level Codex state must never resume an old development delta cursor.
-            string stateRoot = Path.Combine(service.TokenStateDirectory, source == NativeHooks.Codex ? "response-cursors" : "cursors");
+            string stateRoot = Path.Combine(
+                service.TokenStateDirectory,
+                source == NativeHooks.Codex ? "response-cursors" : "cursors"
+            );
 
             Directory.CreateDirectory(stateRoot);
             Directory.CreateDirectory(Path.Combine(stateRoot, "locks"));
 
             string key = Hash(source + "\n" + session + "\n" + actor + "\n" + full);
-            if (!SessionLock.TryAcquire(Path.Combine(stateRoot, "locks"), key, TimeSpan.FromMilliseconds(300), out SessionLock? streamLock))
+
+            if (!SessionLock.TryAcquire(
+                Path.Combine(stateRoot, "locks"),
+                key,
+                TimeSpan.FromMilliseconds(300),
+                out SessionLock? streamLock
+            ))
             {
                 SafeCapture(source, session, actor, "partial", "usage-stream-lock-busy", service);
                 return;
             }
+
             using (streamLock)
             {
-            string statePath = Path.Combine(stateRoot, key + ".json");
+                string statePath = Path.Combine(stateRoot, key + ".json");
 
-            Cursor cursor = File.Exists(statePath)
-                ? JsonSerializer.Deserialize<Cursor>(File.ReadAllText(statePath), CursorOptions) ?? new Cursor(0, 0, false, null, null, 0)
-                : new Cursor(0, 0, false, null, null, 0);
+                Cursor cursor = File.Exists(statePath)
+                    ? JsonSerializer.Deserialize<Cursor>(File.ReadAllText(statePath), CursorOptions) ?? new Cursor(
+                        0,
+                        0,
+                        false,
+                        null,
+                        null,
+                        0
+                    )
+                    : new Cursor(0, 0, false, null, null, 0);
 
-            if (eventName == "SessionStart" && !cursor.Initialized)
-            {
-                string? reason = String(hook, "source") switch
+                if (eventName == "SessionStart" && !cursor.Initialized)
                 {
-                    "fork" => "fork-prefix-baseline-unknown",
-                    "resume" => "resumed-prefix-baseline-unknown",
-                    "compact" => "compacted-prefix-baseline-unknown",
-                    _ => null
-                };
-
-                if (reason is not null)
-                {
-                    cursor = cursor with
+                    string? reason = String(hook, "source") switch
                     {
-                        BaselineReason = reason
+                        "fork" => "fork-prefix-baseline-unknown",
+                        "resume" => "resumed-prefix-baseline-unknown",
+                        "compact" => "compacted-prefix-baseline-unknown",
+                        _ => null
                     };
+
+                    if (reason is not null)
+                    {
+                        cursor = cursor with
+                        {
+                            BaselineReason = reason
+                        };
+                    }
                 }
-            }
 
-            bool lateClaudeSubagent = !cursor.Initialized
-                && source == NativeHooks.Claude
-                && eventName == "SubagentStop"
-                && subagentCallback;
+                bool lateClaudeSubagent = !cursor.Initialized
+                    && source == NativeHooks.Claude
+                    && eventName == "SubagentStop"
+                    && subagentCallback;
 
-            bool baseline = !lateClaudeSubagent
-                && !cursor.Initialized
-                && eventName is "SessionStart" or "SubagentStart";
+                bool baseline = !lateClaudeSubagent
+                    && !cursor.Initialized
+                    && eventName is "SessionStart" or "SubagentStart";
 
-            using FileStream input = new(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            long fileCreated = File.GetCreationTimeUtc(full).Ticks;
-
-            if (cursor.FileCreatedUtcTicks != 0 && cursor.FileCreatedUtcTicks != fileCreated)
-            {
-                RecordCapture(
-                    source,
-                    session,
-                    actor,
-                    "partial",
-                    "transcript-replaced",
-                    service,
-                    providerVersion: cursor.ProviderVersion
+                using FileStream input = new(
+                    full,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete
                 );
 
-                cursor = new Cursor(
-                    0,
-                    0,
-                    false,
-                    null,
-                    cursor.BaselineReason,
-                    fileCreated
-                );
+                long fileCreated = File.GetCreationTimeUtc(full).Ticks;
 
-                baseline = true;
-            }
-            else if (cursor.FileCreatedUtcTicks == 0)
-            {
-                cursor = cursor with
+                if (cursor.FileCreatedUtcTicks != 0 && cursor.FileCreatedUtcTicks != fileCreated)
                 {
-                    FileCreatedUtcTicks = fileCreated
-                };
-            }
+                    RecordCapture(
+                        source,
+                        session,
+                        actor,
+                        "partial",
+                        "transcript-replaced",
+                        service,
+                        providerVersion: cursor.ProviderVersion
+                    );
 
-            if (!cursor.Initialized && !baseline)
-            {
-                string reason = lateClaudeSubagent ? "subagent-prefix-lineage-unknown" : "late-attachment-baseline-gap";
+                    cursor = new Cursor(
+                        0,
+                        0,
+                        false,
+                        null,
+                        cursor.BaselineReason,
+                        fileCreated
+                    );
 
-                RecordCapture(source, session, actor, "partial", reason, service);
-
-                if (lateClaudeSubagent)
-                {
-                    cursor = cursor with
-                    {
-                        BaselineReason = reason
-                    };
-                }
-                else
-                {
                     baseline = true;
                 }
-            }
+                else if (cursor.FileCreatedUtcTicks == 0)
+                {
+                    cursor = cursor with
+                    {
+                        FileCreatedUtcTicks = fileCreated
+                    };
+                }
 
-            if (input.Length < cursor.Offset)
-            {
-                cursor = new Cursor(
-                    0,
-                    0,
-                    false,
-                    null,
-                    cursor.BaselineReason,
-                    fileCreated
-                );
+                if (!cursor.Initialized && !baseline)
+                {
+                    string reason = lateClaudeSubagent
+                        ? "subagent-prefix-lineage-unknown"
+                        : "late-attachment-baseline-gap";
 
-                RecordCapture(source, session, actor, "partial", "transcript-replaced-or-truncated", service);
-                baseline = true;
-            }
+                    RecordCapture(source, session, actor, "partial", reason, service);
 
-            if (baseline)
-            {
-                // Existing/resumed content is a baseline. Empty newly-created streams remain at offset zero.
+                    if (lateClaudeSubagent)
+                    {
+                        cursor = cursor with
+                        {
+                            BaselineReason = reason
+                        };
+                    }
+                    else
+                    {
+                        baseline = true;
+                    }
+                }
+
+                if (input.Length < cursor.Offset)
+                {
+                    cursor = new Cursor(
+                        0,
+                        0,
+                        false,
+                        null,
+                        cursor.BaselineReason,
+                        fileCreated
+                    );
+
+                    RecordCapture(source, session, actor, "partial", "transcript-replaced-or-truncated", service);
+                    baseline = true;
+                }
+
+                if (baseline)
+                {
+                    // Existing/resumed content is a baseline. Empty newly-created streams remain at offset zero.
+                    input.Position = cursor.Offset;
+
+                    var existing = ReadLines(input, cursor.Offset);
+                    string? providerVersion = cursor.ProviderVersion;
+
+                    foreach (var line in existing.Lines)
+                    {
+                        JsonObject? record = Parse(line.Text);
+
+                        if (source == NativeHooks.Codex
+                            && String(record, "type") == "session_meta"
+                            && record?["payload"] is JsonObject meta)
+                        {
+                            providerVersion = String(meta, "cli_version");
+                        }
+
+
+                    }
+
+                    if (cursor.BaselineReason is string baselineReason)
+                    {
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            baselineReason,
+                            service,
+                            existing.Line,
+                            providerVersion
+                        );
+                    }
+
+                    cursor = cursor with
+                    {
+                        Offset = existing.CompleteOffset,
+                        Line = cursor.Line + existing.Line,
+                        Initialized = !existing.PartialTail,
+                        ProviderVersion = providerVersion,
+                    };
+
+                    Save(statePath, cursor);
+                    return;
+                }
+
                 input.Position = cursor.Offset;
 
-                var existing = ReadLines(input, cursor.Offset);
-                string? providerVersion = cursor.ProviderVersion;
+                var read = ReadLines(input, cursor.Offset);
+                Cursor next = cursor;
 
-                foreach (var line in existing.Lines)
+                foreach (var line in read.Lines)
                 {
                     JsonObject? record = Parse(line.Text);
 
-                    if (source == NativeHooks.Codex
-                        && String(record, "type") == "session_meta"
-                        && record?["payload"] is JsonObject meta)
+                    if (record is null)
                     {
-                        providerVersion = String(meta, "cli_version");
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "record-shape-unrecognized",
+                            service,
+                            next.Line + 1
+                        );
+                    }
+                    else
+                    {
+                        next = source == NativeHooks.Claude
+                            ? Claude(record, session, actor, service, next, line.EndOffset)
+                            : Codex(record, session, actor, service, next, line.EndOffset);
                     }
 
-
+                    next = next with
+                    {
+                        Offset = line.EndOffset,
+                        Line = next.Line + 1,
+                        Initialized = true
+                    };
                 }
 
-                if (cursor.BaselineReason is string baselineReason)
+                if (source == NativeHooks.Codex && eventName is "Stop" or "SubagentStop")
                 {
-                    RecordCapture(
-                        source,
-                        session,
-                        actor,
-                        "partial",
-                        baselineReason,
-                        service,
-                        existing.Line,
-                        providerVersion
-                    );
+                    string? expectedTurn = String(hook, "turn_id");
+                    string? thread = CodexThreadId(session, actor);
+
+                    if (expectedTurn is not null
+                        && thread is not null
+                        && !next.CodexTurnIds.Contains(expectedTurn, StringComparer.Ordinal))
+                    {
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "failed",
+                            "completed-turn-missing-response-usage",
+                            service,
+                            next.Line,
+                            next.ProviderVersion,
+                            "codex:turn:" + Hash(thread + "\n" + expectedTurn),
+                            thread,
+                            expectedTurn
+                        );
+                    }
                 }
 
-                cursor = cursor with
+                // Advance once per callback, after every observation has been appended. A crash before this write replays the
+                // bounded callback batch; provider identities keep effective usage idempotent.
+                Save(statePath, next);
+
+                if (read.PartialTail)
                 {
-                    Offset = existing.CompleteOffset,
-                    Line = cursor.Line + existing.Line,
-                    Initialized = !existing.PartialTail,
-                    ProviderVersion = providerVersion,
-                };
-
-                Save(statePath, cursor);
-                return;
-            }
-
-            input.Position = cursor.Offset;
-
-            var read = ReadLines(input, cursor.Offset);
-            Cursor next = cursor;
-
-            foreach (var line in read.Lines)
-            {
-                JsonObject? record = Parse(line.Text);
-
-                if (record is null)
-                {
-                    RecordCapture(
-                        source,
-                        session,
-                        actor,
-                        "partial",
-                        "record-shape-unrecognized",
-                        service,
-                        next.Line + 1
-                    );
+                    return; // offset remains at the first byte of the incomplete record
                 }
-                else if (source == NativeHooks.Claude)
-                {
-                    next = Claude(record, session, actor, service, next, line.EndOffset);
-                }
-                else
-                {
-                    next = Codex(record, session, actor, service, next, line.EndOffset);
-
-                }
-
-                next = next with
-                {
-                    Offset = line.EndOffset,
-                    Line = next.Line + 1,
-                    Initialized = true
-                };
-            }
-
-            if (source == NativeHooks.Codex && eventName is "Stop" or "SubagentStop")
-            {
-                string? expectedTurn = String(hook, "turn_id");
-                string? thread = CodexThreadId(session, actor);
-                if (expectedTurn is not null && thread is not null && !next.CodexTurnIds.Contains(expectedTurn, StringComparer.Ordinal))
-                {
-                    RecordCapture(source, session, actor, "failed", "completed-turn-missing-response-usage", service,
-                        next.Line, next.ProviderVersion, "codex:turn:" + Hash(thread + "\n" + expectedTurn), thread, expectedTurn);
-                }
-            }
-
-            // Advance once per callback, after every observation has been appended. A crash before this write replays the
-            // bounded callback batch; provider identities keep effective usage idempotent.
-            Save(statePath, next);
-
-            if (read.PartialTail)
-            {
-                return; // offset remains at the first byte of the incomplete record
-            }
             }
         }
         catch (Exception ex) when (
@@ -342,9 +391,18 @@ internal static class TokenUsageCollector
         {
             if (String(record, "stopReason") is not null || String(record, "stop_reason") is not null)
             {
-                RecordCapture("claude", session, actor, "failed", "completed-assistant-shape-unrecognized", service,
-                    c.Line + 1, String(record, "version"));
+                RecordCapture(
+                    "claude",
+                    session,
+                    actor,
+                    "failed",
+                    "completed-assistant-shape-unrecognized",
+                    service,
+                    c.Line + 1,
+                    String(record, "version")
+                );
             }
+
             return c;
         }
 
@@ -422,13 +480,27 @@ internal static class TokenUsageCollector
 
         string? originSession = String(record, "sessionId");
         string? originAgent = String(record, "agentId");
+
         string identity = "claude:" + (originSession ?? "origin-unknown") + ":" + (originAgent ?? "root") + ":"
             + (request is not null ? "request:" + request : "message:" + id);
+
         long revision = lineEnd;
-        string? childId = actor.StartsWith(session + ":", StringComparison.Ordinal) ? actor[(session.Length + 1)..] : null;
+
+        string? childId = actor.StartsWith(session + ":", StringComparison.Ordinal)
+            ? actor[(session.Length + 1)..]
+            : null;
+
         bool nativeChildOwned = childId is not null && String(record, "agentId") == childId;
-        bool uncertainChildPrefix = actor != session && c.BaselineReason is not null && !nativeChildOwned;
-        string captureStatus = valid && !uncertainChildPrefix ? "complete" : anyValid ? "partial" : "failed";
+
+        bool uncertainChildPrefix = actor != session
+            && c.BaselineReason is not null
+            && !nativeChildOwned;
+
+        string captureStatus = valid && !uncertainChildPrefix
+            ? "complete"
+            : anyValid
+                ? "partial"
+                : "failed";
 
         string? captureReason = uncertainChildPrefix
             ? c.BaselineReason
@@ -449,98 +521,191 @@ internal static class TokenUsageCollector
             String(record, "version"),
             Time(record),
             service
-        ) with { NativeOriginSessionId = originSession, NativeOriginAgentId = originAgent };
+        ) with
+        {
+            NativeOriginSessionId = originSession,
+            NativeOriginAgentId = originAgent
+        };
 
-                service.TryRecordTokenEvent(evt, TimeSpan.FromMilliseconds(100));
+        service.TryRecordTokenEvent(evt, TimeSpan.FromMilliseconds(100));
 
         // Parsing one new-looking child row cannot establish where an inherited
         // prefix ends. Keep the uncertainty until native lineage evidence exists.
         return c;
     }
 
-    private static Cursor Codex(JsonObject record, string session, string actor, TraceService service, Cursor c, long lineEnd)
+    private static Cursor Codex(
+        JsonObject record,
+        string session,
+        string actor,
+        TraceService service,
+        Cursor c,
+        long lineEnd
+    )
     {
         string? type = String(record, "type");
-        if (type == "event_msg" && record["payload"] is JsonObject countPayload
+
+        if (type == "event_msg"
+            && record["payload"] is JsonObject countPayload
             && String(countPayload, "type") == "token_count"
             && countPayload["info"] is JsonObject countInfo
             && Number(countInfo, "model_context_window") is long contextWindow and >= 0)
         {
             string threadId = CodexThreadId(session, actor) ?? "";
-            service.TryRecordTokenEvent(new TraceEvent
-            {
-                Session = session,
-                Actor = actor,
-                Type = "token-context",
-                TimestampUtc = DateTimeOffset.UtcNow,
-                Source = "codex",
-                UsageIdentity = "codex:context:" + Hash(threadId + "\n" + lineEnd.ToString(CultureInfo.InvariantCulture)),
-                UsageRevision = lineEnd,
-                UsageTimestampUtc = Time(record),
-                NativeThreadId = threadId,
-                ProviderVersion = c.ProviderVersion,
-                AgentTraceVersion = ProductVersion(),
-                UsageJson = JsonSerializer.Serialize(new Dictionary<string, long> { ["model_context_window"] = contextWindow })
-            }, TimeSpan.FromMilliseconds(100));
+
+            service.TryRecordTokenEvent(
+                new TraceEvent
+                {
+                    Session = session,
+                    Actor = actor,
+                    Type = "token-context",
+                    TimestampUtc = DateTimeOffset.UtcNow,
+                    Source = "codex",
+                    UsageIdentity = "codex:context:" + Hash(
+                        threadId + "\n" + lineEnd.ToString(CultureInfo.InvariantCulture)
+                    ),
+                    UsageRevision = lineEnd,
+                    UsageTimestampUtc = Time(record),
+                    NativeThreadId = threadId,
+                    ProviderVersion = c.ProviderVersion,
+                    AgentTraceVersion = ProductVersion(),
+                    UsageJson = JsonSerializer.Serialize(
+                        new Dictionary<string, long> { ["model_context_window"] = contextWindow }
+                    )
+                },
+                TimeSpan.FromMilliseconds(100)
+            );
         }
+
         if (type == "session_meta" && record["payload"] is JsonObject meta)
         {
-            return c with { ProviderVersion = String(meta, "cli_version") ?? c.ProviderVersion };
+            return c with
+            {
+                ProviderVersion = String(meta, "cli_version") ?? c.ProviderVersion
+            };
         }
+
         if (type != "token_usage_record" || record["payload"] is not JsonObject payload)
         {
             return c;
         }
+
         string? thread = String(payload, "thread_id"), response = String(payload, "response_id");
         string expectedThread = CodexThreadId(session, actor) ?? "";
+
         if (thread is null || response is null)
         {
-            RecordCapture("codex", session, actor, "failed", "response-identity-missing", service, c.Line + 1, c.ProviderVersion);
+            RecordCapture(
+                "codex",
+                session,
+                actor,
+                "failed",
+                "response-identity-missing",
+                service,
+                c.Line + 1,
+                c.ProviderVersion
+            );
+
             return c;
         }
+
         if (!string.Equals(thread, expectedThread, StringComparison.Ordinal))
         {
             // A copied response belongs to its original native thread, not this stream.
             return c;
         }
+
         if (payload["usage"] is not JsonObject usage)
         {
-            RecordCapture("codex", session, actor, "failed", "response-usage-missing", service, c.Line + 1, c.ProviderVersion);
+            RecordCapture(
+                "codex",
+                session,
+                actor,
+                "failed",
+                "response-usage-missing",
+                service,
+                c.Line + 1,
+                c.ProviderVersion
+            );
+
             return c;
         }
-        string[] required = ["input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"];
+
+        string[] required = [
+            "input_tokens",
+            "cached_input_tokens",
+            "output_tokens",
+            "reasoning_output_tokens",
+            "total_tokens"
+        ];
+
         Dictionary<string, long?> native = new();
+
         foreach (string name in required)
         {
             long? value = Number(usage, name);
+
             native[name] = value is >= 0 ? value : null;
         }
+
         long? cacheWrite = Number(usage, "cache_write_input_tokens");
+
         native["cache_write_input_tokens"] = cacheWrite is >= 0 ? cacheWrite : null;
-        int valid = native.Where(pair => required.Contains(pair.Key, StringComparer.Ordinal)).Count(pair => pair.Value is not null);
-        string status = valid == required.Length ? "complete" : valid == 0 ? "failed" : "partial";
+
+        int valid = native.Where(pair => required.Contains(pair.Key, StringComparer.Ordinal)).Count(
+            pair => pair.Value is not null
+        );
+
+        string status = valid == required.Length
+            ? "complete"
+            : valid == 0
+                ? "failed"
+                : "partial";
+
         string identity = "codex:response:" + Hash(thread + "\n" + response);
-        service.TryRecordTokenEvent(UsageEvent(session, actor, "codex", identity, lineEnd, status,
-            status == "complete" ? null : "required-metric-missing-or-invalid", JsonSerializer.Serialize(native),
-            String(payload, "model"), c.ProviderVersion, Time(record), service) with
-        {
-            NativeThreadId = thread,
-            NativeSessionId = String(payload, "session_id"),
-            NativeTurnId = String(payload, "turn_id"),
-            NativeRootTurnId = String(payload, "root_turn_id"),
-            NativeResponseId = response
-        }, TimeSpan.FromMilliseconds(100));
+
+        service.TryRecordTokenEvent(
+            UsageEvent(
+                session,
+                actor,
+                "codex",
+                identity,
+                lineEnd,
+                status,
+                status == "complete" ? null : "required-metric-missing-or-invalid",
+                JsonSerializer.Serialize(native),
+                String(payload, "model"),
+                c.ProviderVersion,
+                Time(record),
+                service
+            ) with
+            {
+                NativeThreadId = thread,
+                NativeSessionId = String(payload, "session_id"),
+                NativeTurnId = String(payload, "turn_id"),
+                NativeRootTurnId = String(payload, "root_turn_id"),
+                NativeResponseId = response
+            },
+            TimeSpan.FromMilliseconds(100)
+        );
+
         List<string> turns = [.. c.CodexTurnIds];
         string? turnId = String(payload, "turn_id");
+
         if (turnId is not null && !turns.Contains(turnId, StringComparer.Ordinal))
         {
             turns.Add(turnId);
         }
+
         if (turns.Count > 128)
         {
             turns.RemoveAt(0);
         }
-        return c with { CodexTurnIds = turns };
+
+        return c with
+        {
+            CodexTurnIds = turns
+        };
     }
 
     private static TraceEvent UsageEvent(
@@ -655,7 +820,9 @@ internal static class TokenUsageCollector
     private static string? PathString(JsonObject? o, string key) =>
         o?[key] is JsonValue v
             && v.TryGetValue(out string? s)
-            && s.Length <= 4096 ? s : null;
+            && s.Length <= 4096
+            ? s
+            : null;
 
     private static long? Number(JsonObject? o, string key) =>
         o?[key] is JsonValue v && v.TryGetValue(out long n) ? n : null;
@@ -690,7 +857,9 @@ internal static class TokenUsageCollector
             ? null
             : actor == session
                 ? session["codex:".Length..]
-                : actor.StartsWith(session + ":", StringComparison.Ordinal) ? actor[(session.Length + 1)..] : null;
+                : actor.StartsWith(session + ":", StringComparison.Ordinal)
+                    ? actor[(session.Length + 1)..]
+                    : null;
 
     private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail) ReadLines(Stream stream, long start)
     {
@@ -701,7 +870,10 @@ internal static class TokenUsageCollector
 
         const long maxBytes = 262_144;
         const int maxLines = 32;
-        while (position - start < maxBytes && result.Count < maxLines && (b = stream.ReadByte()) >= 0)
+
+        while (position - start < maxBytes
+            && result.Count < maxLines
+            && (b = stream.ReadByte()) >= 0)
         {
             position++;
 
@@ -718,6 +890,7 @@ internal static class TokenUsageCollector
         }
 
         bool more = position - start >= maxBytes || result.Count >= maxLines;
+
         return (result, result.Count == 0 ? start : result[^1].Item2, line, ms.Length != 0 || more);
     }
 

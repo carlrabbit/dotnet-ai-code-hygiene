@@ -487,10 +487,14 @@ internal static class AnalyticalSchema
                 new("capture_status", "complete, partial or failed."),
                 new("capture_reason", "Sanitized diagnostic code."),
                 new("usage_identity", "Model usage identity when a token observation exists.")
-                ,new("usage_revision", "Provider observation revision/stream offset when available.")
-                ,new("capture_identity", "Stable logical turn/stream identity for unresolved coverage.")
-                ,new("native_thread_id", "Native thread identity when known.")
-                ,new("native_turn_id", "Native turn identity when known.")
+                ,
+                new("usage_revision", "Provider observation revision/stream offset when available.")
+                ,
+                new("capture_identity", "Stable logical turn/stream identity for unresolved coverage.")
+                ,
+                new("native_thread_id", "Native thread identity when known.")
+                ,
+                new("native_turn_id", "Native turn identity when known.")
             ]
         )
     ];
@@ -825,12 +829,29 @@ internal sealed class AnalyticalDatabase : IDisposable
                 {
                     using JsonDocument doc = JsonDocument.Parse(recorded.UsageJson ?? "{}");
                     JsonElement root = doc.RootElement;
+
                     long? capacity = root.TryGetProperty("model_context_window", out JsonElement value)
-                        && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long n) && n >= 0 ? n : null;
+                        && value.ValueKind == JsonValueKind.Number
+                        && value.TryGetInt64(out long n)
+                        && n >= 0
+                        ? n
+                        : null;
+
                     if (capacity is not null)
                     {
-                        codexContext.Add([item.EventId, session.Session, recorded.Actor, recorded.NativeThreadId, capacity,
-                            recorded.UsageTimestampUtc is null ? null : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value), CommandDisplay.Utc(recorded.TimestampUtc)]);
+                        codexContext.Add(
+                            [
+                                item.EventId,
+                                session.Session,
+                                recorded.Actor,
+                                recorded.NativeThreadId,
+                                capacity,
+                                recorded.UsageTimestampUtc is null
+                                    ? null
+                                    : CommandDisplay.Utc(recorded.UsageTimestampUtc.Value),
+                                CommandDisplay.Utc(recorded.TimestampUtc)
+                            ]
+                        );
                     }
                 }
             }
@@ -893,40 +914,73 @@ internal sealed class AnalyticalDatabase : IDisposable
             // Provider source time identifies the first native occurrence independently of
             // session-key/row ordering and callback arrival. Revisions are stream-local.
             var originId = group.Select(x => x.Item.Event.NativeOriginSessionId)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+                .FirstOrDefault(
+                    value => !string.IsNullOrWhiteSpace(value)
+                );
+
             var observedStreams = group.Select(x => (x.Session, x.Item.Event.Actor)).Distinct().Count();
+
             if (originId is null && observedStreams > 1)
             {
                 continue;
             }
+
             var originAgentId = group.Select(x => x.Item.Event.NativeOriginAgentId)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+                .FirstOrDefault(
+                    value => !string.IsNullOrWhiteSpace(value)
+                );
+
             IEnumerable<(string Session, AnalysisEvent Item)> ownerCandidates = group;
+
             if (originId is not null)
             {
                 string nativeSession = group.First().Item.Event.Source == "claude" ? "claude:" + originId : originId;
-                ownerCandidates = group.Where(x => x.Session == nativeSession
-                    && (originAgentId is null ? x.Item.Event.Actor == nativeSession : x.Item.Event.Actor == nativeSession + ":" + originAgentId));
+
+                ownerCandidates = group.Where(
+                    x => x.Session == nativeSession
+                        && (originAgentId is null
+                            ? x.Item.Event.Actor == nativeSession
+                            : x.Item.Event.Actor == nativeSession + ":" + originAgentId)
+                );
             }
+
             if (!ownerCandidates.Any())
             {
                 // Native origin was present but cannot be mapped to an AgentTrace session.
                 continue;
             }
-            var sourceOrdered = ownerCandidates.OrderBy(x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc)
-                .ThenBy(x => x.Item.Event.TimestampUtc).ToArray();
+
+            var sourceOrdered = ownerCandidates.OrderBy(
+                x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc
+            )
+                .ThenBy(
+                    x => x.Item.Event.TimestampUtc
+                ).ToArray();
+
             var firstObservation = sourceOrdered[0];
-            var ordered = group.Where(x => x.Session == firstObservation.Session
-                    && x.Item.Event.Actor == firstObservation.Item.Event.Actor)
-                .OrderBy(x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc)
-                .ThenBy(x => x.Item.Event.UsageRevision)
-                .ThenBy(x => x.Item.Event.TimestampUtc)
+
+            var ordered = group.Where(
+                x => x.Session == firstObservation.Session
+                    && x.Item.Event.Actor == firstObservation.Item.Event.Actor
+            )
+                .OrderBy(
+                    x => x.Item.Event.UsageTimestampUtc ?? x.Item.Event.TimestampUtc
+                )
+                .ThenBy(
+                    x => x.Item.Event.UsageRevision
+                )
+                .ThenBy(
+                    x => x.Item.Event.TimestampUtc
+                )
                 .ToArray();
+
             TraceEvent first = ordered[0].Item.Event, latest = ordered[^1].Item.Event;
+
             if (ordered.Any(x => x.Item.Event.CaptureReason == "subagent-prefix-lineage-unknown"))
             {
                 continue;
             }
+
             Dictionary<string, long?> metrics = new();
             string? serviceTier = null;
 

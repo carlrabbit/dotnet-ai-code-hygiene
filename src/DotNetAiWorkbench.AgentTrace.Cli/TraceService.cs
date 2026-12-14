@@ -163,24 +163,39 @@ internal sealed class TraceService
     public bool TryRecordTokenEvent(TraceEvent item, TimeSpan budget)
     {
         ValidateCallerKey(item.Session, "session");
+
         if (item.Actor is not null)
         {
             ValidateCallerKey(item.Actor, "actor");
         }
+
         var timer = System.Diagnostics.Stopwatch.StartNew();
+
         if (!SessionLock.TryAcquire(_repository.Store.LockDirectory, item.Session, budget, out SessionLock? held))
         {
             throw new TokenAppendDeferredException();
         }
+
         using (held)
         {
             TimeSpan remaining = budget - timer.Elapsed;
+
             if (remaining <= TimeSpan.Zero)
             {
                 throw new TokenAppendDeferredException();
             }
-            try { _repository.Store.TryAppend(item, remaining); return true; }
-            catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException or UnauthorizedAccessException or TimeoutException)
+
+            try
+            {
+                _repository.Store.TryAppend(item, remaining);
+                return true;
+            }
+            catch (Exception ex) when (
+                ex is IOException
+                    or Microsoft.Data.Sqlite.SqliteException
+                    or UnauthorizedAccessException
+                    or TimeoutException
+            )
             {
                 throw new TokenAppendDeferredException(ex);
             }
@@ -347,8 +362,16 @@ internal sealed class TraceService
         {
             recordType = "derivedInterpretation",
             commands = projection.Commands.Select(
-                pair => new { startIndex = pair.StartIndex, endIndex = pair.EndIndex, durationMilliseconds = pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid, sensitive = projection.Events[pair.StartIndex].Event.Sensitive
-                    || projection.Events[pair.EndIndex].Event.Sensitive }
+                pair => new
+                {
+                    startIndex = pair.StartIndex,
+                    endIndex = pair.EndIndex,
+                    durationMilliseconds = pair.DurationMilliseconds,
+                    pair.Ambiguous,
+                    pair.ClockInvalid,
+                    sensitive = projection.Events[pair.StartIndex].Event.Sensitive
+                        || projection.Events[pair.EndIndex].Event.Sensitive
+                }
             ),
             unmatchedCommandStarts = projection.UnmatchedCommandStarts,
             unmatchedCommandEnds = projection.UnmatchedCommandEnds,
@@ -479,4 +502,7 @@ internal sealed class TraceService
     );
 }
 
-internal sealed class TokenAppendDeferredException(Exception? inner = null) : Exception("Token observation append exceeded its bounded attempt.", inner);
+internal sealed class TokenAppendDeferredException(Exception? inner = null) : Exception(
+    "Token observation append exceeded its bounded attempt.",
+    inner
+);

@@ -131,7 +131,8 @@ Command commandStart = new Command("start", "Append the exact command text and i
     var text = Required("--command", "Exact full command text; this command is recorded but never executed.");
     var label = Optional("--label", "Optional safe disambiguating label, repeated on the matching end.");
 
-    Option<bool> sensitive = new Option<bool>("--sensitive") {
+    Option<bool> sensitive = new Option<bool>("--sensitive")
+    {
         Description = "Store only the unkeyed SHA-256 fingerprint and sensitivity flag; --label is optional."
     };
 
@@ -173,7 +174,8 @@ Command commandEnd = new Command(
 
     var label = Optional("--label", "Optional label supplied at command start.");
 
-    Option<bool> sensitive = new Option<bool>("--sensitive") {
+    Option<bool> sensitive = new Option<bool>("--sensitive")
+    {
         Description = "Flag the fingerprint as sensitive; command text is never stored on end events."
     };
 
@@ -274,7 +276,8 @@ root.Subcommands.Add(operationGroup);
 var sessions = new Command("sessions", "Discover session keys in the selected store.");
 var sessionsRepo = Repo();
 
-Option<string> sessionsFormat = new Option<string>("--format") {
+Option<string> sessionsFormat = new Option<string>("--format")
+{
     DefaultValueFactory = _ => "text",
     Description = "text or json."
 };
@@ -297,7 +300,8 @@ Command reportCommand = new Command(
 );
 
 {
-    Argument<string?> reportName = new Argument<string?>("report") {
+    Argument<string?> reportName = new Argument<string?>("report")
+    {
         Arity = ArgumentArity.ZeroOrOne,
         Description = "summary (default), commands, operations, timeline, failures, sessions, gaps, raw or tokens."
     };
@@ -309,20 +313,24 @@ Command reportCommand = new Command(
         "Exact session key, as listed by 'sessions'. Mutually exclusive with --last and --all."
     );
 
-    Option<string?> last = new Option<string?>("--last") {
+    Option<string?> last = new Option<string?>("--last")
+    {
         Arity = ArgumentArity.ZeroOrOne,
         Description = "The N most recently active sessions (positive integer; default 1 when no value is given). Mutually exclusive with --session and --all."
     };
 
-    Option<bool> all = new Option<bool>("--all") {
+    Option<bool> all = new Option<bool>("--all")
+    {
         Description = "Every session in the store. Mutually exclusive with --session and --last."
     };
 
-    Option<bool> today = new Option<bool>("--today") {
+    Option<bool> today = new Option<bool>("--today")
+    {
         Description = "Local calendar day today (local timezone rules). Half-open window; excludes --since and --until."
     };
 
-    Option<bool> yesterday = new Option<bool>("--yesterday") {
+    Option<bool> yesterday = new Option<bool>("--yesterday")
+    {
         Description = "Local calendar day yesterday. Excludes --today, --since and --until."
     };
 
@@ -362,11 +370,13 @@ Command reportCommand = new Command(
         "Positive limit on ranked rows. Applies to summary, commands and operations; the timeline is never truncated."
     );
 
-    Option<bool> detailed = new Option<bool>("--detailed") {
+    Option<bool> detailed = new Option<bool>("--detailed")
+    {
         Description = "Summary only: add the timeline, repeated identities, anomalies and gaps."
     };
 
-    Option<string> format = new Option<string>("--format") {
+    Option<string> format = new Option<string>("--format")
+    {
         DefaultValueFactory = _ => "text",
         Description = "text, markdown, json or csv."
     };
@@ -456,20 +466,23 @@ Command sqlCommand = new Command(
 );
 
 {
-    Argument<string?> query = new Argument<string?>("sql") {
+    Argument<string?> query = new Argument<string?>("sql")
+    {
         Arity = ArgumentArity.ZeroOrOne,
         Description = "SQL text to execute (quote it). One or more statements."
     };
 
     var file = Optional("--file", "SQL file to execute, resolved from the working directory.");
 
-    Option<bool> schema = new Option<bool>("--schema") {
+    Option<bool> schema = new Option<bool>("--schema")
+    {
         Description = "List the analytical tables and columns with their meaning and types. Works on an empty store."
     };
 
     var repo = Repo();
 
-    Option<string> format = new Option<string>("--format") {
+    Option<string> format = new Option<string>("--format")
+    {
         DefaultValueFactory = _ => "text",
         Description = "text, markdown, json or csv."
     };
@@ -510,7 +523,8 @@ Command exportCommand = new Command(
     var session = Session();
     var repo = Repo();
 
-    Option<string> format = new Option<string>("--format") {
+    Option<string> format = new Option<string>("--format")
+    {
         DefaultValueFactory = _ => "json",
         Description = "json or jsonl."
     };
@@ -582,7 +596,8 @@ foreach (string source in new[] { "claude", "codex" })
     );
 
     // Test seam only: registered hooks never pass it, so the installed default operator settings file is used.
-    Option<string?> settings = new Option<string?>("--settings") {
+    Option<string?> settings = new Option<string?>("--settings")
+    {
         Description = "Absolute operator settings file (disposable test seam).",
         Hidden = true
     };
