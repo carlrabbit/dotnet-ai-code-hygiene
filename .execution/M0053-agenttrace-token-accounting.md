@@ -3,7 +3,7 @@
 > Planner-seeded operational completeness inventory. The ready milestone is authoritative.
 
 **Milestone:** `docs/milestones/M0053-agenttrace-token-accounting.md`
-**Updated:** 2026-12-14 (implementation; final affected validation still pending)
+**Updated:** 2026-12-14 (complete; final affected validation passed)
 
 ## Planned obligations
 
@@ -16,7 +16,7 @@
 | AC-05 | Durable replay-safe usage capture and reconciliation in JSONL and SQLite, preserving existing stored events and privacy. | complete | Focused tests cover JSONL and SQLite, retry/concurrent callbacks, partial tail and export redaction. Cursor advances once after event append per callback; identities keep the effective projection idempotent. |
 | AC-06 | Provider-specific token reports and queryable usage/capture quality through the existing common SQL analytical engine and selections. | complete | `claude_usage`, `codex_usage`, `token_captures`, `report tokens`, shared selections and SQL schema/help are implemented; raw revisions remain available. |
 | DOC-01 | Accurate CLI help, README, embedded AgentTrace skill, and directly affected architecture/engineering documentation. | complete | All four docs updated; candidate help/schema inspected and candidate `skill show` matches source with platform newline normalization. |
-| VAL-01 | Focused deterministic and real-boundary evidence, bounded live runtime checks, and incremental performance evidence as specified. | in progress | Focused checks: TokenUsageTests 7/7, NativeHookTests 14/14, AnalyticalReportTests 9/9, AnalyticalWindowAndParityTests 12/12. Claude 2.1.333 and Codex 0.174.0 harmless read/resume checks fed actual transcript suffixes to candidate CLI. 10,000-record checks: Claude 470,211 B/352 ms initial, 195 ms repeat, 1 suffix line/271 ms; Codex 490,212 B/342 ms initial, 214 ms repeat, 2 suffix lines/259 ms. Scoped Autoformat and final affected validation remain. |
+| VAL-01 | Focused deterministic and real-boundary evidence, bounded live runtime checks, and incremental performance evidence as specified. | complete | Focused checks: TokenUsageTests 7/7, NativeHookTests 14/14, AnalyticalReportTests 9/9, AnalyticalWindowAndParityTests 12/12. Scoped Autoformat normalize ran on 11 changed C# paths at clean checkpoint `5acae22`; final `eng/agenttrace/validate.ps1` passed 65/65 in 33.3 s. Claude 2.1.333 and Codex 0.174.0 harmless read/resume checks fed actual transcript suffixes to candidate CLI. Scale: Claude 470,211 B/352 ms initial, 195 ms no-growth, 1-line suffix/271 ms; Codex 490,212 B/342 ms initial, 214 ms no-growth, 2-line suffix/259 ms. |
 
 ## Implementation progress / resume context
 
@@ -24,7 +24,10 @@
 - Implemented provider readers and effective SQL/report projections. Scale review removed per-line cursor writes in favor of one atomic cursor advance per callback after observations are appended.
 - Added explicit partial handling for resumed baselines, late Claude subagent transcript attachment, and incomplete later Claude request revisions so known earlier metrics remain available.
 - Bounded live turns ran only in disposable adopted repositories. Runtime hook status describes the old installed registration and does not qualify candidate Stop execution. Persistent hook/trust settings remain unchanged.
-- Next: make a clean implementation checkpoint, run scoped `dotnet-autoformat normalize` on changed C# source/test files, inspect its diff, then run `eng/agenttrace/validate.ps1` exactly once as the final affected validation. Record that actual result, commit any ledger-only completion update and push the branch.
+- Clean implementation checkpoint `5acae22` was used for scoped Autoformat normalization in a clean disposable worktree; the ignored, pre-existing `.execution/validation/` remained untouched. Formatter changes were reviewed and transferred to the branch.
+- Final affected validation: `eng/agenttrace/validate.ps1` — 65/65 passed in 33.3 seconds after normalization. Focused results are recorded in VAL-01 above. Content-only embedded skill changes were verified with candidate `skill show` bytes after newline normalization; `eng/agentskills/validate.ps1` was not required because discovery/sync behavior did not change.
+- Final installed AgentTrace report for the active native Codex session showed 486 hook-observed events, 130 paired commands, 2 command starts without ends, and no unmatched ends or cross-actor overlaps. The session was still active; no manual or synthetic stop was added. The report is activity-trace evidence from the installed tool, not candidate token-accounting output.
+- Remaining delivery step: commit the final ledger/evidence update and push the existing `planning/M0053-agenttrace-token-accounting` branch to origin for PR #82. No merge, release, publish, deployment or persistent hook/trust change was made.
 
 ## Completion accounting
 

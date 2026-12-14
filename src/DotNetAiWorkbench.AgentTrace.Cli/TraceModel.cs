@@ -8,49 +8,175 @@ namespace DotNetAiWorkbench.AgentTrace;
 internal sealed record TraceEvent
 {
     public int SchemaVersion { get; init; } = 1;
-    public required string Session { get; init; }
-    public string? Actor { get; init; }
-    public required string Type { get; init; }
-    public required DateTimeOffset TimestampUtc { get; init; }
-    public string? CommandText { get; init; }
-    public string? CommandFingerprint { get; init; }
-    public bool Sensitive { get; init; }
-    public string? Label { get; init; }
-    public string? Kind { get; init; }
-    public string? Name { get; init; }
-    public int? ExitCode { get; init; }
-    public string? Status { get; init; }
-    public string? Note { get; init; }
+
+    public required string Session
+    {
+        get; init;
+    }
+
+    public string? Actor
+    {
+        get; init;
+    }
+
+    public required string Type
+    {
+        get; init;
+    }
+
+    public required DateTimeOffset TimestampUtc
+    {
+        get; init;
+    }
+
+    public string? CommandText
+    {
+        get; init;
+    }
+
+    public string? CommandFingerprint
+    {
+        get; init;
+    }
+
+    public bool Sensitive
+    {
+        get; init;
+    }
+
+    public string? Label
+    {
+        get; init;
+    }
+
+    public string? Kind
+    {
+        get; init;
+    }
+
+    public string? Name
+    {
+        get; init;
+    }
+
+    public int? ExitCode
+    {
+        get; init;
+    }
+
+    public string? Status
+    {
+        get; init;
+    }
+
+    public string? Note
+    {
+        get; init;
+    }
 
     /// <summary>Absent for manual recording (historical and current). "claude" or "codex" marks a native hook observation.</summary>
-    public string? Source { get; init; }
+    public string? Source
+    {
+        get; init;
+    }
 
     /// <summary>Opaque native correlation key for hook observations; null when the native payload carried no usable ID.</summary>
-    public string? InvocationId { get; init; }
+    public string? InvocationId
+    {
+        get; init;
+    }
 
     // Provider-native usage facts. Values are intentionally provider-shaped JSON containing only allowlisted numbers/labels.
-    public string? UsageIdentity { get; init; }
-    public long? UsageRevision { get; init; }
-    public string? ProviderVersion { get; init; }
-    public string? AgentTraceVersion { get; init; }
-    public string? CaptureStatus { get; init; }
-    public string? CaptureReason { get; init; }
-    public string? UsageModel { get; init; }
-    public string? UsageJson { get; init; }
-    public DateTimeOffset? UsageTimestampUtc { get; init; }
+    public string? UsageIdentity
+    {
+        get; init;
+    }
+
+    public long? UsageRevision
+    {
+        get; init;
+    }
+
+    public string? ProviderVersion
+    {
+        get; init;
+    }
+
+    public string? AgentTraceVersion
+    {
+        get; init;
+    }
+
+    public string? CaptureStatus
+    {
+        get; init;
+    }
+
+    public string? CaptureReason
+    {
+        get; init;
+    }
+
+    public string? UsageModel
+    {
+        get; init;
+    }
+
+    public string? UsageJson
+    {
+        get; init;
+    }
+
+    public DateTimeOffset? UsageTimestampUtc
+    {
+        get; init;
+    }
 }
 
 internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
+
 internal sealed record StorageConfig(string Provider, string Path);
+
 internal sealed record StoredEvent(long Sequence, TraceEvent Event);
+
 internal sealed record TraceGroup(string Session, IReadOnlyList<StoredEvent> Events);
-internal sealed record TraceSessionSummary(string Session, IReadOnlyList<string> Actors, int EventCount, DateTimeOffset FirstEventUtc, DateTimeOffset LastEventUtc);
-internal sealed record MatchedSpan(int StartIndex, int EndIndex, bool Ambiguous, double? DurationMilliseconds, bool ClockInvalid);
-internal sealed record EventProjection(IReadOnlyList<StoredEvent> Events, IReadOnlyList<MatchedSpan> Commands, IReadOnlyList<int> UnmatchedCommandStarts, IReadOnlyList<int> UnmatchedCommandEnds, IReadOnlyList<MatchedSpan> Operations, IReadOnlyList<int> UnmatchedOperationStarts, IReadOnlyList<int> UnmatchedOperationEnds, IReadOnlyList<MatchedSpan> Pauses, IReadOnlyList<int> UnmatchedPauses, IReadOnlyList<int> UnmatchedResumes);
+
+internal sealed record TraceSessionSummary(
+    string Session,
+    IReadOnlyList<string> Actors,
+    int EventCount,
+    DateTimeOffset FirstEventUtc,
+    DateTimeOffset LastEventUtc
+);
+
+internal sealed record MatchedSpan(
+    int StartIndex,
+    int EndIndex,
+    bool Ambiguous,
+    double? DurationMilliseconds,
+    bool ClockInvalid
+);
+
+internal sealed record EventProjection(
+    IReadOnlyList<StoredEvent> Events,
+    IReadOnlyList<MatchedSpan> Commands,
+    IReadOnlyList<int> UnmatchedCommandStarts,
+    IReadOnlyList<int> UnmatchedCommandEnds,
+    IReadOnlyList<MatchedSpan> Operations,
+    IReadOnlyList<int> UnmatchedOperationStarts,
+    IReadOnlyList<int> UnmatchedOperationEnds,
+    IReadOnlyList<MatchedSpan> Pauses,
+    IReadOnlyList<int> UnmatchedPauses,
+    IReadOnlyList<int> UnmatchedResumes
+);
 
 internal static class TraceJson
 {
-    public static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    public static readonly JsonSerializerOptions Options = new() {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 }
 
 internal static class CommandFingerprint
@@ -66,7 +192,14 @@ internal static class HookOrigin
 }
 
 /// <summary>Pairing identity. Manual events, hook invocations and compaction scopes never share a scope value.</summary>
-internal readonly record struct MatchKey(string Scope, string A, string B, string C, string D, string E);
+internal readonly record struct MatchKey(
+    string Scope,
+    string A,
+    string B,
+    string C,
+    string D,
+    string E
+);
 
 internal static class EventProjectionBuilder
 {
@@ -75,6 +208,7 @@ internal static class EventProjectionBuilder
         StoredEvent[] events = source.Where(item => item.Event.Session == session).OrderBy(item => item.Sequence).ToArray();
         List<MatchedSpan> commands = [];
         List<int> unmatchedCommandStarts = [], unmatchedCommandEnds = [];
+
         Match(
             events,
             e => e.Type == "command-start",
@@ -82,10 +216,12 @@ internal static class EventProjectionBuilder
             CommandKey,
             commands,
             unmatchedCommandStarts,
-            unmatchedCommandEnds);
+            unmatchedCommandEnds
+        );
 
         List<MatchedSpan> operations = [];
         List<int> unmatchedOperationStarts = [], unmatchedOperationEnds = [];
+
         Match(
             events,
             e => e.Type == "operation-start",
@@ -93,10 +229,12 @@ internal static class EventProjectionBuilder
             OperationKey,
             operations,
             unmatchedOperationStarts,
-            unmatchedOperationEnds);
+            unmatchedOperationEnds
+        );
 
         List<MatchedSpan> pauses = [];
         List<int> unmatchedPauses = [], unmatchedResumes = [];
+
         Match(
             events,
             e => e.Type == "pause",
@@ -104,16 +242,29 @@ internal static class EventProjectionBuilder
             e => new MatchKey("pause", e.Actor ?? "", "", "", "", ""),
             pauses,
             unmatchedPauses,
-            unmatchedResumes);
+            unmatchedResumes
+        );
 
-        return new EventProjection(events, commands, unmatchedCommandStarts, unmatchedCommandEnds, operations, unmatchedOperationStarts, unmatchedOperationEnds, pauses, unmatchedPauses, unmatchedResumes);
+        return new EventProjection(
+            events,
+            commands,
+            unmatchedCommandStarts,
+            unmatchedCommandEnds,
+            operations,
+            unmatchedOperationStarts,
+            unmatchedOperationEnds,
+            pauses,
+            unmatchedPauses,
+            unmatchedResumes
+        );
     }
 
     // Manual: fingerprint + actor + label (unchanged). Hook: exact native invocation within the logical session. Missing ID: never matches.
     private static MatchKey CommandKey(TraceEvent item)
-        => HookOrigin.IsHook(item)
-            ? HookKey(item)
-            : new MatchKey("manual", item.CommandFingerprint ?? "", item.Actor ?? "", item.Label ?? "", "", "");
+        =>
+            HookOrigin.IsHook(item)
+                ? HookKey(item)
+                : new MatchKey("manual", item.CommandFingerprint ?? "", item.Actor ?? "", item.Label ?? "", "", "");
 
     // Manual: kind + name + actor + label (unchanged). Hook tool operations: exact invocation. Compaction has no native tool ID,
     // so it pairs FIFO by actor, kind and name inside the native-session scope carried in InvocationId.
@@ -126,13 +277,27 @@ internal static class EventProjectionBuilder
 
         if (item.Kind == "compaction")
         {
-            return new MatchKey("fifo", item.Source!, item.InvocationId ?? Unpaired(), item.Kind, item.Name ?? "", item.Actor ?? "");
+            return new MatchKey(
+                "fifo",
+                item.Source!,
+                item.InvocationId ?? Unpaired(),
+                item.Kind,
+                item.Name ?? "",
+                item.Actor ?? ""
+            );
         }
 
         return HookKey(item);
     }
 
-    private static MatchKey HookKey(TraceEvent item) => new("hook", item.Source!, item.InvocationId ?? Unpaired(), "", "", "");
+    private static MatchKey HookKey(TraceEvent item) => new(
+        "hook",
+        item.Source!,
+        item.InvocationId ?? Unpaired(),
+        "",
+        "",
+        ""
+    );
 
     private static string Unpaired() => "unpaired:" + Guid.NewGuid().ToString("N");
 
@@ -143,20 +308,27 @@ internal static class EventProjectionBuilder
         Func<TraceEvent, MatchKey> key,
         List<MatchedSpan> matches,
         List<int> unmatchedStarts,
-        List<int> unmatchedEnds)
+        List<int> unmatchedEnds
+    )
     {
-        var queues = new Dictionary<MatchKey, Queue<int>>();
-        var ambiguousStarts = new HashSet<int>();
-        var pairedStarts = new HashSet<int>();
-        var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(item => item.Sequence, item => item.index);
+        Dictionary<MatchKey, Queue<int>> queues = new();
+        HashSet<int> ambiguousStarts = new();
+        HashSet<int> pairedStarts = new();
+
+        var indexBySequence = events.Select((item, index) => (item.Sequence, index)).ToDictionary(
+            item => item.Sequence,
+            item => item.index
+        );
 
         foreach (StoredEvent item in events)
         {
             TraceEvent current = item.Event;
             int currentIndex = indexBySequence[item.Sequence];
+
             if (isStart(current))
             {
                 MatchKey startKey = key(current);
+
                 if (!queues.TryGetValue(startKey, out Queue<int>? queue))
                 {
                     queue = new Queue<int>();
@@ -183,6 +355,7 @@ internal static class EventProjectionBuilder
             }
 
             MatchKey endIdentity = key(current);
+
             if (!queues.TryGetValue(endIdentity, out Queue<int>? pending) || pending.Count == 0)
             {
                 unmatchedEnds.Add(currentIndex);
@@ -194,7 +367,11 @@ internal static class EventProjectionBuilder
             double duration = (current.TimestampUtc - startEvent.TimestampUtc).TotalMilliseconds;
             bool invalidClock = duration < 0;
             bool ambiguous = ambiguousStarts.Contains(startIndex);
-            matches.Add(new MatchedSpan(startIndex, currentIndex, ambiguous, invalidClock ? null : duration, invalidClock));
+
+            matches.Add(
+                new MatchedSpan(startIndex, currentIndex, ambiguous, invalidClock ? null : duration, invalidClock)
+            );
+
             pairedStarts.Add(startIndex);
         }
 
