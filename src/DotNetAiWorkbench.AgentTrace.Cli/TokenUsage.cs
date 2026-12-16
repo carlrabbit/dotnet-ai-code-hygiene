@@ -300,7 +300,9 @@ internal static class TokenUsageCollector
 
                         bool unreadObservedUsage = observedEnd > next.Offset;
 
-                        if (unreadObservedUsage || partialTail || skipIncomplete)
+                        if (unreadObservedUsage
+                            || partialTail
+                            || skipIncomplete)
                         {
                             RecordCapture(
                                 source,
@@ -314,7 +316,10 @@ internal static class TokenUsageCollector
                                 backlogIdentity
                             );
 
-                            next = next with { BacklogPending = true };
+                            next = next with
+                            {
+                                BacklogPending = true
+                            };
                         }
                         else if (next.BacklogPending)
                         {
@@ -330,12 +335,24 @@ internal static class TokenUsageCollector
                                 backlogIdentity
                             );
 
-                            next = next with { BacklogPending = false };
+                            next = next with
+                            {
+                                BacklogPending = false
+                            };
                         }
 
                         if (next.BaselineReason is string baselineReason)
                         {
-                            RecordCapture(source, session, actor, "partial", baselineReason, service, next.Line, providerVersion);
+                            RecordCapture(
+                                source,
+                                session,
+                                actor,
+                                "partial",
+                                baselineReason,
+                                service,
+                                next.Line,
+                                providerVersion
+                            );
                         }
 
                         next = next with
@@ -422,6 +439,7 @@ internal static class TokenUsageCollector
                             continuation.SkipIncomplete,
                             continuation.SkipIncomplete
                         );
+
                         return;
                     }
 
@@ -449,7 +467,13 @@ internal static class TokenUsageCollector
                         };
 
                         RecordCapture(
-                            source, session, actor, "partial", "baseline-straddling-record-pending", service, cursor.Line,
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "baseline-straddling-record-pending",
+                            service,
+                            cursor.Line,
                             captureIdentity: identity
                         );
 
@@ -460,6 +484,7 @@ internal static class TokenUsageCollector
                             existing.PartialTail,
                             existing.SkipIncomplete
                         );
+
                         return;
                     }
 
@@ -485,6 +510,7 @@ internal static class TokenUsageCollector
                             "baseline-record-pending",
                             identity
                         );
+
                         return;
                     }
 
@@ -504,6 +530,7 @@ internal static class TokenUsageCollector
                         existing.PartialTail,
                         existing.SkipIncomplete
                     );
+
                     return;
                 }
 

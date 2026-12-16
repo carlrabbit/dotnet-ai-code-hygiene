@@ -983,7 +983,11 @@ internal sealed class AnalyticalDatabase : IDisposable
                     CommandDisplay.Utc(first.TimestampUtc),
                     first.ProviderVersion,
                     first.AgentTraceVersion,
-                    conflict ? "partial" : complete.Length > 0 ? "complete" : "partial",
+                    conflict
+                        ? "partial"
+                        : complete.Length > 0
+                            ? "complete"
+                            : "partial",
                     conflict ? "conflicting-response-revisions" : null
                 ]
             );
@@ -1013,7 +1017,10 @@ internal sealed class AnalyticalDatabase : IDisposable
 
             if (originId is null && observedStreams > 1)
             {
-                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "ambiguous-native-origin"]);
+                effectiveDecisions.Add(
+                    ["claude", group.Key, null, null, null, null, null, null, "partial", "ambiguous-native-origin"]
+                );
+
                 continue;
             }
 
@@ -1039,7 +1046,10 @@ internal sealed class AnalyticalDatabase : IDisposable
             if (!ownerCandidates.Any())
             {
                 // Native origin was present but cannot be mapped to an AgentTrace session.
-                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "native-origin-unmapped"]);
+                effectiveDecisions.Add(
+                    ["claude", group.Key, null, null, null, null, null, null, "partial", "native-origin-unmapped"]
+                );
+
                 continue;
             }
 
@@ -1071,7 +1081,21 @@ internal sealed class AnalyticalDatabase : IDisposable
 
             if (ordered.Any(x => x.Item.Event.CaptureReason == "subagent-prefix-lineage-unknown"))
             {
-                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "subagent-prefix-lineage-unknown"]);
+                effectiveDecisions.Add(
+                    [
+                        "claude",
+                        group.Key,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "partial",
+                        "subagent-prefix-lineage-unknown"
+                    ]
+                );
+
                 continue;
             }
 

@@ -330,6 +330,7 @@ public sealed class TokenUsageTests
         {
             string ownerSession = "claude:session-a";
             string copySession = "claude:session-z";
+
             TraceEvent Owner() => new()
             {
                 Session = ownerSession,
@@ -362,9 +363,17 @@ public sealed class TokenUsageTests
             };
 
             TraceEvent[] observations = ownerFirst ? [Owner(), Copy()] : [Copy(), Owner()];
-            TraceSnapshot snapshot = TraceSnapshot.Build(observations.Select((e, i) => new StoredEvent(i + 1, e)).ToArray());
+
+            TraceSnapshot snapshot = TraceSnapshot.Build(
+                observations.Select((e, i) => new StoredEvent(i + 1, e)).ToArray()
+            );
+
             using AnalyticalDatabase db = new(snapshot);
-            var usage = db.Query("effective", "SELECT session,actor,provider_version,source_time_utc,captured_utc,output_tokens FROM claude_usage").Rows.Single();
+
+            var usage = db.Query(
+                "effective",
+                "SELECT session,actor,provider_version,source_time_utc,captured_utc,output_tokens FROM claude_usage"
+            ).Rows.Single();
 
             await Assert.That(usage[0]).IsEqualTo(ownerSession);
             await Assert.That(usage[1]).IsEqualTo(ownerSession);
@@ -379,7 +388,13 @@ public sealed class TokenUsageTests
                 SessionKey = ownerSession,
                 ScopeDescription = "owner"
             };
-            ReportSelection copyScope = ownerScope with { SessionKey = copySession, ScopeDescription = "copy" };
+
+            ReportSelection copyScope = ownerScope with
+            {
+                SessionKey = copySession,
+                ScopeDescription = "copy"
+            };
+
             ReportDocument ownerReport = TraceReports.Build("tokens", snapshot, ownerScope, "jsonl");
             ReportDocument copyReport = TraceReports.Build("tokens", snapshot, copyScope, "jsonl");
             ReportTable ownerQuality = ownerReport.Tables.Single(x => x.Name == "capture_quality");
@@ -404,26 +419,55 @@ public sealed class TokenUsageTests
                     Lower = DateTimeOffset.Parse(lower),
                     Upper = DateTimeOffset.Parse(upper)
                 };
+
                 ReportDocument report = TraceReports.Build("tokens", snapshot, window, "jsonl");
 
                 await Assert.That(report.Tables.Single(x => x.Name == "claude_usage").Rows.Count).IsEqualTo(expected);
-                await Assert.That(report.Tables.Single(x => x.Name == "capture_quality").Rows.Sum(row => (long)row[countIndex]!))
-                    .IsEqualTo((long)expected);
+
+                await Assert.That(
+                    report.Tables.Single(x => x.Name == "capture_quality").Rows.Sum(row => (long)row[countIndex]!)
+                )
+                    .IsEqualTo(
+                        (long)expected
+                    );
             }
 
-            ReportSelection actorFilter = ownerScope with { Actor = copySession };
+            ReportSelection actorFilter = ownerScope with
+            {
+                Actor = copySession
+            };
 
-            await Assert.That(TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(x => x.Name == "claude_usage").Rows.Count)
-                .IsEqualTo(0);
-            await Assert.That(TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(x => x.Name == "capture_quality").Rows.Sum(row => (long)row[countIndex]!))
-                .IsEqualTo(0L);
+            await Assert.That(
+                TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(
+                    x => x.Name == "claude_usage"
+                ).Rows.Count
+            )
+                .IsEqualTo(
+                    0
+                );
+
+            await Assert.That(
+                TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(
+                    x => x.Name == "capture_quality"
+                ).Rows.Sum(
+                    row => (long)row[countIndex]!
+                )
+            )
+                .IsEqualTo(
+                    0L
+                );
         }
     }
 
     [Test]
     public async Task ClaudeOwnershipExclusionsRemainUnattributedPartialQuality()
     {
-        TraceEvent Usage(string session, string actor, string identity, string? origin) => new()
+        TraceEvent Usage(
+            string session,
+            string actor,
+            string identity,
+            string? origin
+        ) => new()
         {
             Session = session,
             Actor = actor,
@@ -441,8 +485,12 @@ public sealed class TokenUsageTests
         {
             TraceSnapshot snapshot = TraceSnapshot.Build(events.Select((e, i) => new StoredEvent(i + 1, e)).ToArray());
             using AnalyticalDatabase db = new(snapshot);
+
             ReportTable allQuality = TraceReports.Build("tokens", snapshot, ReportSelection.Unfiltered, "jsonl")
-                .Tables.Single(x => x.Name == "capture_quality");
+                .Tables.Single(
+                    x => x.Name == "capture_quality"
+                );
+
             int count = allQuality.Columns.ToList().IndexOf("capture_records");
             int status = allQuality.Columns.ToList().IndexOf("capture_status");
 
@@ -450,7 +498,10 @@ public sealed class TokenUsageTests
             await Assert.That(allQuality.Rows.Count).IsEqualTo(1);
             await Assert.That(allQuality.Rows.Single()[status]).IsEqualTo("partial");
             await Assert.That(allQuality.Rows.Single()[count]).IsEqualTo(1L);
-            await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM token_captures").Rows.Single()[0]).IsEqualTo((long)events.Length);
+
+            await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM token_captures").Rows.Single()[0]).IsEqualTo(
+                (long)events.Length
+            );
 
             var attributed = TraceReports.Build(
                 "tokens",
@@ -462,12 +513,15 @@ public sealed class TokenUsageTests
                     ScopeDescription = "observing session"
                 },
                 "jsonl"
-            ).Tables.Single(x => x.Name == "capture_quality");
+            ).Tables.Single(
+                x => x.Name == "capture_quality"
+            );
 
             await Assert.That(attributed.Rows.Sum(row => (long)row[count]!)).IsEqualTo(0L);
         }
 
         await AssertExcluded(Usage("claude:observer", "claude:observer", "claude:unmapped", "not-attached"));
+
         await AssertExcluded(
             Usage("claude:shared", "claude:shared:agent-a", "claude:multi-actor", null),
             Usage("claude:shared", "claude:shared:agent-b", "claude:multi-actor", null)
@@ -1303,10 +1357,18 @@ public sealed class TokenUsageTests
 
         using (AnalyticalDatabase pendingDb = new(TraceSnapshot.Build(TraceRepository.Open(repo).Store.ReadAll())))
         {
-            await Assert.That(pendingDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(0L);
+            await Assert.That(pendingDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+                0L
+            );
+
             await Assert.That(
-                pendingDb.Query("probe", "SELECT COUNT(DISTINCT capture_identity) FROM token_captures WHERE capture_reason='usage-backlog-pending' AND capture_status='partial'").Rows.Single()[0]
-            ).IsEqualTo(1L);
+                pendingDb.Query(
+                    "probe",
+                    "SELECT COUNT(DISTINCT capture_identity) FROM token_captures WHERE capture_reason='usage-backlog-pending' AND capture_status='partial'"
+                ).Rows.Single()[0]
+            ).IsEqualTo(
+                1L
+            );
         }
 
         for (int i = 0; i < 4; i++)
@@ -1325,8 +1387,13 @@ public sealed class TokenUsageTests
         );
 
         var backlog = TraceSnapshot.Build(store.ReadAll()).Sessions.SelectMany(session => session.Events)
-            .Select(item => item.Event)
-            .Where(e => e.Type == "token-capture" && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true)
+            .Select(
+                item => item.Event
+            )
+            .Where(
+                e => e.Type == "token-capture"
+                    && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true
+            )
             .ToArray();
 
         await Assert.That(backlog.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
@@ -1401,6 +1468,7 @@ public sealed class TokenUsageTests
             transcript,
             inherited[^5..] + "\n" + CodexResponse("new-after-straddle", 9, 0, 2, 0, 11, 0) + "\n"
         );
+
         stop["hook_event_name"] = "SessionEnd";
 
         int callbackAllowance = (oversizedContinuationBytes / continuationReadBudget) + 2;
@@ -1409,13 +1477,18 @@ public sealed class TokenUsageTests
         for (int i = 0; i < callbackAllowance && !delimiterConsumed; i++)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+
             var intermediate = TraceRepository.Open(repo).Store;
 
-            delimiterConsumed = TraceSnapshot.Build(intermediate.ReadAll()).Sessions.SelectMany(session => session.Events)
-                .Any(item => item.Event.Source == "codex"
-                    && item.Event.Type == "token-capture"
-                    && item.Event.CaptureIdentity?.StartsWith("baseline:", StringComparison.Ordinal) == true
-                    && item.Event.CaptureStatus == "complete");
+            delimiterConsumed = TraceSnapshot.Build(intermediate.ReadAll()).Sessions.SelectMany(
+                session => session.Events
+            )
+                .Any(
+                    item => item.Event.Source == "codex"
+                        && item.Event.Type == "token-capture"
+                        && item.Event.CaptureIdentity?.StartsWith("baseline:", StringComparison.Ordinal) == true
+                        && item.Event.CaptureStatus == "complete"
+                );
         }
 
         await Assert.That(delimiterConsumed).IsTrue();
@@ -1423,6 +1496,7 @@ public sealed class TokenUsageTests
         var afterDelimiterStore = TraceRepository.Open(repo).Store;
         TraceSnapshot afterDelimiter = TraceSnapshot.Build(afterDelimiterStore.ReadAll());
         using AnalyticalDatabase afterDelimiterDb = new(afterDelimiter);
+
         long immediatelyCaptured = Convert.ToInt64(
             afterDelimiterDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]
         );
@@ -1431,9 +1505,15 @@ public sealed class TokenUsageTests
 
         if (immediatelyCaptured == 0)
         {
-            var coverage = TraceSnapshot.Build(afterDelimiterStore.ReadAll()).Sessions.SelectMany(session => session.Events)
-                .Select(item => item.Event)
-                .Where(e => e.Type == "token-capture" && e.CaptureReason == "usage-backlog-pending")
+            var coverage = TraceSnapshot.Build(afterDelimiterStore.ReadAll()).Sessions.SelectMany(
+                session => session.Events
+            )
+                .Select(
+                    item => item.Event
+                )
+                .Where(
+                    e => e.Type == "token-capture" && e.CaptureReason == "usage-backlog-pending"
+                )
                 .ToArray();
 
             await Assert.That(coverage.Length > 0).IsTrue();
@@ -1441,9 +1521,11 @@ public sealed class TokenUsageTests
             await Assert.That(coverage.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
         }
 
-        await Assert.That(Convert.ToInt64(
-            afterDelimiterDb.Query("probe", "SELECT COUNT(*) FROM token_captures WHERE provider_version='0.174.0'").Rows.Single()[0]
-        ) > 0L).IsTrue();
+        await Assert.That(
+            Convert.ToInt64(
+                afterDelimiterDb.Query("probe", "SELECT COUNT(*) FROM token_captures WHERE provider_version='0.174.0'").Rows.Single()[0]
+            ) > 0L
+        ).IsTrue();
 
         if (immediatelyCaptured == 0)
         {
@@ -1460,11 +1542,19 @@ public sealed class TokenUsageTests
         );
 
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(9L);
-        await Assert.That(db.Query("probe", "SELECT provider_version FROM codex_usage").Rows.Single()[0]).IsEqualTo("0.174.0");
+
+        await Assert.That(db.Query("probe", "SELECT provider_version FROM codex_usage").Rows.Single()[0]).IsEqualTo(
+            "0.174.0"
+        );
 
         var resolvedCoverage = TraceSnapshot.Build(store.ReadAll()).Sessions.SelectMany(session => session.Events)
-            .Select(item => item.Event)
-            .Where(e => e.Type == "token-capture" && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true)
+            .Select(
+                item => item.Event
+            )
+            .Where(
+                e => e.Type == "token-capture"
+                    && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true
+            )
             .ToArray();
 
         await Assert.That(resolvedCoverage.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
