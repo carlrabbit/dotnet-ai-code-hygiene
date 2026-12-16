@@ -258,21 +258,127 @@ internal static class TokenUsageCollector
                     long exclusionEnd = cursor.BaselineExclusionEndOffset.Value;
                     long? frozenEnd = cursor.BaselineEndOffset;
 
-                    if (frozenEnd > 0
-                        && !HasNewlineAt(input, frozenEnd.Value - 1)
-                        && FindNextLineEnd(input, frozenEnd.Value) is long completedBoundary)
+                    if (cursor.SkippingOversizedLine)
                     {
-                        exclusionEnd = Math.Max(exclusionEnd, completedBoundary);
+                        input.Position = cursor.Offset;
+                        string identity = "baseline:" + Hash(full + "\n" + cursor.OversizedLineStartOffset);
+                        bool belongsToFrozenBaseline = frozenEnd is long frozenBoundary
+                            && cursor.OversizedLineStartOffset < frozenBoundary;
+                        var continuation = ReadLines(
+                            input,
+                            cursor.Offset,
+                            skipLine: true,
+                            skipStartOffset: cursor.OversizedLineStartOffset,
+                            stopAfterSkippedLine: true
+                        );
+
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "baseline-record-pending",
+                            service,
+                            cursor.Line,
+                            captureIdentity: identity
+                        );
+
+                        if (!continuation.SkipIncomplete)
+                        {
+                            RecordCapture(
+                                source,
+                                session,
+                                actor,
+                                "complete",
+                                null,
+                                service,
+                                cursor.Line,
+                                captureIdentity: identity
+                            );
+                        }
 
                         cursor = cursor with
                         {
-                            BaselineExclusionEndOffset = exclusionEnd
+                            Offset = continuation.CompleteOffset,
+                            SkippingOversizedLine = continuation.SkipIncomplete,
+                            OversizedLineStartOffset = continuation.SkipIncomplete ? cursor.OversizedLineStartOffset : null,
+                            BaselineExclusionEndOffset = !continuation.SkipIncomplete
+                                    && belongsToFrozenBaseline
+                                    && continuation.CompleteOffset > frozenEnd
+                                ? continuation.CompleteOffset
+                                : exclusionEnd,
+                            Initialized = !continuation.SkipIncomplete
+                                && continuation.CompleteOffset >= (belongsToFrozenBaseline && continuation.CompleteOffset > frozenEnd
+                                    ? continuation.CompleteOffset
+                                    : exclusionEnd)
                         };
+
+                        Save(statePath, cursor);
+                        return;
                     }
 
                     input.Position = cursor.Offset;
 
                     var existing = ReadLines(input, cursor.Offset, exclusionEnd);
+
+                    bool frozenBoundaryIsStraddled = frozenEnd is > 0 && !HasNewlineAt(input, frozenEnd.Value - 1);
+
+                    if (frozenBoundaryIsStraddled
+                        && !existing.BacklogRemains
+                        && (existing.PartialTail || existing.SkipIncomplete))
+                    {
+                        string identity = "baseline:" + Hash(full + "\n" + existing.CompleteOffset);
+
+                        cursor = cursor with
+                        {
+                            Offset = frozenEnd!.Value,
+                            Line = cursor.Line + existing.Line,
+                            SkippingOversizedLine = true,
+                            OversizedLineStartOffset = existing.SkipIncomplete ? existing.SkipStartOffset : existing.CompleteOffset,
+                            BaselineExclusionEndOffset = exclusionEnd
+                        };
+
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "baseline-straddling-record-pending",
+                            service,
+                            cursor.Line,
+                            captureIdentity: identity
+                        );
+
+                        Save(statePath, cursor);
+                        return;
+                    }
+
+                    if (existing.SkipIncomplete)
+                    {
+                        string identity = "baseline:" + Hash(full + "\n" + existing.SkipStartOffset);
+                        RecordCapture(
+                            source,
+                            session,
+                            actor,
+                            "partial",
+                            "baseline-record-pending",
+                            service,
+                            cursor.Line + existing.Line,
+                            captureIdentity: identity
+                        );
+
+                        cursor = cursor with
+                        {
+                            Offset = existing.CompleteOffset,
+                            Line = cursor.Line + existing.Line,
+                            SkippingOversizedLine = true,
+                            OversizedLineStartOffset = existing.SkipStartOffset,
+                            Initialized = false
+                        };
+
+                        Save(statePath, cursor);
+                        return;
+                    }
 
                     string? providerVersion = cursor.ProviderVersion;
 
@@ -992,7 +1098,8 @@ internal static class TokenUsageCollector
             long start,
             long? endBoundary = null,
             bool skipLine = false,
-            long? skipStartOffset = null
+            long? skipStartOffset = null,
+            bool stopAfterSkippedLine = false
         )
     {
         List<(string, long)> result = new();
@@ -1020,6 +1127,12 @@ internal static class TokenUsageCollector
                     skipLine = false;
                     ms.SetLength(0);
                     skipStart = position;
+
+                    if (stopAfterSkippedLine)
+                    {
+                        break;
+                    }
+
                     continue;
                 }
 
@@ -1068,21 +1181,6 @@ internal static class TokenUsageCollector
 
         return (result, complete, line, ms.Length != 0 || more, skipLine || (skipStart > start), skipLine,
             skipStart, more, readLimit);
-    }
-
-    private static long? FindNextLineEnd(Stream stream, long start)
-    {
-        stream.Position = start;
-
-        for (long offset = start; offset - start < 262_144 && offset < stream.Length; offset++)
-        {
-            if (stream.ReadByte() == '\n')
-            {
-                return offset + 1;
-            }
-        }
-
-        return null;
     }
 
     private static bool HasNewlineAt(Stream stream, long offset)
