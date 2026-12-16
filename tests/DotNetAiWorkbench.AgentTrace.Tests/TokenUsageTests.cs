@@ -1259,6 +1259,7 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-oversized-baseline");
         string transcript = Path.Combine(fx.Root, "oversized-history.jsonl");
+
         File.WriteAllText(transcript, new string('h', 300_000) + "\n");
 
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
@@ -1272,6 +1273,7 @@ public sealed class TokenUsageTests
 
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
+
         for (int i = 0; i < 3; i++)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
@@ -1279,10 +1281,13 @@ public sealed class TokenUsageTests
 
         var store = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase db = new(TraceSnapshot.Build(store.ReadAll()));
+
         await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(1L);
+
         await Assert.That(db.Query("probe", "SELECT native_response_id FROM codex_usage").Rows.Single()[0]).IsEqualTo(
             "new-after-historical-oversize"
         );
+
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(9L);
     }
 
