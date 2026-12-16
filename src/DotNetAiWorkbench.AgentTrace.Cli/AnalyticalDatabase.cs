@@ -536,6 +536,12 @@ internal sealed class AnalyticalDatabase : IDisposable
             create.ExecuteNonQuery();
         }
 
+        using (SqliteCommand createDecisions = _connection.CreateCommand())
+        {
+            createDecisions.CommandText = "CREATE TEMP TABLE effective_token_decisions (provider TEXT NOT NULL, usage_identity TEXT NOT NULL, session TEXT, actor TEXT, source_time_utc TEXT, capture_time_utc TEXT, provider_version TEXT, agenttrace_version TEXT, capture_status TEXT NOT NULL, capture_reason TEXT)";
+            createDecisions.ExecuteNonQuery();
+        }
+
         AnalyticalSelection.CreateTables(this);
         Populate(snapshot);
     }
@@ -702,6 +708,7 @@ internal sealed class AnalyticalDatabase : IDisposable
         List<object?[]> captures = new();
         List<object?[]> codexUsage = new();
         List<object?[]> codexContext = new();
+        List<object?[]> effectiveDecisions = new();
 
         Dictionary<string, List<(string Session, string Actor, TraceEvent Event)>> codexObservations = new(
             StringComparer.Ordinal
@@ -965,6 +972,21 @@ internal sealed class AnalyticalDatabase : IDisposable
                     conflict ? "conflicting-response-revisions" : null
                 ]
             );
+
+            effectiveDecisions.Add(
+                [
+                    "codex",
+                    group.Key,
+                    rows[0].Session,
+                    rows[0].Actor,
+                    first.UsageTimestampUtc is null ? null : CommandDisplay.Utc(first.UsageTimestampUtc.Value),
+                    CommandDisplay.Utc(first.TimestampUtc),
+                    first.ProviderVersion,
+                    first.AgentTraceVersion,
+                    conflict ? "partial" : complete.Length > 0 ? "complete" : "partial",
+                    conflict ? "conflicting-response-revisions" : null
+                ]
+            );
         }
 
         var claudeEvents = snapshot.Sessions.SelectMany(s => s.Events.Select(e => (s.Session, Item: e)))
@@ -991,6 +1013,7 @@ internal sealed class AnalyticalDatabase : IDisposable
 
             if (originId is null && observedStreams > 1)
             {
+                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "ambiguous-native-origin"]);
                 continue;
             }
 
@@ -1016,6 +1039,7 @@ internal sealed class AnalyticalDatabase : IDisposable
             if (!ownerCandidates.Any())
             {
                 // Native origin was present but cannot be mapped to an AgentTrace session.
+                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "native-origin-unmapped"]);
                 continue;
             }
 
@@ -1047,6 +1071,7 @@ internal sealed class AnalyticalDatabase : IDisposable
 
             if (ordered.Any(x => x.Item.Event.CaptureReason == "subagent-prefix-lineage-unknown"))
             {
+                effectiveDecisions.Add(["claude", group.Key, null, null, null, null, null, null, "partial", "subagent-prefix-lineage-unknown"]);
                 continue;
             }
 
@@ -1105,6 +1130,21 @@ internal sealed class AnalyticalDatabase : IDisposable
                     latest.CaptureReason
                 ]
             );
+
+            effectiveDecisions.Add(
+                [
+                    "claude",
+                    group.Key,
+                    ordered[0].Session,
+                    first.Actor,
+                    first.UsageTimestampUtc is null ? null : CommandDisplay.Utc(first.UsageTimestampUtc.Value),
+                    CommandDisplay.Utc(first.TimestampUtc),
+                    latest.ProviderVersion,
+                    latest.AgentTraceVersion,
+                    latest.CaptureStatus ?? "partial",
+                    latest.CaptureReason
+                ]
+            );
         }
 
         Insert("events", transaction, events);
@@ -1114,6 +1154,7 @@ internal sealed class AnalyticalDatabase : IDisposable
         Insert("codex_usage", transaction, codexUsage);
         Insert("codex_context", transaction, codexContext);
         Insert("token_captures", transaction, captures);
+        Insert("effective_token_decisions", transaction, effectiveDecisions);
 
         // Interval facts are the only C# computed here: every record is relevant and inside the unbounded window. SQL then derives
         // the counts and the schema tables from the base rows and these facts, so the full-store tables use the same engine.

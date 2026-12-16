@@ -257,6 +257,99 @@ internal static class TokenUsageCollector
 
                     long exclusionEnd = cursor.BaselineExclusionEndOffset.Value;
                     long? frozenEnd = cursor.BaselineEndOffset;
+                    string backlogIdentity = "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full);
+
+                    void FinalizeBaselineBatch(
+                        Cursor next,
+                        IEnumerable<(string Text, long EndOffset)> consumedLines,
+                        long observedEnd,
+                        bool partialTail,
+                        bool skipIncomplete,
+                        string? pendingReason = null,
+                        string? pendingIdentity = null
+                    )
+                    {
+                        string? providerVersion = next.ProviderVersion;
+
+                        foreach (var line in consumedLines)
+                        {
+                            JsonObject? record = Parse(line.Text);
+
+                            if (source == NativeHooks.Codex
+                                && String(record, "type") == "session_meta"
+                                && record?["payload"] is JsonObject meta)
+                            {
+                                providerVersion = String(meta, "cli_version") ?? providerVersion;
+                            }
+                        }
+
+                        if (pendingReason is not null)
+                        {
+                            RecordCapture(
+                                source,
+                                session,
+                                actor,
+                                "partial",
+                                pendingReason,
+                                service,
+                                next.Line,
+                                providerVersion,
+                                pendingIdentity
+                            );
+                        }
+
+                        bool unreadObservedUsage = observedEnd > next.Offset;
+
+                        if (unreadObservedUsage || partialTail || skipIncomplete)
+                        {
+                            RecordCapture(
+                                source,
+                                session,
+                                actor,
+                                "partial",
+                                "usage-backlog-pending",
+                                service,
+                                next.Line,
+                                providerVersion,
+                                backlogIdentity
+                            );
+
+                            next = next with { BacklogPending = true };
+                        }
+                        else if (next.BacklogPending)
+                        {
+                            RecordCapture(
+                                source,
+                                session,
+                                actor,
+                                "complete",
+                                null,
+                                service,
+                                next.Line,
+                                providerVersion,
+                                backlogIdentity
+                            );
+
+                            next = next with { BacklogPending = false };
+                        }
+
+                        if (next.BaselineReason is string baselineReason)
+                        {
+                            RecordCapture(source, session, actor, "partial", baselineReason, service, next.Line, providerVersion);
+                        }
+
+                        next = next with
+                        {
+                            Initialized = !partialTail
+                                && !skipIncomplete
+                                && next.Offset >= next.BaselineExclusionEndOffset,
+                            ProviderVersion = providerVersion,
+                            BaselineEndOffset = frozenEnd,
+                            BaselineExclusionEndOffset = next.BaselineExclusionEndOffset ?? exclusionEnd
+                        };
+
+                        Save(statePath, next);
+                    }
 
                     if (cursor.SkippingOversizedLine)
                     {
@@ -322,7 +415,13 @@ internal static class TokenUsageCollector
                                 && continuation.CompleteOffset >= completedExclusionEnd
                         };
 
-                        Save(statePath, cursor);
+                        FinalizeBaselineBatch(
+                            cursor,
+                            continuation.Lines,
+                            input.Length,
+                            continuation.SkipIncomplete,
+                            continuation.SkipIncomplete
+                        );
                         return;
                     }
 
@@ -350,34 +449,23 @@ internal static class TokenUsageCollector
                         };
 
                         RecordCapture(
-                            source,
-                            session,
-                            actor,
-                            "partial",
-                            "baseline-straddling-record-pending",
-                            service,
-                            cursor.Line,
+                            source, session, actor, "partial", "baseline-straddling-record-pending", service, cursor.Line,
                             captureIdentity: identity
                         );
 
-                        Save(statePath, cursor);
+                        FinalizeBaselineBatch(
+                            cursor,
+                            existing.Lines,
+                            input.Length,
+                            existing.PartialTail,
+                            existing.SkipIncomplete
+                        );
                         return;
                     }
 
                     if (existing.SkipIncomplete)
                     {
                         string identity = "baseline:" + Hash(full + "\n" + existing.SkipStartOffset);
-
-                        RecordCapture(
-                            source,
-                            session,
-                            actor,
-                            "partial",
-                            "baseline-record-pending",
-                            service,
-                            cursor.Line + existing.Line,
-                            captureIdentity: identity
-                        );
 
                         cursor = cursor with
                         {
@@ -388,57 +476,16 @@ internal static class TokenUsageCollector
                             Initialized = false
                         };
 
-                        Save(statePath, cursor);
+                        FinalizeBaselineBatch(
+                            cursor,
+                            existing.Lines,
+                            input.Length,
+                            existing.PartialTail,
+                            existing.SkipIncomplete,
+                            "baseline-record-pending",
+                            identity
+                        );
                         return;
-                    }
-
-                    string? providerVersion = cursor.ProviderVersion;
-
-                    foreach (var line in existing.Lines)
-                    {
-                        JsonObject? record = Parse(line.Text);
-
-                        if (source == NativeHooks.Codex
-                            && String(record, "type") == "session_meta"
-                            && record?["payload"] is JsonObject meta)
-                        {
-                            providerVersion = String(meta, "cli_version");
-                        }
-
-
-                    }
-
-                    if (existing.BacklogRemains)
-                    {
-                        RecordCapture(
-                            source,
-                            session,
-                            actor,
-                            "partial",
-                            "usage-backlog-pending",
-                            service,
-                            cursor.Line + existing.Line,
-                            captureIdentity: "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full)
-                        );
-
-                        cursor = cursor with
-                        {
-                            BacklogPending = true
-                        };
-                    }
-
-                    if (cursor.BaselineReason is string baselineReason)
-                    {
-                        RecordCapture(
-                            source,
-                            session,
-                            actor,
-                            "partial",
-                            baselineReason,
-                            service,
-                            existing.Line,
-                            providerVersion
-                        );
                     }
 
                     cursor = cursor with
@@ -446,12 +493,17 @@ internal static class TokenUsageCollector
                         Offset = existing.CompleteOffset,
                         Line = cursor.Line + existing.Line,
                         Initialized = !existing.PartialTail && existing.CompleteOffset >= exclusionEnd,
-                        ProviderVersion = providerVersion,
                         BaselineEndOffset = frozenEnd,
                         BaselineExclusionEndOffset = exclusionEnd,
                     };
 
-                    Save(statePath, cursor);
+                    FinalizeBaselineBatch(
+                        cursor,
+                        existing.Lines,
+                        input.Length,
+                        existing.PartialTail,
+                        existing.SkipIncomplete
+                    );
                     return;
                 }
 

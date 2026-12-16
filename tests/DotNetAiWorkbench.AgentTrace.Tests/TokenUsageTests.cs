@@ -324,6 +324,157 @@ public sealed class TokenUsageTests
     }
 
     [Test]
+    public async Task ClaudeQualityPreservesAuthoritativeNullProvenanceAcrossReplayCopies()
+    {
+        foreach (bool ownerFirst in new[] { true, false })
+        {
+            string ownerSession = "claude:session-a";
+            string copySession = "claude:session-z";
+            TraceEvent Owner() => new()
+            {
+                Session = ownerSession,
+                Actor = ownerSession,
+                Source = "claude",
+                Type = "token-usage",
+                UsageIdentity = "claude:request:provenance",
+                UsageRevision = 1,
+                UsageJson = "{\"input_tokens\":10,\"output_tokens\":9}",
+                CaptureStatus = "complete",
+                NativeOriginSessionId = "session-a",
+                TimestampUtc = DateTimeOffset.Parse("2026-12-16T08:00:00Z")
+            };
+
+            TraceEvent Copy() => new()
+            {
+                Session = copySession,
+                Actor = copySession,
+                Source = "claude",
+                Type = "token-usage",
+                UsageIdentity = "claude:request:provenance",
+                UsageRevision = 2,
+                UsageJson = "{\"input_tokens\":10,\"output_tokens\":2}",
+                CaptureStatus = "complete",
+                NativeOriginSessionId = "session-a",
+                UsageTimestampUtc = DateTimeOffset.Parse("2026-12-16T09:00:00Z"),
+                ProviderVersion = "copy-version",
+                AgentTraceVersion = "copy-agenttrace",
+                TimestampUtc = DateTimeOffset.Parse("2026-12-16T10:00:00Z")
+            };
+
+            TraceEvent[] observations = ownerFirst ? [Owner(), Copy()] : [Copy(), Owner()];
+            TraceSnapshot snapshot = TraceSnapshot.Build(observations.Select((e, i) => new StoredEvent(i + 1, e)).ToArray());
+            using AnalyticalDatabase db = new(snapshot);
+            var usage = db.Query("effective", "SELECT session,actor,provider_version,source_time_utc,captured_utc,output_tokens FROM claude_usage").Rows.Single();
+
+            await Assert.That(usage[0]).IsEqualTo(ownerSession);
+            await Assert.That(usage[1]).IsEqualTo(ownerSession);
+            await Assert.That(usage[2]).IsNull();
+            await Assert.That(usage[3]).IsNull();
+            await Assert.That(usage[4]).IsEqualTo("2026-12-16T08:00:00.0000000Z");
+            await Assert.That(usage[5]).IsEqualTo(9L);
+
+            ReportSelection ownerScope = ReportSelection.Unfiltered with
+            {
+                Scope = SessionScopeKind.Explicit,
+                SessionKey = ownerSession,
+                ScopeDescription = "owner"
+            };
+            ReportSelection copyScope = ownerScope with { SessionKey = copySession, ScopeDescription = "copy" };
+            ReportDocument ownerReport = TraceReports.Build("tokens", snapshot, ownerScope, "jsonl");
+            ReportDocument copyReport = TraceReports.Build("tokens", snapshot, copyScope, "jsonl");
+            ReportTable ownerQuality = ownerReport.Tables.Single(x => x.Name == "capture_quality");
+            ReportTable copyQuality = copyReport.Tables.Single(x => x.Name == "capture_quality");
+            int countIndex = ownerQuality.Columns.ToList().IndexOf("capture_records");
+            int versionIndex = ownerQuality.Columns.ToList().IndexOf("provider_version");
+            int traceVersionIndex = ownerQuality.Columns.ToList().IndexOf("agenttrace_version");
+
+            await Assert.That(ownerQuality.Rows.Sum(row => (long)row[countIndex]!)).IsEqualTo(1L);
+            await Assert.That(ownerQuality.Rows.Single()[versionIndex]).IsEqualTo("(unknown)");
+            await Assert.That(ownerQuality.Rows.Single()[traceVersionIndex]).IsEqualTo("(unknown)");
+            await Assert.That(copyQuality.Rows.Sum(row => (long)row[countIndex]!)).IsEqualTo(0L);
+
+            foreach (var (lower, upper, expected) in new[]
+            {
+                ("2026-12-16T07:59:00Z", "2026-12-16T08:01:00Z", 1),
+                ("2026-12-16T08:59:00Z", "2026-12-16T09:01:00Z", 0)
+            })
+            {
+                ReportSelection window = ownerScope with
+                {
+                    Lower = DateTimeOffset.Parse(lower),
+                    Upper = DateTimeOffset.Parse(upper)
+                };
+                ReportDocument report = TraceReports.Build("tokens", snapshot, window, "jsonl");
+
+                await Assert.That(report.Tables.Single(x => x.Name == "claude_usage").Rows.Count).IsEqualTo(expected);
+                await Assert.That(report.Tables.Single(x => x.Name == "capture_quality").Rows.Sum(row => (long)row[countIndex]!))
+                    .IsEqualTo((long)expected);
+            }
+
+            ReportSelection actorFilter = ownerScope with { Actor = copySession };
+
+            await Assert.That(TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(x => x.Name == "claude_usage").Rows.Count)
+                .IsEqualTo(0);
+            await Assert.That(TraceReports.Build("tokens", snapshot, actorFilter, "jsonl").Tables.Single(x => x.Name == "capture_quality").Rows.Sum(row => (long)row[countIndex]!))
+                .IsEqualTo(0L);
+        }
+    }
+
+    [Test]
+    public async Task ClaudeOwnershipExclusionsRemainUnattributedPartialQuality()
+    {
+        TraceEvent Usage(string session, string actor, string identity, string? origin) => new()
+        {
+            Session = session,
+            Actor = actor,
+            Source = "claude",
+            Type = "token-usage",
+            UsageIdentity = identity,
+            UsageRevision = 1,
+            UsageJson = "{\"input_tokens\":4,\"output_tokens\":1}",
+            CaptureStatus = "complete",
+            NativeOriginSessionId = origin,
+            TimestampUtc = DateTimeOffset.Parse("2026-12-16T08:02:00Z")
+        };
+
+        async Task AssertExcluded(params TraceEvent[] events)
+        {
+            TraceSnapshot snapshot = TraceSnapshot.Build(events.Select((e, i) => new StoredEvent(i + 1, e)).ToArray());
+            using AnalyticalDatabase db = new(snapshot);
+            ReportTable allQuality = TraceReports.Build("tokens", snapshot, ReportSelection.Unfiltered, "jsonl")
+                .Tables.Single(x => x.Name == "capture_quality");
+            int count = allQuality.Columns.ToList().IndexOf("capture_records");
+            int status = allQuality.Columns.ToList().IndexOf("capture_status");
+
+            await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM claude_usage").Rows.Single()[0]).IsEqualTo(0L);
+            await Assert.That(allQuality.Rows.Count).IsEqualTo(1);
+            await Assert.That(allQuality.Rows.Single()[status]).IsEqualTo("partial");
+            await Assert.That(allQuality.Rows.Single()[count]).IsEqualTo(1L);
+            await Assert.That(db.Query("probe", "SELECT COUNT(*) FROM token_captures").Rows.Single()[0]).IsEqualTo((long)events.Length);
+
+            var attributed = TraceReports.Build(
+                "tokens",
+                snapshot,
+                ReportSelection.Unfiltered with
+                {
+                    Scope = SessionScopeKind.Explicit,
+                    SessionKey = events[0].Session,
+                    ScopeDescription = "observing session"
+                },
+                "jsonl"
+            ).Tables.Single(x => x.Name == "capture_quality");
+
+            await Assert.That(attributed.Rows.Sum(row => (long)row[count]!)).IsEqualTo(0L);
+        }
+
+        await AssertExcluded(Usage("claude:observer", "claude:observer", "claude:unmapped", "not-attached"));
+        await AssertExcluded(
+            Usage("claude:shared", "claude:shared:agent-a", "claude:multi-actor", null),
+            Usage("claude:shared", "claude:shared:agent-b", "claude:multi-actor", null)
+        );
+    }
+
+    [Test]
     public async Task CodexResponseRecordsAreAdditiveAndReplaySafe()
     {
         using HookFixture fx = new();
@@ -1133,7 +1284,6 @@ public sealed class TokenUsageTests
 
         start["transcript_path"] = transcript;
         await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
-        File.AppendAllText(transcript, CodexResponse("new-after-attach", 7, 0, 3, 0, 10, 0) + "\n");
 
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
 
@@ -1141,7 +1291,25 @@ public sealed class TokenUsageTests
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
 
-        for (int i = 0; i < 6; i++)
+        // The first two bounded batches consume 64 inherited records; appending before the final batch must leave
+        // the newly observed suffix visible as pending as soon as baseline initialization completes.
+        for (int i = 0; i < 1; i++)
+        {
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        }
+
+        File.AppendAllText(transcript, CodexResponse("new-after-attach", 7, 0, 3, 0, 10, 0) + "\n");
+        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+
+        using (AnalyticalDatabase pendingDb = new(TraceSnapshot.Build(TraceRepository.Open(repo).Store.ReadAll())))
+        {
+            await Assert.That(pendingDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]).IsEqualTo(0L);
+            await Assert.That(
+                pendingDb.Query("probe", "SELECT COUNT(DISTINCT capture_identity) FROM token_captures WHERE capture_reason='usage-backlog-pending' AND capture_status='partial'").Rows.Single()[0]
+            ).IsEqualTo(1L);
+        }
+
+        for (int i = 0; i < 4; i++)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
         }
@@ -1155,6 +1323,14 @@ public sealed class TokenUsageTests
         await Assert.That(db.Query("probe", "SELECT native_response_id FROM codex_usage").Rows.Single()[0]).IsEqualTo(
             "new-after-attach"
         );
+
+        var backlog = TraceSnapshot.Build(store.ReadAll()).Sessions.SelectMany(session => session.Events)
+            .Select(item => item.Event)
+            .Where(e => e.Type == "token-capture" && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true)
+            .ToArray();
+
+        await Assert.That(backlog.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
+        await Assert.That(backlog[^1].CaptureStatus).IsEqualTo("complete");
 
         await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
 
@@ -1178,7 +1354,9 @@ public sealed class TokenUsageTests
 
         File.WriteAllText(
             transcript,
-            string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n")) + inherited[..^5]
+            string.Concat(Enumerable.Range(0, 40).Select(i => CodexResponse("old-" + i, 50, 0, 1, 0, 51, 0) + "\n"))
+                + "{\"type\":\"session_meta\",\"payload\":{\"cli_version\":\"0.174.0\"}}\n"
+                + inherited[..^5]
         );
 
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
@@ -1223,10 +1401,51 @@ public sealed class TokenUsageTests
             transcript,
             inherited[^5..] + "\n" + CodexResponse("new-after-straddle", 9, 0, 2, 0, 11, 0) + "\n"
         );
+        stop["hook_event_name"] = "SessionEnd";
 
         int callbackAllowance = (oversizedContinuationBytes / continuationReadBudget) + 2;
+        bool delimiterConsumed = false;
 
-        for (int i = 0; i < callbackAllowance; i++)
+        for (int i = 0; i < callbackAllowance && !delimiterConsumed; i++)
+        {
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            var intermediate = TraceRepository.Open(repo).Store;
+
+            delimiterConsumed = TraceSnapshot.Build(intermediate.ReadAll()).Sessions.SelectMany(session => session.Events)
+                .Any(item => item.Event.Source == "codex"
+                    && item.Event.Type == "token-capture"
+                    && item.Event.CaptureIdentity?.StartsWith("baseline:", StringComparison.Ordinal) == true
+                    && item.Event.CaptureStatus == "complete");
+        }
+
+        await Assert.That(delimiterConsumed).IsTrue();
+
+        var afterDelimiterStore = TraceRepository.Open(repo).Store;
+        TraceSnapshot afterDelimiter = TraceSnapshot.Build(afterDelimiterStore.ReadAll());
+        using AnalyticalDatabase afterDelimiterDb = new(afterDelimiter);
+        long immediatelyCaptured = Convert.ToInt64(
+            afterDelimiterDb.Query("probe", "SELECT COUNT(*) FROM codex_usage").Rows.Single()[0]
+        );
+
+        await Assert.That(immediatelyCaptured is 0L or 1L).IsTrue();
+
+        if (immediatelyCaptured == 0)
+        {
+            var coverage = TraceSnapshot.Build(afterDelimiterStore.ReadAll()).Sessions.SelectMany(session => session.Events)
+                .Select(item => item.Event)
+                .Where(e => e.Type == "token-capture" && e.CaptureReason == "usage-backlog-pending")
+                .ToArray();
+
+            await Assert.That(coverage.Length > 0).IsTrue();
+            await Assert.That(coverage[^1].CaptureStatus).IsEqualTo("partial");
+            await Assert.That(coverage.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
+        }
+
+        await Assert.That(Convert.ToInt64(
+            afterDelimiterDb.Query("probe", "SELECT COUNT(*) FROM token_captures WHERE provider_version='0.174.0'").Rows.Single()[0]
+        ) > 0L).IsTrue();
+
+        if (immediatelyCaptured == 0)
         {
             await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
         }
@@ -1241,6 +1460,15 @@ public sealed class TokenUsageTests
         );
 
         await Assert.That(db.Query("probe", "SELECT SUM(input_tokens) FROM codex_usage").Rows.Single()[0]).IsEqualTo(9L);
+        await Assert.That(db.Query("probe", "SELECT provider_version FROM codex_usage").Rows.Single()[0]).IsEqualTo("0.174.0");
+
+        var resolvedCoverage = TraceSnapshot.Build(store.ReadAll()).Sessions.SelectMany(session => session.Events)
+            .Select(item => item.Event)
+            .Where(e => e.Type == "token-capture" && e.CaptureIdentity?.StartsWith("backlog:", StringComparison.Ordinal) == true)
+            .ToArray();
+
+        await Assert.That(resolvedCoverage.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
+        await Assert.That(resolvedCoverage[^1].CaptureStatus).IsEqualTo("complete");
         await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
 
         var replay = TraceRepository.Open(repo).Store;

@@ -1,7 +1,7 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** corrections required — C6 ready (2026-12-16)
+**State:** C6 implementation complete — awaiting review (2026-12-16)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
 
@@ -192,3 +192,11 @@ Capture quality now obtains logical owner, actor, source timestamp, provider ver
 Focused C5 regressions passed individually (1/1 each) for oversized straddling baseline continuation, an oversized historical baseline record followed by valid usage, Claude cross-session quality ownership, the retained 80-record baseline, oversized normal ingestion, and the C4 backlog/conflict decision. Scoped Autoformat ran against the three changed C# paths from clean checkpoint `e63af80`, changing TokenUsageTests.cs only in the final normalization. One final affected `eng/agenttrace/validate.ps1` passed 76/76 with no failures or skips (47.692 s test duration; 49.0 s script duration). No runtime investigations or performance experiments were repeated.
 
 Before final reporting, the latest hook-observed Codex session report snapshot was inspected: 1,638 events, 468 paired commands, 10 command starts missing an end and 1 unmatched command end. Measured command coverage was 46:05.795; declared operations added 7:34.315 (compaction 3:17.674, file-patch 2:57.050, tool 1:07.144, MCP 0:12.277). Combined observed coverage was 53:35.536 across a 56:46:40.219 event window, with 55:53:04.683 unattributed gaps. The report also included unmatched patch-operation starts. No manual observations were added. Existing limitations remain: oversized malformed records are excluded and marked partial, late provider flushes require a later eligible callback to become observable, and persistent hook registration qualification remains deferred to operator/release work. Runtime hook configuration was not changed.
+
+### C6 unified baseline finalization and effective quality decisions
+
+C6 routes ordinary, oversized-skip and straddling baseline batches through one local finalizer. It processes allowlisted metadata from all complete consumed records, compares durable progress with the stream's actual current length (not just the frozen historical boundary), and records one stable pending-coverage identity before saving whenever a suffix is known unread. Completing a skipped historical line no longer mistakes the reader's intentional stop for an incomplete tail. Pending coverage resolves only after the later eligible read drains that suffix. The immutable attachment high-water mark, bounded reader and sanitized cursor remain unchanged.
+
+Analytical reconciliation now emits a private transient effective-decision row for each Claude and Codex usage identity, including Claude identities withheld for unmapped origin, ambiguous actor streams or uncertain subagent lineage. Capture quality consumes this shared decision for owner, actor, timestamps, versions, status and exclusions; raw observations remain available for standalone diagnostics and matching-gap recovery but cannot assign excluded usage or replace authoritative NULL provenance. The decision projection is temporary and absent from the public SQL schema.
+
+In-process regressions verify the 80-record baseline's appended suffix before draining; the oversized straddling baseline's consumed `session_meta` version and pending suffix at the `SessionEnd` boundary; exactly one new response (9 input tokens), resolved stable coverage and replay; both Claude lexical replay orders with unknown authoritative versions/source time and capture-time fallback; and all-session-only partial quality for unmapped and multi-actor excluded identities. The retained C4 backlog/conflict exact-count and C5 known-owner tests remain covered. C6 focused and final validation results and any remaining limits are recorded in the execution ledger.

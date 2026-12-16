@@ -73,7 +73,7 @@ internal static class TraceReports
             var tokenNotes = notes.ToList();
 
             tokenNotes.Add(
-                "Claude rows use the latest reliable request snapshot; Codex rows sum deltas of cumulative counters. Cache and reasoning fields are provider-native subsets and are not added into total_tokens."
+                "Claude rows use the latest reliable request snapshot; Codex rows use additive native response records and deduplicate matching response identities. Cache and reasoning fields are provider-native subsets and are not added into total_tokens."
             );
 
             tokenNotes.Add(
@@ -412,23 +412,16 @@ internal static class TraceReports
         result.Add(
             database.Query(
                 "capture_quality",
-                "WITH ambiguous AS (SELECT usage_identity FROM events WHERE source='claude' AND usage_identity IS NOT NULL AND native_origin_session_id IS NULL GROUP BY usage_identity HAVING COUNT(DISTINCT session)>1), " +
-                    "selected AS (SELECT t.provider,CASE WHEN a.usage_identity IS NOT NULL AND c.usage_identity IS NULL THEN NULL ELSE COALESCE(c.provider_version,x.provider_version,t.provider_version) END provider_version," +
-                    "CASE WHEN a.usage_identity IS NOT NULL AND c.usage_identity IS NULL THEN NULL ELSE COALESCE(c.agenttrace_version,x.agenttrace_version,t.agenttrace_version) END agenttrace_version," +
-                    "CASE WHEN a.usage_identity IS NOT NULL AND c.usage_identity IS NULL THEN NULL ELSE COALESCE(c.session,x.session,t.session) END session," +
-                    "CASE WHEN a.usage_identity IS NOT NULL AND c.usage_identity IS NULL THEN NULL ELSE COALESCE(c.actor,x.actor,t.actor) END actor,t.event_id," +
-                    "CASE WHEN a.usage_identity IS NOT NULL AND c.usage_identity IS NULL THEN NULL ELSE COALESCE(c.source_time_utc,x.source_time_utc,t.source_time_utc) END source_time_utc,t.capture_time_utc,t.usage_revision," +
-                    "CASE WHEN c.usage_identity IS NOT NULL THEN CASE WHEN c.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider='claude' AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE c.capture_status END " +
-                    "WHEN x.usage_identity IS NOT NULL THEN CASE WHEN x.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider='codex' AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE x.capture_status END " +
-                    "WHEN t.provider='claude' AND t.usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM events a WHERE a.source='claude' AND a.usage_identity=t.usage_identity AND a.native_origin_session_id IS NULL GROUP BY a.usage_identity HAVING COUNT(DISTINCT a.session)>1) THEN 'partial' " +
-                    "WHEN t.capture_status='complete' AND ((t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.capture_identity=t.capture_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id)) OR (t.usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id))) THEN 'recovered' " +
+                "WITH effective AS (SELECT d.provider,d.provider_version,d.agenttrace_version,d.session,d.actor,d.source_time_utc,d.capture_time_utc," +
+                    "CASE WHEN d.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=d.provider AND p.usage_identity=d.usage_identity AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE d.capture_status END effective_status," +
+                    "d.provider || ':' || d.usage_identity quality_identity FROM effective_token_decisions d), " +
+                    "raw AS (SELECT t.provider,t.provider_version,t.agenttrace_version,t.session,t.actor,t.source_time_utc,t.capture_time_utc," +
+                    "CASE WHEN t.capture_status='complete' AND ((t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.capture_identity=t.capture_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id)) OR (t.usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id))) THEN 'recovered' " +
                     "WHEN t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.native_thread_id=t.native_thread_id AND p.native_turn_id=t.native_turn_id AND p.capture_status='complete' AND p.event_id>t.event_id) THEN 'recovered' ELSE t.capture_status END effective_status," +
-                    "COALESCE(t.capture_identity,t.usage_identity,CAST(t.event_id AS TEXT)) quality_identity FROM token_captures t " +
-                    "LEFT JOIN claude_usage c ON t.provider='claude' AND c.usage_identity=t.usage_identity " +
-                    "LEFT JOIN codex_usage x ON t.provider='codex' AND x.usage_identity=t.usage_identity " +
-                    "LEFT JOIN ambiguous a ON t.provider='claude' AND a.usage_identity=t.usage_identity), " +
-                    "ranked AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY provider,quality_identity ORDER BY event_id DESC) identity_rank FROM selected), " +
-                    "effective_quality AS (SELECT * FROM ranked WHERE identity_rank=1) " +
+                    "COALESCE(t.capture_identity,t.usage_identity,CAST(t.event_id AS TEXT)) quality_identity,t.event_id " +
+                    "FROM token_captures t WHERE t.usage_identity IS NULL OR NOT EXISTS (SELECT 1 FROM effective_token_decisions d WHERE d.provider=t.provider AND d.usage_identity=t.usage_identity)), " +
+                    "ranked_raw AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY provider,quality_identity ORDER BY event_id DESC) identity_rank FROM raw), " +
+                    "effective_quality AS (SELECT * FROM effective UNION ALL SELECT provider,provider_version,agenttrace_version,session,actor,source_time_utc,capture_time_utc,effective_status,quality_identity FROM ranked_raw WHERE identity_rank=1) " +
                     "SELECT provider,COALESCE(provider_version,'(unknown)') AS provider_version,COALESCE(agenttrace_version,'(unknown)') AS agenttrace_version," +
                     "effective_status AS capture_status,COUNT(*) AS capture_records FROM effective_quality WHERE (session IN (SELECT session FROM scope_session) OR (session IS NULL AND @allSessions=1)) " +
                     "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source) AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) " +
