@@ -261,9 +261,12 @@ internal static class TokenUsageCollector
                     if (cursor.SkippingOversizedLine)
                     {
                         input.Position = cursor.Offset;
+
                         string identity = "baseline:" + Hash(full + "\n" + cursor.OversizedLineStartOffset);
+
                         bool belongsToFrozenBaseline = frozenEnd is long frozenBoundary
                             && cursor.OversizedLineStartOffset < frozenBoundary;
+
                         var continuation = ReadLines(
                             input,
                             cursor.Offset,
@@ -297,20 +300,26 @@ internal static class TokenUsageCollector
                             );
                         }
 
+                        long completedExclusionEnd = exclusionEnd;
+
+                        if (!continuation.SkipIncomplete
+                            && belongsToFrozenBaseline
+                            && frozenEnd is long baselineEnd
+                            && continuation.CompleteOffset > baselineEnd)
+                        {
+                            completedExclusionEnd = Math.Max(exclusionEnd, continuation.CompleteOffset);
+                        }
+
                         cursor = cursor with
                         {
                             Offset = continuation.CompleteOffset,
                             SkippingOversizedLine = continuation.SkipIncomplete,
-                            OversizedLineStartOffset = continuation.SkipIncomplete ? cursor.OversizedLineStartOffset : null,
-                            BaselineExclusionEndOffset = !continuation.SkipIncomplete
-                                    && belongsToFrozenBaseline
-                                    && continuation.CompleteOffset > frozenEnd
-                                ? continuation.CompleteOffset
-                                : exclusionEnd,
+                            OversizedLineStartOffset = continuation.SkipIncomplete
+                                ? cursor.OversizedLineStartOffset
+                                : null,
+                            BaselineExclusionEndOffset = completedExclusionEnd,
                             Initialized = !continuation.SkipIncomplete
-                                && continuation.CompleteOffset >= (belongsToFrozenBaseline && continuation.CompleteOffset > frozenEnd
-                                    ? continuation.CompleteOffset
-                                    : exclusionEnd)
+                                && continuation.CompleteOffset >= completedExclusionEnd
                         };
 
                         Save(statePath, cursor);
@@ -334,7 +343,9 @@ internal static class TokenUsageCollector
                             Offset = frozenEnd!.Value,
                             Line = cursor.Line + existing.Line,
                             SkippingOversizedLine = true,
-                            OversizedLineStartOffset = existing.SkipIncomplete ? existing.SkipStartOffset : existing.CompleteOffset,
+                            OversizedLineStartOffset = existing.SkipIncomplete
+                                ? existing.SkipStartOffset
+                                : existing.CompleteOffset,
                             BaselineExclusionEndOffset = exclusionEnd
                         };
 
@@ -356,6 +367,7 @@ internal static class TokenUsageCollector
                     if (existing.SkipIncomplete)
                     {
                         string identity = "baseline:" + Hash(full + "\n" + existing.SkipStartOffset);
+
                         RecordCapture(
                             source,
                             session,
