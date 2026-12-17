@@ -1,0 +1,468 @@
+{
+  "schemaVersion": 1,
+  "title": "M0054 AgentTrace published process benchmark",
+  "recordedUtc": "2026-12-17",
+  "methodology": {
+    "harness": "eng/agenttrace/benchmark.ps1",
+    "timing": "fresh-process wall time including startup and stdin handling; fixture creation and result validation outside timer",
+    "statistics": "median, nearest-rank p95, first invocation, min/max; no timing pass/fail threshold",
+    "host": {
+      "os": "Windows 11 (Microsoft Windows NT 10.0.26300.0)",
+      "processor": "Intel(R) Core(TM) i7-8650U CPU @ 1.90GHz",
+      "logicalProcessors": 8,
+      "sdkVersion": "11.0.100",
+      "runtimeIdentifier": "win-x64"
+    },
+    "baseline": {
+      "revision": "04e0f657af4cad26526ddcbe5411b7cb1d4b3137",
+      "artifact": "Release win-x64 framework-dependent apphost",
+      "sha256": "9D35A58727863C6E3573BF71E6457618D08938F1F2BC6F4ACEB5965505435A24",
+      "scenarioSchemaVersion": 1
+    },
+    "candidate": {
+      "revision": "169ec09448328e64e8d7c80a95439a1e04338162",
+      "artifact": "exact Native AOT exe from disposable default deployment smoke",
+      "sha256": "4C82C6C093048886EA70A8354C0EBA0AB2B2EB94DB0A3B97C05B197A97173767",
+      "scenarioSchemaVersion": 2
+    },
+    "comparability": "Same host, harness, payload families, fresh-process model, verification, and sample counts. Candidate uses the current schema-2 configuration; baseline uses M0053 schema-1 configuration. Percent reductions are descriptive and include configuration/path changes, not isolated compiler-only effects.",
+    "coverage": "startup, quiet skip/no write, JSONL SessionStart append, JSONL ordinary edge append, SQLite SessionStart, first-use SQLite schema, eligible synthetic Codex usage at SessionEnd. Every timed edge validates expected stored events; usage validates a token-usage row."
+  },
+  "results": [
+    {
+      "scenario": "startup",
+      "count": 20,
+      "baseline": {
+        "medianMilliseconds": 179.317,
+        "p95Milliseconds": 210.543,
+        "firstInvocationMilliseconds": 164.655,
+        "minMilliseconds": 145.237,
+        "maxMilliseconds": 211.179,
+        "sampleMilliseconds": [
+          145.237,
+          151.874,
+          168.195,
+          149.317,
+          163.642,
+          153.145,
+          156.839,
+          162.684,
+          151.254,
+          167.049,
+          179.317,
+          210.543,
+          201.311,
+          198.674,
+          181.314,
+          209.163,
+          186.69,
+          211.179,
+          200.306,
+          200.044
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 30.281,
+        "p95Milliseconds": 33.894,
+        "firstInvocationMilliseconds": 50.795,
+        "minMilliseconds": 24.913,
+        "maxMilliseconds": 34.84,
+        "payloadBytes": 0,
+        "sampleMilliseconds": [
+          25.762,
+          24.913,
+          28.525,
+          28.836,
+          27.381,
+          32.093,
+          34.84,
+          31.419,
+          32.592,
+          30.037,
+          33.44,
+          33.894,
+          29.177,
+          28.587,
+          28.872,
+          32.512,
+          30.281,
+          32.633,
+          31.466,
+          28.316
+        ]
+      },
+      "reductionPercent": {
+        "median": 83.1,
+        "p95": 83.9
+      }
+    },
+    {
+      "scenario": "skip",
+      "count": 20,
+      "baseline": {
+        "medianMilliseconds": 158.974,
+        "p95Milliseconds": 187.477,
+        "firstInvocationMilliseconds": 146.371,
+        "minMilliseconds": 143.775,
+        "maxMilliseconds": 201.685,
+        "sampleMilliseconds": [
+          144.99,
+          175.97,
+          162.761,
+          201.685,
+          158.974,
+          148.685,
+          155.759,
+          146.433,
+          145.22,
+          149.147,
+          160.337,
+          153.884,
+          159.468,
+          143.775,
+          162.565,
+          155.229,
+          171.666,
+          164.184,
+          187.477,
+          148.178
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 27.846,
+        "p95Milliseconds": 30.711,
+        "firstInvocationMilliseconds": 50.843,
+        "minMilliseconds": 24.003,
+        "maxMilliseconds": 31.394,
+        "payloadBytes": 185,
+        "sampleMilliseconds": [
+          29.644,
+          24.914,
+          27.664,
+          29.027,
+          27.846,
+          26.86,
+          27.332,
+          25.823,
+          29.328,
+          24.003,
+          27.622,
+          30.711,
+          28.767,
+          24.286,
+          30.049,
+          29.53,
+          31.394,
+          29.138,
+          27.516,
+          25.421
+        ]
+      },
+      "reductionPercent": {
+        "median": 82.5,
+        "p95": 83.6
+      }
+    },
+    {
+      "scenario": "session-start",
+      "count": 20,
+      "baseline": {
+        "medianMilliseconds": 231.378,
+        "p95Milliseconds": 270.466,
+        "firstInvocationMilliseconds": 238.569,
+        "minMilliseconds": 213.73,
+        "maxMilliseconds": 276.237,
+        "sampleMilliseconds": [
+          215.205,
+          276.237,
+          221.315,
+          236.304,
+          213.73,
+          242.031,
+          220.467,
+          238.519,
+          255.953,
+          231.198,
+          221.57,
+          225.023,
+          239.676,
+          267.61,
+          227.213,
+          270.466,
+          223.546,
+          229.879,
+          231.378,
+          232.145
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 40.212,
+        "p95Milliseconds": 46.834,
+        "firstInvocationMilliseconds": 55.686,
+        "minMilliseconds": 35.268,
+        "maxMilliseconds": 50.524,
+        "payloadBytes": 185,
+        "sampleMilliseconds": [
+          39.677,
+          36.725,
+          43.087,
+          40.221,
+          37.228,
+          41.774,
+          42.27,
+          38.517,
+          39.785,
+          40.973,
+          38.267,
+          40.212,
+          38.527,
+          35.268,
+          46.834,
+          42.978,
+          41.013,
+          36.703,
+          40.053,
+          50.524
+        ]
+      },
+      "reductionPercent": {
+        "median": 82.6,
+        "p95": 82.7
+      }
+    },
+    {
+      "scenario": "jsonl",
+      "count": 20,
+      "baseline": {
+        "medianMilliseconds": 239.108,
+        "p95Milliseconds": 250.435,
+        "firstInvocationMilliseconds": 265.805,
+        "minMilliseconds": 208.94,
+        "maxMilliseconds": 251.616,
+        "sampleMilliseconds": [
+          251.616,
+          242.713,
+          250.435,
+          245.887,
+          243.43,
+          236.507,
+          241.952,
+          242.697,
+          225.287,
+          240.81,
+          231.274,
+          228.857,
+          232.382,
+          227.592,
+          249.269,
+          221.473,
+          208.94,
+          226.885,
+          239.108,
+          227.26
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 45.437,
+        "p95Milliseconds": 52.033,
+        "firstInvocationMilliseconds": 50.815,
+        "minMilliseconds": 38.345,
+        "maxMilliseconds": 52.601,
+        "payloadBytes": 271,
+        "sampleMilliseconds": [
+          46.672,
+          44.93,
+          48.303,
+          48.419,
+          48.8,
+          51.437,
+          52.033,
+          38.437,
+          47.557,
+          47.914,
+          42.859,
+          42.789,
+          41.328,
+          41.86,
+          45.212,
+          38.345,
+          42.696,
+          45.219,
+          45.437,
+          52.601
+        ]
+      },
+      "reductionPercent": {
+        "median": 81.0,
+        "p95": 79.2
+      }
+    },
+    {
+      "scenario": "sqlite",
+      "count": 20,
+      "baseline": {
+        "medianMilliseconds": 301.045,
+        "p95Milliseconds": 361.293,
+        "firstInvocationMilliseconds": 315.259,
+        "minMilliseconds": 290.56,
+        "maxMilliseconds": 386.164,
+        "sampleMilliseconds": [
+          300.422,
+          315.142,
+          290.56,
+          304.787,
+          295.79,
+          295.493,
+          301.045,
+          292.873,
+          300.219,
+          386.164,
+          347.151,
+          345.329,
+          361.293,
+          347.981,
+          299.711,
+          294.51,
+          303.886,
+          291.343,
+          307.733,
+          293.702
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 61.528,
+        "p95Milliseconds": 66.635,
+        "firstInvocationMilliseconds": 59.181,
+        "minMilliseconds": 55.725,
+        "maxMilliseconds": 76.949,
+        "payloadBytes": 271,
+        "sampleMilliseconds": [
+          58.27,
+          55.725,
+          65.267,
+          64.797,
+          63.725,
+          59.583,
+          60.281,
+          61.528,
+          59.245,
+          64.511,
+          66.031,
+          59.93,
+          59.111,
+          57.726,
+          66.635,
+          60.762,
+          57.065,
+          66.576,
+          61.998,
+          76.949
+        ]
+      },
+      "reductionPercent": {
+        "median": 79.6,
+        "p95": 81.6
+      }
+    },
+    {
+      "scenario": "sqlite-first-use",
+      "count": 10,
+      "baseline": {
+        "medianMilliseconds": 289.93,
+        "p95Milliseconds": 323.835,
+        "firstInvocationMilliseconds": 284.038,
+        "minMilliseconds": 280.611,
+        "maxMilliseconds": 323.835,
+        "sampleMilliseconds": [
+          294.806,
+          283.226,
+          289.93,
+          280.611,
+          323.835,
+          304.464,
+          287.184,
+          294.238,
+          285.818,
+          287.784
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 70.517,
+        "p95Milliseconds": 84.287,
+        "firstInvocationMilliseconds": 94.593,
+        "minMilliseconds": 67.282,
+        "maxMilliseconds": 84.287,
+        "payloadBytes": 185,
+        "sampleMilliseconds": [
+          67.282,
+          70.517,
+          69.026,
+          73.395,
+          68.229,
+          84.287,
+          70.812,
+          72.844,
+          68.536,
+          69.431
+        ]
+      },
+      "reductionPercent": {
+        "median": 75.7,
+        "p95": 74.0
+      }
+    },
+    {
+      "scenario": "codex-usage",
+      "count": 10,
+      "baseline": {
+        "medianMilliseconds": 301.457,
+        "p95Milliseconds": 336.164,
+        "firstInvocationMilliseconds": 310.808,
+        "minMilliseconds": 287.631,
+        "maxMilliseconds": 336.164,
+        "sampleMilliseconds": [
+          336.164,
+          301.765,
+          300.536,
+          304.957,
+          287.631,
+          311.041,
+          301.054,
+          301.457,
+          298.577,
+          299.546
+        ]
+      },
+      "native": {
+        "medianMilliseconds": 116.57,
+        "p95Milliseconds": 150.9,
+        "firstInvocationMilliseconds": 106.449,
+        "minMilliseconds": 94.29,
+        "maxMilliseconds": 150.9,
+        "payloadBytes": 334,
+        "sampleMilliseconds": [
+          104.346,
+          101.287,
+          94.29,
+          105.222,
+          130.925,
+          121.56,
+          130.878,
+          114.54,
+          150.9,
+          116.57
+        ]
+      },
+      "reductionPercent": {
+        "median": 61.3,
+        "p95": 55.1
+      }
+    }
+  ],
+  "limitations": [
+    "A single development host and short bounded sample set are not a cross-machine guarantee.",
+    "Timings include OS process scheduling and process startup; real agent-hook dispatch and external transcript acquisition are not measured.",
+    "First-use SQLite and Codex usage use 10 measured samples; routine append and other scenarios use 20.",
+    "Schema 1 baseline versus schema 2 candidate reflects the delivered configuration contract and makes ratios end-to-end comparisons, not a pure Native AOT comparison."
+  ]
+}
