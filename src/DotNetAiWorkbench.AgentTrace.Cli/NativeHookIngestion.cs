@@ -77,28 +77,46 @@ internal static class NativeHookRecorder
         }
 
         string nativeSession = RequiredString(payload, "session_id");
-        string cwd = RequiredString(payload, "cwd");
+        string? cwd = OptionalString(payload, "cwd");
+        string? observedRoot = UsableCwd(cwd) ? FindGitRoot(cwd!) : null;
+        bool isStart = eventName == "SessionStart";
+        SessionRoute? route = AgentTraceSettings.ReadRoute(source, nativeSession, settingsPath);
+        RepositoryPolicy? initialPolicy = null;
 
-        if (!Path.IsPathFullyQualified(cwd))
+        if (route is null)
         {
-            throw new HookIngestException("payload field 'cwd' must be an absolute path.");
+            if (!isStart || observedRoot is null || !IsAdopted(observedRoot, settingsPath))
+            {
+                return new HookIngestOutcome(false, null);
+            }
+            initialPolicy = ReadPolicy(observedRoot, settingsPath);
+            route = AgentTraceSettings.Bind(source, nativeSession, observedRoot, initialPolicy, settingsPath);
         }
 
-        string? agentId = OptionalString(payload, "agent_id");
-        string? root = FindGitRoot(cwd);
-
-        if (root is null || !IsAdopted(root))
+        string root = route.Root;
+        if (!Directory.Exists(root))
         {
-            return new HookIngestOutcome(false, null);
+            throw new HookIngestException("the original session repository is unavailable; restore it and its configuration.");
+        }
+        if (!IsAdopted(root, settingsPath))
+        {
+            throw new HookIngestException("the original session repository is no longer adopted; restore its AgentTrace configuration before resuming.");
+        }
+        RepositoryPolicy policy = initialPolicy is not null
+            && PathComparer.Equals(Canonical(root), Canonical(observedRoot!))
+                ? initialPolicy
+                : ReadPolicy(root, settingsPath);
+        if (!AgentTraceSettings.SameDestination(route, policy))
+        {
+            throw new HookIngestException("the session destination changed; restore the original storage mapping or start a new session.");
         }
 
         string session = $"{source}:{nativeSession}";
+        string? agentId = OptionalString(payload, "agent_id");
         string actor = agentId is null ? session : $"{session}:{agentId}";
-
-        (CommandCaptureMode mode, string? warning) = CommandCapturePolicy.Effective(
-            settingsPath ?? CommandCapturePolicy.DefaultPath(),
-            root
-        );
+        string boundStorePath = route.StorePath; // Preserve the original normalized spelling used by M0053 cursor identity.
+        ResolvedTrace resolved = new(root, route.Provider, boundStorePath, route.Identifier, policy.CaptureMode, AgentTraceSettings.ResolveSettingsPath(settingsPath));
+        bool cwdOutside = observedRoot is null ? UsableCwd(cwd) && Directory.Exists(cwd) : !PathComparer.Equals(Canonical(observedRoot), Canonical(root));
 
         TraceEvent? item = Translate(
             source,
@@ -108,7 +126,8 @@ internal static class NativeHookRecorder
             agentId,
             session,
             actor,
-            mode == CommandCaptureMode.Full
+            policy.CaptureMode == CommandCaptureMode.Full,
+            cwdOutside
         );
 
         bool usageBoundary = eventName is "SessionStart"
@@ -124,7 +143,7 @@ internal static class NativeHookRecorder
             return new HookIngestOutcome(false, null);
         }
 
-        TraceService service = new(root);
+        TraceService service = new(resolved);
 
         if (item is not null)
         {
@@ -139,9 +158,20 @@ internal static class NativeHookRecorder
         {
         // Usage capture is opportunistic; the lifecycle/operation event above remains recorded and the host hook stays quiet.
         }
-
-        return new HookIngestOutcome(true, warning);
+        return new HookIngestOutcome(true, null);
     }
+
+    private static RepositoryPolicy ReadPolicy(string root, string? settingsPath)
+    {
+        try { return AgentTraceSettings.ReadRepository(root, settingsPath); }
+        catch (TraceException ex) { throw new HookIngestException(ex.Message); }
+    }
+
+    private static bool UsableCwd(string? cwd) => !string.IsNullOrWhiteSpace(cwd) && Path.IsPathFullyQualified(cwd) && Directory.Exists(cwd);
+
+    private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static string Canonical(string path)
+    { string full = Path.GetFullPath(path); string trim = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); return trim.Length == 0 ? full : trim; }
 
     private static TraceEvent? Translate(
         string source,
@@ -151,7 +181,8 @@ internal static class NativeHookRecorder
         string? agentId,
         string session,
         string actor,
-        bool capture
+        bool capture,
+        bool cwdOutside
     )
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -162,7 +193,8 @@ internal static class NativeHookRecorder
             Actor = actor,
             Type = type,
             TimestampUtc = now,
-            Source = source
+            Source = source,
+            CwdOutsideSessionRoot = cwdOutside ? true : null
         };
 
         switch (eventName)
@@ -355,10 +387,10 @@ internal static class NativeHookRecorder
         string? agentId,
         string toolUseId
     )
-        => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "", toolUseId });
+        => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "", toolUseId }, TraceJsonContext.Default.StringArray);
 
-    private static string Scope(string nativeSession, string? agentId)
-        => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "" });
+    private static string Scope(string nativeSession, string? agentId) =>
+        JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "" }, TraceJsonContext.Default.StringArray);
 
     private static JsonObject ParsePayload(string text)
     {
@@ -421,19 +453,10 @@ internal static class NativeHookRecorder
     }
 
     /// <summary>A repository is adopted by a valid root .agenttrace.json or a root .gitignore entry that covers the default store.</summary>
-    internal static bool IsAdopted(string root)
+    internal static bool IsAdopted(string root, string? settingsPath = null)
     {
         if (File.Exists(Path.Combine(root, ".agenttrace.json")))
         {
-            try
-            {
-                TraceRepository.Resolve(root);
-            }
-            catch (TraceException ex)
-            {
-                throw new HookIngestException(ex.Message);
-            }
-
             return true;
         }
 

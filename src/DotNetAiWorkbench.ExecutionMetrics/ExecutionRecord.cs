@@ -184,5 +184,15 @@ public static class ExecutionRecordJson
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static byte[] ToUtf8(ExecutionRecord record) => JsonSerializer.SerializeToUtf8Bytes(record, Options);
+    private static readonly ExecutionMetricsJsonContext Context = new(Options);
+
+    public static byte[] ToUtf8(ExecutionRecord record) => JsonSerializer.SerializeToUtf8Bytes(record, Context.ExecutionRecord);
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.Never
+)]
+[JsonSerializable(typeof(ExecutionRecord))]
+internal partial class ExecutionMetricsJsonContext : JsonSerializerContext { }

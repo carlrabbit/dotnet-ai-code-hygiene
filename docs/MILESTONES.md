@@ -434,3 +434,12 @@ Correction: `docs/milestones/M0053-agenttrace-token-accounting-C4.md` (C3 was pr
 Correction: `docs/milestones/M0053-agenttrace-token-accounting-C5.md`.
 Correction: `docs/milestones/M0053-agenttrace-token-accounting-C6.md`.
 C7 was a focused correction prompt, recorded as the C6 follow-up in the milestone and ledger.
+
+## M0054 — AgentTrace configuration, stable native routing and low-latency Native AOT deployment
+**State:** COMPLETE — owner accepted after independent C1 review (2026-12-17); PR #83, reviewed implementation `43a1b9c5a4f9ae632f61ad1d93ba6d5a25a27ed8`.
+**Mode:** AI-executed; ordinary independent PR review
+
+Repository-owned capture policy and logical SQLite destination selection, one operator-local mapping, common resolver, stable provider-session binding, quiet unattributable callbacks and observational CWD mismatch evidence. Preserve native token accounting, existing stores and transient analytics. Add reproducible process-level benchmarks, early ingest dispatch, efficient storage opening and full win-x64 Native AOT AgentTrace in the existing local deployment. No daemon, orphan logging, real workstation deployment, public package change or history migration.
+
+Primary milestone: `docs/milestones/M0054-agenttrace-configuration-routing.md`.
+Planner-seeded ledger: `.execution/M0054-agenttrace-configuration-routing.md`.

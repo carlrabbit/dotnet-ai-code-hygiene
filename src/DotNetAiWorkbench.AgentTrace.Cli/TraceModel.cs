@@ -80,6 +80,9 @@ internal sealed record TraceEvent
         get; init;
     }
 
+    /// <summary>True only when this hook reported an existing directory rooted outside the session's original worktree.</summary>
+    public bool? CwdOutsideSessionRoot { get; init; }
+
     /// <summary>Opaque native correlation key for hook observations; null when the native payload carried no usable ID.</summary>
     public string? InvocationId
     {
@@ -173,10 +176,6 @@ internal sealed record TraceEvent
     }
 }
 
-internal sealed record TraceConfig(int SchemaVersion, StorageConfig Storage);
-
-internal sealed record StorageConfig(string Provider, string Path);
-
 internal sealed record StoredEvent(long Sequence, TraceEvent Event);
 
 internal sealed record TraceGroup(string Session, IReadOnlyList<StoredEvent> Events);
@@ -210,15 +209,56 @@ internal sealed record EventProjection(
     IReadOnlyList<int> UnmatchedResumes
 );
 
+internal sealed record TraceExportDocument(int SchemaVersion, string Session, string Store, TraceEvent[] Events, TraceDerivedInterpretation Derived);
+internal sealed record TraceExportLine(int SchemaVersion, string RecordType, string? Session = null, string? Store = null, TraceEvent? Event = null, TraceDerivedInterpretation? Value = null);
+internal sealed record TraceDerivedInterpretation(
+    string RecordType,
+    TraceCommandSpan[] Commands,
+    int[] UnmatchedCommandStarts,
+    int[] UnmatchedCommandEnds,
+    RepeatedCommand[] RepeatedCommands,
+    TraceCommandSpan[] Operations,
+    int[] UnmatchedOperationStarts,
+    int[] UnmatchedOperationEnds,
+    TraceCommandSpan[] Pauses,
+    int[] UnmatchedPauses,
+    int[] UnmatchedResumes,
+    TraceActorCoverage[] ActorCoverageMilliseconds,
+    double CommandUnionMilliseconds,
+    double DeclaredOperationUnionMilliseconds,
+    TraceCrossActorOverlap[] CrossActorCommandOverlaps
+);
+internal sealed record TraceCommandSpan(int StartIndex, int EndIndex, double? DurationMilliseconds, bool Ambiguous, bool ClockInvalid, bool? Sensitive = null);
+internal sealed record RepeatedCommand(string Identity, int Count, double DurationMilliseconds, string? Actor, string? Label);
+internal sealed record TraceActorCoverage(string Actor, double CommandCoverageMilliseconds, double OperationCoverageMilliseconds, double PausedMilliseconds);
+internal sealed record TraceCrossActorOverlap(int FirstStartIndex, int SecondStartIndex, string? FirstActor, string? SecondActor, long OverlapMilliseconds);
+internal sealed record SessionsExportDocument(int SchemaVersion, IReadOnlyList<TraceSessionSummary> Sessions);
+
 internal static class TraceJson
 {
-    public static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
+    public static readonly JsonSerializerOptions Options = TraceJsonContext.Default.Options;
+    public static readonly TraceJsonContext Pretty = new(new JsonSerializerOptions(Options) { WriteIndented = true });
 }
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+)]
+[JsonSerializable(typeof(TraceEvent))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(SessionRoute))]
+[JsonSerializable(typeof(TraceSessionSummary))]
+[JsonSerializable(typeof(TraceSessionSummary[]))]
+[JsonSerializable(typeof(TokenUsageCollector.Cursor))]
+[JsonSerializable(typeof(TraceExportDocument))]
+[JsonSerializable(typeof(TraceExportLine))]
+[JsonSerializable(typeof(TraceDerivedInterpretation))]
+[JsonSerializable(typeof(TraceCommandSpan[]))]
+[JsonSerializable(typeof(RepeatedCommand[]))]
+[JsonSerializable(typeof(TraceActorCoverage[]))]
+[JsonSerializable(typeof(TraceCrossActorOverlap[]))]
+[JsonSerializable(typeof(SessionsExportDocument))]
+internal partial class TraceJsonContext : JsonSerializerContext { }
 
 internal static class CommandFingerprint
 {

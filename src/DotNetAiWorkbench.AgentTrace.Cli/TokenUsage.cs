@@ -9,7 +9,7 @@ namespace DotNetAiWorkbench.AgentTrace;
 /// <summary>Incremental, allowlist-only readers for provider transcript JSONL.</summary>
 internal static class TokenUsageCollector
 {
-    private sealed record Cursor(
+    internal sealed record Cursor(
         long Offset,
         long Line,
         bool Initialized,
@@ -25,11 +25,6 @@ internal static class TokenUsageCollector
     {
         public List<string> CodexTurnIds { get; init; } = [];
     }
-
-    private static readonly JsonSerializerOptions CursorOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
 
     public static void Collect(
         string source,
@@ -132,7 +127,7 @@ internal static class TokenUsageCollector
                 string statePath = Path.Combine(stateRoot, key + ".json");
 
                 Cursor cursor = File.Exists(statePath)
-                    ? JsonSerializer.Deserialize<Cursor>(File.ReadAllText(statePath), CursorOptions) ?? new Cursor(
+                    ? JsonSerializer.Deserialize(File.ReadAllText(statePath), TraceJsonContext.Default.Cursor) ?? new Cursor(
                         0,
                         0,
                         false,
@@ -837,7 +832,7 @@ internal static class TokenUsageCollector
             revision,
             captureStatus,
             captureReason,
-            JsonSerializer.Serialize(native),
+            MetricsJson(native),
             String(message, "model"),
             String(record, "version"),
             Time(record),
@@ -890,9 +885,7 @@ internal static class TokenUsageCollector
                     NativeThreadId = threadId,
                     ProviderVersion = c.ProviderVersion,
                     AgentTraceVersion = ProductVersion(),
-                    UsageJson = JsonSerializer.Serialize(
-                        new Dictionary<string, long> { ["model_context_window"] = contextWindow }
-                    )
+                    UsageJson = new JsonObject { ["model_context_window"] = contextWindow }.ToJsonString()
                 },
                 TimeSpan.FromMilliseconds(100)
             );
@@ -994,7 +987,7 @@ internal static class TokenUsageCollector
                 lineEnd,
                 status,
                 status == "complete" ? null : "required-metric-missing-or-invalid",
-                JsonSerializer.Serialize(native),
+                MetricsJson(native),
                 String(payload, "model"),
                 c.ProviderVersion,
                 Time(record),
@@ -1301,11 +1294,31 @@ internal static class TokenUsageCollector
         return result;
     }
 
+    private static string MetricsJson<T>(IEnumerable<KeyValuePair<string, T>> values)
+    {
+        JsonObject node = new();
+        foreach (KeyValuePair<string, T> pair in values)
+        {
+            object? value = pair.Value;
+            node[pair.Key] = value switch
+            {
+                null => null,
+                string text => JsonValue.Create(text),
+                long number => JsonValue.Create(number),
+                int number => JsonValue.Create(number),
+                bool flag => JsonValue.Create(flag),
+                double number => JsonValue.Create(number),
+                _ => throw new InvalidOperationException("Unsupported token metric value.")
+            };
+        }
+        return node.ToJsonString();
+    }
+
     private static void Save(string path, Cursor cursor)
     {
         string temp = path + ".tmp";
 
-        File.WriteAllText(temp, JsonSerializer.Serialize(cursor, CursorOptions), new UTF8Encoding(false));
+        File.WriteAllText(temp, JsonSerializer.Serialize(cursor, TraceJsonContext.Default.Cursor), new UTF8Encoding(false));
         File.Move(temp, path, true);
     }
 }

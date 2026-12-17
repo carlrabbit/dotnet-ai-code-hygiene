@@ -31,7 +31,10 @@ internal interface ITraceStore
 internal sealed record ResolvedTrace(
     string Root,
     string Provider,
-    string StorePath
+    string StorePath,
+    string? Identifier = null,
+    CommandCaptureMode CaptureMode = CommandCaptureMode.Fingerprint,
+    string? SettingsPath = null
 );
 
 internal static class TraceRepository
@@ -60,65 +63,11 @@ internal static class TraceRepository
     }
 
     /// <summary>Pure resolution of the repository root, configured provider and full store path. Opens and creates nothing.</summary>
-    public static ResolvedTrace Resolve(string? explicitRoot)
+    public static ResolvedTrace Resolve(string? explicitRoot, string? settingsPath = null)
     {
         string root = ResolveRoot(explicitRoot);
-        string configFile = Path.Combine(root, ".agenttrace.json");
-        string provider = "jsonl", configuredPath = Path.Combine(".agenttrace", "sessions");
-
-        if (File.Exists(configFile))
-        {
-            try
-            {
-                TraceConfig? config = JsonSerializer.Deserialize<TraceConfig>(
-                    File.ReadAllText(configFile),
-                    TraceJson.Options
-                );
-
-                if (config is null
-                    || config.SchemaVersion != 1
-                    || config.Storage is null
-                    || config.Storage.Provider is not ("sqlite" or "jsonl")
-                    || string.IsNullOrWhiteSpace(config.Storage.Path))
-                {
-                    throw new TraceException(
-                        ".agenttrace.json must use schemaVersion 1 and storage provider 'jsonl' or 'sqlite' with a path."
-                    );
-                }
-
-                provider = config.Storage.Provider;
-                configuredPath = config.Storage.Path;
-
-                if (config.SchemaVersion != 1)
-                {
-                    throw new TraceException($"Unsupported .agenttrace.json schema version {config.SchemaVersion}.");
-                }
-
-                if (provider is not ("jsonl" or "sqlite"))
-                {
-                    throw new TraceException("Invalid .agenttrace.json storage provider; expected 'jsonl' or 'sqlite'.");
-                }
-
-                if (string.IsNullOrWhiteSpace(configuredPath))
-                {
-                    throw new TraceException("Invalid .agenttrace.json storage path; it must not be empty.");
-                }
-            }
-            catch (TraceException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new TraceException($"Invalid .agenttrace.json: {ex.Message}");
-            }
-        }
-
-        string fullPath = Path.IsPathRooted(configuredPath)
-            ? Path.GetFullPath(configuredPath)
-            : Path.GetFullPath(Path.Combine(root, configuredPath));
-
-        return new ResolvedTrace(root, provider, fullPath);
+        RepositoryPolicy policy = AgentTraceSettings.ReadRepository(root, settingsPath);
+        return new ResolvedTrace(root, policy.Provider, policy.StorePath, policy.Identifier, policy.CaptureMode, AgentTraceSettings.ResolveSettingsPath(settingsPath));
     }
 
     /// <summary>
@@ -222,7 +171,7 @@ internal sealed class JsonlTraceStore : ITraceStore
 
                 try
                 {
-                    TraceEvent item = JsonSerializer.Deserialize<TraceEvent>(line, TraceJson.Options) ?? throw new TraceException(
+                    TraceEvent item = JsonSerializer.Deserialize(line, TraceJsonContext.Default.TraceEvent) ?? throw new TraceException(
                         $"Invalid trace record in '{file}'."
                     );
 
@@ -245,7 +194,7 @@ internal sealed class JsonlTraceStore : ITraceStore
     public bool Append(TraceEvent item)
     {
         // TraceService holds this session's cross-process lock across repair and append.
-        byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJson.Options) + "\n");
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJsonContext.Default.TraceEvent) + "\n");
 
         using FileStream stream = new(
             FileFor(item.Session),
@@ -268,7 +217,7 @@ internal sealed class JsonlTraceStore : ITraceStore
     {
         // Token collection never performs an unbounded repair scan of a malformed tail.
         // The cursor remains unchanged and a later callback can retry after ordinary repair.
-        byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJson.Options) + "\n");
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(item, TraceJsonContext.Default.TraceEvent) + "\n");
 
         using FileStream stream = new(
             FileFor(item.Session),
@@ -365,7 +314,7 @@ internal sealed class JsonlTraceStore : ITraceStore
 
         try
         {
-            _ = JsonSerializer.Deserialize<TraceEvent>(tail, TraceJson.Options)
+            _ = JsonSerializer.Deserialize(tail, TraceJsonContext.Default.TraceEvent)
                 ?? throw new TraceException("A valid unterminated JSONL record is not a trace event.");
         }
         catch (JsonException ex)
@@ -424,38 +373,40 @@ internal sealed class SqliteTraceStore : ITraceStore
         Directory.CreateDirectory(Path.GetDirectoryName(Location)!);
         LockDirectory = Location + ".locks";
         Directory.CreateDirectory(LockDirectory);
+        _connectionString = new SqliteConnectionStringBuilder {
+            DataSource = Location,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = true,
+            DefaultTimeout = 10
+        }.ToString();
 
-        using (new SessionLock(LockDirectory, "database-initialization"))
+        // Existing stores never queue behind first-use initialization. A new/empty destination takes the
+        // per-database initialization lock, then rechecks in case another process initialized it first.
+        if (!HasDatabaseBytes())
         {
-            if (File.Exists(Location) && new FileInfo(Location).Length > 0)
+            using (new SessionLock(LockDirectory, "database-initialization"))
             {
-                ValidateExistingDatabase(Location);
+                if (HasDatabaseBytes())
+                {
+                    using SqliteConnection connection = OpenInitializationConnection();
+                    if (!ValidateExistingDatabase(connection))
+                    {
+                        Initialize(connection);
+                    }
+                }
+                else
+                {
+                    using SqliteConnection connection = OpenInitializationConnection();
+                    Initialize(connection);
+                }
             }
-
-            _connectionString = new SqliteConnectionStringBuilder {
-                DataSource = Location,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Pooling = true,
-                DefaultTimeout = 10
-            }.ToString();
-
-            Initialize();
         }
     }
 
-    private static void ValidateExistingDatabase(string path)
+    private bool HasDatabaseBytes() => File.Exists(Location) && new FileInfo(Location).Length > 0;
+
+    private static bool ValidateExistingDatabase(SqliteConnection connection)
     {
-        string connectionString = new SqliteConnectionStringBuilder {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false,
-            DefaultTimeout = 5
-        }.ToString();
-
-        using SqliteConnection connection = new SqliteConnection(connectionString);
-
-        connection.Open();
-
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
 
         {
@@ -473,7 +424,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
         if (names.Count == 0)
         {
-            return; // An empty SQLite database is a valid new destination.
+            return false; // An empty SQLite database is a valid new destination.
         }
 
         if (!names.SetEquals(["trace_meta", "trace_events"]))
@@ -503,6 +454,7 @@ internal sealed class SqliteTraceStore : ITraceStore
         {
             throw new TraceException("Configured AgentTrace SQLite database has an unsupported schema version.");
         }
+        return true;
     }
 
     private static bool ColumnsMatch(
@@ -531,17 +483,107 @@ internal sealed class SqliteTraceStore : ITraceStore
         SqliteConnection connection = new SqliteConnection(_connectionString);
 
         connection.Open();
-
-        using var command = connection.CreateCommand();
-
-        command.CommandText = "PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;";
-        command.ExecuteNonQuery();
         return connection;
     }
 
-    private void Initialize()
+    private SqliteConnection OpenInitializationConnection(TimeSpan? timeout = null)
     {
-        using var connection = Connect();
+        string initializationConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Location,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+            DefaultTimeout = timeout is null ? 10 : Math.Max(0, (int)Math.Ceiling(timeout.Value.TotalSeconds))
+        }.ToString();
+        var connection = new SqliteConnection(initializationConnectionString);
+        connection.Open();
+        return connection;
+    }
+
+    private SqliteConnection ConnectAndValidate(TimeSpan? initializationBudget = null, string? connectionString = null)
+    {
+        SqliteConnection connection = connectionString is null ? Connect() : new SqliteConnection(connectionString);
+        if (connectionString is not null)
+        {
+            connection.Open();
+        }
+
+        bool valid;
+        try
+        {
+            if (initializationBudget is TimeSpan validationBudget)
+            {
+                SetBusyTimeout(connection, validationBudget);
+            }
+            valid = ValidateExistingDatabase(connection);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+        if (valid)
+        {
+            return connection;
+        }
+        connection.Dispose();
+
+        SessionLock? initializationLock;
+        if (initializationBudget is TimeSpan lockBudget)
+        {
+            if (!SessionLock.TryAcquire(LockDirectory, "database-initialization", lockBudget, out initializationLock))
+            {
+                throw new TraceException("SQLite initialization is busy; the event was not recorded and can be retried on a later callback.");
+            }
+        }
+        else
+        {
+            initializationLock = new SessionLock(LockDirectory, "database-initialization");
+        }
+
+        SqliteConnection? initialized = null;
+        try
+        {
+            initialized = OpenInitializationConnection(initializationBudget);
+            if (initializationBudget is TimeSpan connectionBudget)
+            {
+                SetBusyTimeout(initialized, connectionBudget);
+            }
+            if (!ValidateExistingDatabase(initialized))
+            {
+                Initialize(initialized);
+            }
+            if (!ValidateExistingDatabase(initialized))
+            {
+                throw new TraceException("Configured AgentTrace SQLite database remains uninitialized.");
+            }
+            return initialized;
+        }
+        catch
+        {
+            initialized?.Dispose();
+            throw;
+        }
+        finally
+        {
+            initializationLock?.Dispose();
+        }
+    }
+
+    private static void SetBusyTimeout(SqliteConnection connection, TimeSpan budget)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA busy_timeout={(int)Math.Max(1, budget.TotalMilliseconds)};";
+        command.ExecuteNonQuery();
+    }
+
+    private static void Initialize(SqliteConnection connection)
+    {
+        using (var wal = connection.CreateCommand())
+        {
+            wal.CommandText = "PRAGMA journal_mode=WAL;";
+            wal.ExecuteNonQuery();
+        }
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
 
@@ -575,7 +617,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     public IReadOnlyList<StoredEvent> ReadAll()
     {
-        using var connection = Connect();
+        using var connection = ConnectAndValidate();
         using var command = connection.CreateCommand();
 
         command.CommandText = "SELECT sequence, payload FROM trace_events ORDER BY sequence";
@@ -585,7 +627,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
         while (reader.Read())
         {
-            TraceEvent item = JsonSerializer.Deserialize<TraceEvent>(reader.GetString(1), TraceJson.Options) ?? throw new TraceException(
+            TraceEvent item = JsonSerializer.Deserialize(reader.GetString(1), TraceJsonContext.Default.TraceEvent) ?? throw new TraceException(
                 "Invalid SQLite trace record."
             );
 
@@ -597,14 +639,14 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     public bool Append(TraceEvent item)
     {
-        using var connection = Connect();
+        using var connection = ConnectAndValidate();
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
 
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO trace_events(session_key,payload) VALUES($session,$payload)";
         command.Parameters.AddWithValue("$session", item.Session);
-        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(item, TraceJson.Options));
+        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(item, TraceJsonContext.Default.TraceEvent));
         command.ExecuteNonQuery();
         transaction.Commit();
         return false;
@@ -620,21 +662,14 @@ internal sealed class SqliteTraceStore : ITraceStore
             DefaultTimeout = Math.Max(0, (int)Math.Floor(budget.TotalSeconds))
         }.ToString();
 
-        using SqliteConnection connection = new SqliteConnection(bounded);
-
-        connection.Open();
-
-        using var command = connection.CreateCommand();
-
-        command.CommandText = $"PRAGMA busy_timeout={(int)Math.Max(1, budget.TotalMilliseconds)};";
-        command.ExecuteNonQuery();
-
+        using SqliteConnection connection = ConnectAndValidate(budget, bounded);
         using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
 
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO trace_events(session_key,payload) VALUES($session,$payload)";
         command.Parameters.AddWithValue("$session", item.Session);
-        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(item, TraceJson.Options));
+        command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(item, TraceJsonContext.Default.TraceEvent));
         command.ExecuteNonQuery();
         transaction.Commit();
         return false;

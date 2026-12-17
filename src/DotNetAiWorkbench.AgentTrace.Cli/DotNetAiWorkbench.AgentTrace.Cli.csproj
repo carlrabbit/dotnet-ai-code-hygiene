@@ -9,6 +9,10 @@
     <ToolCommandName>agenttrace</ToolCommandName>
     <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts\packages</PackageOutputPath>
     <Description>Local agent-operated session tracing CLI.</Description>
+    <PublishAot Condition="'$(AgentTraceLocalNative)' == 'true'">true</PublishAot>
+    <SelfContained Condition="'$(AgentTraceLocalNative)' == 'true'">true</SelfContained>
+    <RuntimeIdentifier Condition="'$(AgentTraceLocalNative)' == 'true'">win-x64</RuntimeIdentifier>
+    <DefineConstants Condition="'$(AgentTraceLocalNative)' == 'true'">$(DefineConstants);AGENTTRACE_NATIVE_AOT</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.0" />
