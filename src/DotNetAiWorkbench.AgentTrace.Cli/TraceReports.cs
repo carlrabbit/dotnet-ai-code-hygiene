@@ -11,18 +11,47 @@ internal static class TraceReports
 {
     private const int DefaultSummaryTop = 10;
 
-    public static ReportDocument Build(string report, TraceSnapshot snapshot, ReportSelection selection, string store)
+    public static ReportDocument Build(
+        string report,
+        TraceSnapshot snapshot,
+        ReportSelection selection,
+        string store
+    )
     {
-        using var database = new AnalyticalDatabase(snapshot);
+        using AnalyticalDatabase database = new(snapshot);
+
         AnalyticalSelection.Apply(database, snapshot, selection);
-        long sessions = Convert.ToInt64(database.Query("selected", "SELECT COUNT(*) FROM shown_session").Rows[0][0], CultureInfo.InvariantCulture);
-        var header = new List<string>
-        {
+
+        long sessions = report == "tokens"
+            ? Convert.ToInt64(
+                database.Query(
+                    "selected token sessions",
+                    "SELECT COUNT(DISTINCT session) FROM token_captures WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source) " +
+                        "AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)",
+                    ("@actor", selection.Actor),
+                    ("@source", selection.Source),
+                    ("@since", selection.Lower is { } tokenLower
+                        ? CommandDisplay.Utc(tokenLower)
+                        : null),
+                    ("@until", selection.Upper is { } tokenUpper
+                        ? CommandDisplay.Utc(tokenUpper)
+                        : null)
+                ).Rows[0][0],
+                CultureInfo.InvariantCulture
+            )
+            : Convert.ToInt64(
+                database.Query("selected", "SELECT COUNT(*) FROM shown_session").Rows[0][0],
+                CultureInfo.InvariantCulture
+            );
+
+        List<string> header = [
             $"Store: {store}.",
             $"Sessions selected: {sessions} ({selection.ScopeDescription}).",
             $"Time window: {selection.WindowDescription}.",
             $"Filters: {selection.FilterDescription}."
-        };
+        ];
+
         IReadOnlyList<ReportTable> tables = report switch
         {
             "summary" => SummaryTables(database, selection),
@@ -33,22 +62,46 @@ internal static class TraceReports
             "sessions" => new[] { Sessions(database, selection) },
             "gaps" => new[] { Gaps(database) },
             "raw" => new[] { Raw(database, selection) },
+            "tokens" => TokenTables(database, selection),
             _ => throw new TraceException($"Unknown report '{report}'.")
         };
-        return new ReportDocument($"AgentTrace {report} report", header, tables, Notes(database, selection, sessions, store));
+
+        IReadOnlyList<string> notes = Notes(database, selection, sessions, store, report);
+
+        if (report == "tokens")
+        {
+            var tokenNotes = notes.ToList();
+
+            tokenNotes.Add(
+                "Claude rows use the latest reliable request snapshot; Codex rows use additive native response records and deduplicate matching response identities. Cache and reasoning fields are provider-native subsets and are not added into total_tokens."
+            );
+
+            tokenNotes.Add(
+                "Partial capture status marks incomplete coverage. Known counts remain visible; NULL means unknown. Capture-time fallback rows use collection time because transcript time was absent."
+            );
+
+            tokenNotes.Add(
+                "Context capacity is shown separately as the maximum observed gauge, never summed. Provider totals are kept separate."
+            );
+
+            notes = tokenNotes;
+        }
+
+        return new ReportDocument($"AgentTrace {report} report", header, tables, notes);
     }
 
     /// <summary>Compact by default: one row per session, actors, and the top commands by duration and by frequency.</summary>
     private static ReportTable[] SummaryTables(AnalyticalDatabase database, ReportSelection selection)
     {
         int top = selection.Top ?? DefaultSummaryTop;
-        var tables = new List<ReportTable>
-        {
+
+        List<ReportTable> tables = [
             Sessions(database, selection),
             Actors(database, selection),
             Commands("top_commands_by_duration", database, selection, top, byFrequency: false),
             Commands("top_commands_by_frequency", database, selection, top, byFrequency: true)
-        };
+        ];
+
         if (selection.Detailed)
         {
             tables.Add(Timeline(database, selection));
@@ -166,9 +219,19 @@ internal static class TraceReports
     private const string DurationOrder = "g.sum_ms IS NULL, g.sum_ms DESC, g.executions DESC, g.fingerprint";
     private const string FrequencyOrder = "g.executions DESC, g.sum_ms IS NULL, g.sum_ms DESC, g.fingerprint";
 
-    private static ReportTable Commands(string name, AnalyticalDatabase database, ReportSelection selection, int? top, bool byFrequency)
-        => database.Query(name, CommandsSql.Replace("{ORDER}", byFrequency ? FrequencyOrder : DurationOrder, StringComparison.Ordinal),
-            AnalyticalSelection.Parameters(selection, top));
+    private static ReportTable Commands(
+        string name,
+        AnalyticalDatabase database,
+        ReportSelection selection,
+        int? top,
+        bool byFrequency
+    )
+        =>
+            database.Query(
+                name,
+                CommandsSql.Replace("{ORDER}", byFrequency ? FrequencyOrder : DurationOrder, StringComparison.Ordinal),
+                AnalyticalSelection.Parameters(selection, top)
+            );
 
     /// <summary>Operation ranking over matched executions grouped by source, kind and name.</summary>
     private const string OperationsSql = """
@@ -197,7 +260,12 @@ internal static class TraceReports
         LIMIT COALESCE(@top, -1)
         """;
 
-    private static ReportTable Operations(string name, AnalyticalDatabase database, ReportSelection selection, int? top)
+    private static ReportTable Operations(
+        string name,
+        AnalyticalDatabase database,
+        ReportSelection selection,
+        int? top
+    )
         => database.Query(name, OperationsSql, AnalyticalSelection.Parameters(selection, top));
 
     private const string RepeatedSql = """
@@ -259,18 +327,112 @@ internal static class TraceReports
         ORDER BY a.anchor_utc, a.session, COALESCE(a.start_event_id, a.end_event_id, 0)
         """;
 
-    private static ReportTable Anomalies(string name, AnalyticalDatabase database, ReportSelection selection, bool includeFailures)
-        => database.Query(name, AnomaliesSql, AnalyticalSelection.Parameters(selection, includeFailures: includeFailures));
+    private static ReportTable Anomalies(
+        string name,
+        AnalyticalDatabase database,
+        ReportSelection selection,
+        bool includeFailures
+    )
+        =>
+            database.Query(
+                name,
+                AnomaliesSql,
+                AnalyticalSelection.Parameters(selection, includeFailures: includeFailures)
+            );
 
     private const string RawSql = """
         SELECT e.event_id, e.session, e.session_seq AS session_sequence, e.actor, e.source, e.timestamp_utc, e.type,
-               e.command_text, e.command_fingerprint, e.sensitive, e.label, e.kind, e.name, e.exit_code, e.status, e.note, e.invocation_id
+               e.command_text, e.command_fingerprint, e.sensitive, e.label, e.kind, e.name, e.exit_code, e.status, e.note, e.invocation_id,
+               e.usage_identity, e.usage_revision, e.provider_version, e.agenttrace_version, e.capture_status, e.capture_reason,
+               e.usage_model, e.usage_json, e.usage_timestamp_utc
         FROM list_event l JOIN events e ON e.event_id = l.event_id
         ORDER BY e.timestamp_utc, e.session, e.session_seq
         """;
 
     private static ReportTable Raw(AnalyticalDatabase database, ReportSelection selection)
         => database.Query("events", RawSql, AnalyticalSelection.Parameters(selection));
+
+    private static ReportTable[] TokenTables(AnalyticalDatabase database, ReportSelection selection)
+    {
+        List<ReportTable> result = new();
+
+        (string Name, object? Value)[] args = [
+            ("@actor", selection.Actor),
+            ("@source", selection.Source),
+            ("@since", selection.Lower is { } lower ? CommandDisplay.Utc(lower) : null),
+            ("@until", selection.Upper is { } upper ? CommandDisplay.Utc(upper) : null),
+            ("@allSessions", selection.Scope == SessionScopeKind.All ? 1 : 0)
+        ];
+
+        const string time = " AND (@since IS NULL OR COALESCE(source_time_utc,captured_utc) >= @since) AND (@until IS NULL OR COALESCE(source_time_utc,captured_utc) < @until)";
+
+        if (selection.Source is null or "claude")
+        {
+            result.Add(
+                database.Query(
+                    "claude_usage",
+                    "SELECT session,COALESCE(actor,'(unknown)') AS actor,COALESCE(model,'(unknown)') AS model," +
+                        "SUM(input_tokens) AS input_tokens,SUM(output_tokens) AS output_tokens,SUM(cache_creation_input_tokens) AS cache_creation_input_tokens," +
+                        "SUM(cache_read_input_tokens) AS cache_read_input_tokens,SUM(ephemeral_5m_input_tokens) AS ephemeral_5m_input_tokens," +
+                        "SUM(ephemeral_1h_input_tokens) AS ephemeral_1h_input_tokens,GROUP_CONCAT(DISTINCT capture_status) AS capture_statuses," +
+                        "SUM(CASE WHEN source_time_utc IS NULL THEN 1 ELSE 0 END) AS capture_time_fallback_rows FROM claude_usage WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR @source='claude')" + time + " GROUP BY session,actor,model ORDER BY session,actor,model",
+                    args
+                )
+            );
+        }
+
+        if (selection.Source is null or "codex")
+        {
+            result.Add(
+                database.Query(
+                    "codex_usage",
+                    "SELECT session,COALESCE(actor,'(unknown)') AS actor,COALESCE(model,'(unknown)') AS model," +
+                        "SUM(input_tokens) AS input_tokens,SUM(cached_input_tokens) AS cached_input_tokens,SUM(cache_write_input_tokens) AS cache_write_input_tokens,SUM(output_tokens) AS output_tokens," +
+                        "SUM(reasoning_output_tokens) AS reasoning_output_tokens,SUM(total_tokens) AS total_tokens,GROUP_CONCAT(DISTINCT capture_status) AS capture_statuses," +
+                        "SUM(CASE WHEN source_time_utc IS NULL THEN 1 ELSE 0 END) AS capture_time_fallback_rows FROM codex_usage WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR @source='codex')" + time + " GROUP BY session,actor,model ORDER BY session,actor,model",
+                    args
+                )
+            );
+
+            result.Add(
+                database.Query(
+                    "codex_context_capacity",
+                    "SELECT session,COALESCE(actor,'(unknown)') AS actor,'(unknown)' AS model," +
+                        "MAX(model_context_window) AS maximum_observed_context_window FROM codex_context WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR @source='codex')" +
+                        " AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)" +
+                        " GROUP BY session,actor,model ORDER BY session,actor,model",
+                    args
+                )
+            );
+        }
+
+        result.Add(
+            database.Query(
+                "capture_quality",
+                "WITH effective AS (SELECT d.provider,d.provider_version,d.agenttrace_version,d.session,d.actor,d.source_time_utc,d.capture_time_utc," +
+                "CASE WHEN d.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=d.provider AND p.usage_identity=d.usage_identity AND p.session=d.session AND p.actor IS d.actor AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE d.capture_status END effective_status," +
+                    "d.provider || ':' || d.usage_identity quality_identity FROM effective_token_decisions d), " +
+                    "raw AS (SELECT t.provider,t.provider_version,t.agenttrace_version,t.session,t.actor,t.source_time_utc,t.capture_time_utc," +
+                    "CASE WHEN t.capture_status='complete' AND ((t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.capture_identity=t.capture_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id)) OR (t.usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id))) THEN 'recovered' " +
+                    "WHEN t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.native_thread_id=t.native_thread_id AND p.native_turn_id=t.native_turn_id AND p.capture_status='complete' AND p.event_id>t.event_id) THEN 'recovered' ELSE t.capture_status END effective_status," +
+                    "COALESCE(t.capture_identity,t.usage_identity,CAST(t.event_id AS TEXT)) quality_identity,t.event_id " +
+                    "FROM token_captures t WHERE t.usage_identity IS NULL OR NOT EXISTS (SELECT 1 FROM effective_token_decisions d WHERE d.provider=t.provider AND d.usage_identity=t.usage_identity)), " +
+                    "ranked_raw AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY provider,quality_identity ORDER BY event_id DESC) identity_rank FROM raw), " +
+                    "effective_quality AS (SELECT * FROM effective UNION ALL SELECT provider,provider_version,agenttrace_version,session,actor,source_time_utc,capture_time_utc,effective_status,quality_identity FROM ranked_raw WHERE identity_rank=1) " +
+                    "SELECT provider,COALESCE(provider_version,'(unknown)') AS provider_version,COALESCE(agenttrace_version,'(unknown)') AS agenttrace_version," +
+                    "effective_status AS capture_status,COUNT(*) AS capture_records FROM effective_quality WHERE (session IN (SELECT session FROM scope_session) OR (session IS NULL AND @allSessions=1)) " +
+                    "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source) AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) " +
+                    "AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until) GROUP BY provider,provider_version,agenttrace_version,effective_status " +
+                    "ORDER BY provider,provider_version,agenttrace_version,capture_status",
+                args
+            )
+        );
+
+        return result.ToArray();
+    }
 
     /// <summary>Counts that decide which contextual notes apply. They are read from the same selection as the report rows.</summary>
     private const string NoteFlagsSql = """
@@ -284,66 +446,137 @@ internal static class TraceReports
             (SELECT COUNT(*) FROM win_event w JOIN events e ON e.event_id = w.event_id WHERE e.actor IS NULL) AS unspecified_actor_events
         """;
 
-    private static IReadOnlyList<string> Notes(AnalyticalDatabase database, ReportSelection selection, long sessions, string store)
+    private static IReadOnlyList<string> Notes(
+        AnalyticalDatabase database,
+        ReportSelection selection,
+        long sessions,
+        string store,
+        string report
+    )
     {
         object?[] flags = database.Query("notes", NoteFlagsSql).Rows[0];
+
         long Flag(int index) => Convert.ToInt64(flags[index], CultureInfo.InvariantCulture);
 
-        var notes = new List<string>();
+        List<string> notes = new();
+
         if (sessions == 0)
         {
-            notes.Add(selection.Scope == SessionScopeKind.Explicit
-                ? $"No recorded events for session '{selection.SessionKey}' in the configured store; an empty selection is a valid result."
-                : $"No recorded events matched the selection in the configured store ({store}); an empty selection is a valid result.");
+            notes.Add(
+                report == "tokens"
+                    ? "No token usage or capture data matched the selection; no data is not zero consumption."
+                    : selection.Scope == SessionScopeKind.Explicit
+                        ? $"No recorded events for session '{selection.SessionKey}' in the configured store; an empty selection is a valid result."
+                        : $"No recorded events matched the selection in the configured store ({store}); an empty selection is a valid result."
+            );
         }
 
-        notes.Add("Observed windows and coverage are per session: bounded to the selected time window intersected with that session's observed records, and never spanning independent sessions.");
-        notes.Add("Coverage is contextual: it uses session, time, actor and source selection only. --command, --kind, --status and --min-duration change listings and counts, not coverage.");
-        notes.Add("Coverage is an interval union after actor-specific pauses are removed. Unattributed gaps are not model thinking time; they may include latency, human waiting, unwrapped commands, uninstrumented MCP activity or paused intervals.");
-        notes.Add("Durations are UTC timestamp differences between recorded endpoints, not measured process runtimes. A matched execution keeps its full observed duration even when it extends outside the window.");
+        if (report == "summary")
+        {
+            long tokenRows = Convert.ToInt64(
+                database.Query(
+                    "token-note",
+                    "SELECT COUNT(*) FROM token_captures WHERE session IN (SELECT session FROM scope_session) " +
+                        "AND (@actor IS NULL OR actor=@actor) AND (@source IS NULL OR provider=@source) " +
+                        "AND (@since IS NULL OR COALESCE(source_time_utc,capture_time_utc)>=@since) AND (@until IS NULL OR COALESCE(source_time_utc,capture_time_utc)<@until)",
+                    ("@actor", selection.Actor),
+                    ("@source", selection.Source),
+                    ("@since", selection.Lower is { } lower ? CommandDisplay.Utc(lower) : null),
+                    ("@until", selection.Upper is { } upper ? CommandDisplay.Utc(upper) : null)
+                ).Rows[0][0],
+                CultureInfo.InvariantCulture
+            );
+
+            if (tokenRows > 0)
+            {
+                notes.Add(
+                    "Selected sessions include token telemetry or capture diagnostics; see `agenttrace report tokens` for provider-specific usage and quality."
+                );
+            }
+        }
+
+        if (report == "tokens")
+        {
+            return notes;
+        }
+
+        notes.Add(
+            "Observed windows and coverage are per session: bounded to the selected time window intersected with that session's observed records, and never spanning independent sessions."
+        );
+
+        notes.Add(
+            "Coverage is contextual: it uses session, time, actor and source selection only. --command, --kind, --status and --min-duration change listings and counts, not coverage."
+        );
+
+        notes.Add(
+            "Coverage is an interval union after actor-specific pauses are removed. Unattributed gaps are not model thinking time; they may include latency, human waiting, unwrapped commands, uninstrumented MCP activity or paused intervals."
+        );
+
+        notes.Add(
+            "Durations are UTC timestamp differences between recorded endpoints, not measured process runtimes. A matched execution keeps its full observed duration even when it extends outside the window."
+        );
+
         if (selection.MinDurationMs is not null)
         {
-            notes.Add("--min-duration applies to executions only. command_pairs, operation_pairs, failures and anomalies count executions with a known duration at or above the threshold, so unmatched and unknown-duration executions are left out of them. events and context_events count recorded records and are not filtered by duration.");
+            notes.Add(
+                "--min-duration applies to executions only. command_pairs, operation_pairs, failures and anomalies count executions with a known duration at or above the threshold, so unmatched and unknown-duration executions are left out of them. events and context_events count recorded records and are not filtered by duration."
+            );
         }
 
         if (sessions > 1)
         {
-            notes.Add("Coverage and gap totals across several sessions are sums of per-session figures. Sessions may overlap in time, so these are not wall-clock time.");
+            notes.Add(
+                "Coverage and gap totals across several sessions are sums of per-session figures. Sessions may overlap in time, so these are not wall-clock time."
+            );
         }
 
         if (Flag(0) > 0)
         {
-            notes.Add("Ambiguous FIFO pairings are estimates and are flagged. Identical overlapping commands pair first in, first out; distinct --label values avoid the ambiguity.");
+            notes.Add(
+                "Ambiguous FIFO pairings are estimates and are flagged. Identical overlapping commands pair first in, first out; distinct --label values avoid the ambiguity."
+            );
         }
 
         if (Flag(1) > 0)
         {
-            notes.Add("AMBIGUOUS pause/resume FIFO interpretation: identical overlapping pauses of one actor pair first in, first out, so that actor's pause coverage is an estimate for the affected session.");
+            notes.Add(
+                "AMBIGUOUS pause/resume FIFO interpretation: identical overlapping pauses of one actor pair first in, first out, so that actor's pause coverage is an estimate for the affected session."
+            );
         }
 
         if (Flag(2) > 0)
         {
-            notes.Add("Invalid-clock pairs (end before start) have no duration, so they are counted as anomalies and add nothing to duration totals. A recorded failed status or nonzero exit code still counts as a failure.");
+            notes.Add(
+                "Invalid-clock pairs (end before start) have no duration, so they are counted as anomalies and add nothing to duration totals. A recorded failed status or nonzero exit code still counts as a failure."
+            );
         }
 
         if (Flag(3) > 0)
         {
-            notes.Add("Hook-observed records are observations at documented native hook callbacks, not complete process monitoring. Native exit codes are never inferred, and an observed result is neither success nor failure.");
+            notes.Add(
+                "Hook-observed records are observations at documented native hook callbacks, not complete process monitoring. Native exit codes are never inferred, and an observed result is neither success nor failure."
+            );
         }
 
         if (Flag(4) > 0)
         {
-            notes.Add("Manual command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands.");
+            notes.Add(
+                "Manual command activity and outcomes are agent-reported; the recorder does not execute or independently verify commands."
+            );
         }
 
         if (Flag(5) > 0)
         {
-            notes.Add("Sensitive commands are identified only by unkeyed SHA-256 fingerprints. These support matching; they do not protect low-entropy secrets from guessing.");
+            notes.Add(
+                "Sensitive commands are identified only by unkeyed SHA-256 fingerprints. These support matching; they do not protect low-entropy secrets from guessing."
+            );
         }
 
         if (Flag(6) > 0)
         {
-            notes.Add("Actor attribution is incomplete where callers omitted --actor; independent writers may share an undifferentiated stream.");
+            notes.Add(
+                "Actor attribution is incomplete where callers omitted --actor; independent writers may share an undifferentiated stream."
+            );
         }
 
         return notes;

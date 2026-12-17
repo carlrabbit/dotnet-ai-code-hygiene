@@ -1,7 +1,6 @@
 {
   "sessionStart": {
     "session_id": "codex-thread-1",
-    "transcript_path": "/example/.codex/sessions/transcript.jsonl",
     "cwd": "{{CWD}}",
     "hook_event_name": "SessionStart",
     "model": "example-model"
