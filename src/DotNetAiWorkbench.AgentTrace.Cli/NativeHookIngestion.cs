@@ -158,7 +158,6 @@ internal static class NativeHookRecorder
         {
         // Usage capture is opportunistic; the lifecycle/operation event above remains recorded and the host hook stays quiet.
         }
-
         return new HookIngestOutcome(true, null);
     }
 

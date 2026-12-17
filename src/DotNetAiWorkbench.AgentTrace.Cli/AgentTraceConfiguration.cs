@@ -17,6 +17,7 @@ internal sealed record RepositoryPolicy(string Provider, string? Identifier, str
 internal static class AgentTraceSettings
 {
     private const int Schema = 2;
+    private const int RouteSchema = 1;
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DotNetAiWorkbench", "agenttrace-settings.json");
     private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -211,7 +212,16 @@ internal static class AgentTraceSettings
         try
         {
             SessionRoute? route = JsonSerializer.Deserialize(File.ReadAllText(path), TraceJsonContext.Default.SessionRoute);
-            if (route is null || route.Source != source || route.NativeSession != nativeSession || !Path.IsPathFullyQualified(route.Root) || !Path.IsPathFullyQualified(route.StorePath))
+            if (route is null
+                || route.SchemaVersion != RouteSchema
+                || route.Source != source
+                || string.IsNullOrWhiteSpace(route.NativeSession)
+                || route.NativeSession != nativeSession
+                || !Path.IsPathFullyQualified(route.Root)
+                || !Path.IsPathFullyQualified(route.StorePath)
+                || route.Provider is not ("jsonl" or "sqlite")
+                || route.Provider == "sqlite" && !ValidIdentifier(route.Identifier)
+                || route.Provider == "jsonl" && route.Identifier is not null)
             {
                 throw new HookIngestException("session route metadata is invalid; restore its original repository configuration.");
             }
@@ -232,13 +242,13 @@ internal static class AgentTraceSettings
         string directory = RoutesDirectory(settingsPath);
         Directory.CreateDirectory(directory);
         string path = RouteFile(source, nativeSession, settingsPath);
-        using FileStream held = AcquireLock(path + ".lock");
+        using FileStream held = AcquireRouteLock(path + ".lock");
         SessionRoute? current = ReadRoute(source, nativeSession, settingsPath);
         if (current is not null)
         {
             return current;
         }
-        SessionRoute route = new(source, nativeSession, Path.GetFullPath(root), policy.Provider, policy.Identifier, policy.StorePath);
+        SessionRoute route = new(RouteSchema, source, nativeSession, Path.GetFullPath(root), policy.Provider, policy.Identifier, policy.StorePath);
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -304,8 +314,42 @@ internal static class AgentTraceSettings
     private static bool IsWithin(string child, string parent)
     { string p = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar; return child.StartsWith(p, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal); }
     private static FileStream AcquireLock(string path)
-    { for (int i = 0; ; i++) { try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); } catch (IOException) when (i < 3000) { Thread.Sleep(10); } } }
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(30))
+        {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException ex) when (IsLockContention(ex)) { Thread.Sleep(20); }
+        }
+        throw new TraceException("AgentTrace settings are busy; retry the configuration command.");
+    }
+
+    private static FileStream AcquireRouteLock(string path)
+    {
+        // Hook invocations have a five-second external timeout; reserve at least two seconds for routing and the event append.
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        TimeSpan budget = TimeSpan.FromSeconds(3);
+        while (timer.Elapsed < budget)
+        {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException ex) when (IsLockContention(ex))
+            {
+                if (timer.Elapsed < budget)
+                {
+                    Thread.Sleep(10);
+                }
+            }
+        }
+        throw new HookIngestException("session route is busy; retry on a later callback.");
+    }
+
+    private static bool IsLockContention(IOException exception)
+    {
+        // Windows reports sharing/lock violations; Unix reports EAGAIN for an exclusive file lock collision.
+        int code = exception.HResult & 0xFFFF;
+        return code is 11 or 32 or 33;
+    }
     internal sealed record CentralSettings(Dictionary<string, string> Locations);
 }
 
-internal sealed record SessionRoute(string Source, string NativeSession, string Root, string Provider, string? Identifier, string StorePath);
+internal sealed record SessionRoute(int SchemaVersion, string Source, string NativeSession, string Root, string Provider, string? Identifier, string StorePath);

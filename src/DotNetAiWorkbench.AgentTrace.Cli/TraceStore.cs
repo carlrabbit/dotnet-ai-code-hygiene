@@ -373,38 +373,40 @@ internal sealed class SqliteTraceStore : ITraceStore
         Directory.CreateDirectory(Path.GetDirectoryName(Location)!);
         LockDirectory = Location + ".locks";
         Directory.CreateDirectory(LockDirectory);
+        _connectionString = new SqliteConnectionStringBuilder {
+            DataSource = Location,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = true,
+            DefaultTimeout = 10
+        }.ToString();
 
-        using (new SessionLock(LockDirectory, "database-initialization"))
+        // Existing stores never queue behind first-use initialization. A new/empty destination takes the
+        // per-database initialization lock, then rechecks in case another process initialized it first.
+        if (!HasDatabaseBytes())
         {
-            bool initialized = File.Exists(Location) && new FileInfo(Location).Length > 0 && ValidateExistingDatabase(Location);
-
-            _connectionString = new SqliteConnectionStringBuilder {
-                DataSource = Location,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Pooling = true,
-                DefaultTimeout = 10
-            }.ToString();
-
-            if (!initialized)
+            using (new SessionLock(LockDirectory, "database-initialization"))
             {
-                Initialize();
+                if (HasDatabaseBytes())
+                {
+                    using SqliteConnection connection = OpenInitializationConnection();
+                    if (!ValidateExistingDatabase(connection))
+                    {
+                        Initialize(connection);
+                    }
+                }
+                else
+                {
+                    using SqliteConnection connection = OpenInitializationConnection();
+                    Initialize(connection);
+                }
             }
         }
     }
 
-    private static bool ValidateExistingDatabase(string path)
+    private bool HasDatabaseBytes() => File.Exists(Location) && new FileInfo(Location).Length > 0;
+
+    private static bool ValidateExistingDatabase(SqliteConnection connection)
     {
-        string connectionString = new SqliteConnectionStringBuilder {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false,
-            DefaultTimeout = 5
-        }.ToString();
-
-        using SqliteConnection connection = new SqliteConnection(connectionString);
-
-        connection.Open();
-
         HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
 
         {
@@ -481,17 +483,102 @@ internal sealed class SqliteTraceStore : ITraceStore
         SqliteConnection connection = new SqliteConnection(_connectionString);
 
         connection.Open();
-
-        using var command = connection.CreateCommand();
-
-        command.CommandText = "PRAGMA busy_timeout=10000;";
-        command.ExecuteNonQuery();
         return connection;
     }
 
-    private void Initialize()
+    private SqliteConnection OpenInitializationConnection(TimeSpan? timeout = null)
     {
-        using var connection = Connect();
+        string initializationConnectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = Location,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+            DefaultTimeout = timeout is null ? 10 : Math.Max(0, (int)Math.Ceiling(timeout.Value.TotalSeconds))
+        }.ToString();
+        var connection = new SqliteConnection(initializationConnectionString);
+        connection.Open();
+        return connection;
+    }
+
+    private SqliteConnection ConnectAndValidate(TimeSpan? initializationBudget = null, string? connectionString = null)
+    {
+        SqliteConnection connection = connectionString is null ? Connect() : new SqliteConnection(connectionString);
+        if (connectionString is not null)
+        {
+            connection.Open();
+        }
+
+        bool valid;
+        try
+        {
+            if (initializationBudget is TimeSpan validationBudget)
+            {
+                SetBusyTimeout(connection, validationBudget);
+            }
+            valid = ValidateExistingDatabase(connection);
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+        if (valid)
+        {
+            return connection;
+        }
+        connection.Dispose();
+
+        SessionLock? initializationLock;
+        if (initializationBudget is TimeSpan lockBudget)
+        {
+            if (!SessionLock.TryAcquire(LockDirectory, "database-initialization", lockBudget, out initializationLock))
+            {
+                throw new TraceException("SQLite initialization is busy; the event was not recorded and can be retried on a later callback.");
+            }
+        }
+        else
+        {
+            initializationLock = new SessionLock(LockDirectory, "database-initialization");
+        }
+
+        SqliteConnection? initialized = null;
+        try
+        {
+            initialized = OpenInitializationConnection(initializationBudget);
+            if (initializationBudget is TimeSpan connectionBudget)
+            {
+                SetBusyTimeout(initialized, connectionBudget);
+            }
+            if (!ValidateExistingDatabase(initialized))
+            {
+                Initialize(initialized);
+            }
+            if (!ValidateExistingDatabase(initialized))
+            {
+                throw new TraceException("Configured AgentTrace SQLite database remains uninitialized.");
+            }
+            return initialized;
+        }
+        catch
+        {
+            initialized?.Dispose();
+            throw;
+        }
+        finally
+        {
+            initializationLock?.Dispose();
+        }
+    }
+
+    private static void SetBusyTimeout(SqliteConnection connection, TimeSpan budget)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA busy_timeout={(int)Math.Max(1, budget.TotalMilliseconds)};";
+        command.ExecuteNonQuery();
+    }
+
+    private static void Initialize(SqliteConnection connection)
+    {
         using (var wal = connection.CreateCommand())
         {
             wal.CommandText = "PRAGMA journal_mode=WAL;";
@@ -530,7 +617,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     public IReadOnlyList<StoredEvent> ReadAll()
     {
-        using var connection = Connect();
+        using var connection = ConnectAndValidate();
         using var command = connection.CreateCommand();
 
         command.CommandText = "SELECT sequence, payload FROM trace_events ORDER BY sequence";
@@ -552,7 +639,7 @@ internal sealed class SqliteTraceStore : ITraceStore
 
     public bool Append(TraceEvent item)
     {
-        using var connection = Connect();
+        using var connection = ConnectAndValidate();
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
 
@@ -575,16 +662,9 @@ internal sealed class SqliteTraceStore : ITraceStore
             DefaultTimeout = Math.Max(0, (int)Math.Floor(budget.TotalSeconds))
         }.ToString();
 
-        using SqliteConnection connection = new SqliteConnection(bounded);
-
-        connection.Open();
-
-        using var command = connection.CreateCommand();
-
-        command.CommandText = $"PRAGMA busy_timeout={(int)Math.Max(1, budget.TotalMilliseconds)};";
-        command.ExecuteNonQuery();
-
+        using SqliteConnection connection = ConnectAndValidate(budget, bounded);
         using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
 
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO trace_events(session_key,payload) VALUES($session,$payload)";

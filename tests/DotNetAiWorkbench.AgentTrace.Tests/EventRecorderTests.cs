@@ -242,6 +242,36 @@ public sealed class EventRecorderTests
     }
 
     [Test]
+    public async Task ExistingSqliteAppendDoesNotWaitForFirstUseInitializationLock()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "agenttrace-existing-sqlite-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string database = Path.Combine(root, "trace.db");
+        try
+        {
+            var firstUse = new SqliteTraceStore(database);
+            firstUse.Append(new TraceEvent { Session = "steady", Type = "mark", TimestampUtc = DateTimeOffset.UtcNow, Note = "first" });
+
+            using (new SessionLock(database + ".locks", "database-initialization"))
+            {
+                var existing = new SqliteTraceStore(database);
+                existing.Append(new TraceEvent { Session = "steady", Type = "mark", TimestampUtc = DateTimeOffset.UtcNow, Note = "second" });
+                IReadOnlyList<StoredEvent> rows = existing.ReadAll();
+                await Assert.That(rows.Count).IsEqualTo(2);
+                await Assert.That(rows.Select(row => row.Event.Note ?? "")).IsEquivalentTo(["first", "second"]);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Test]
     public async Task JsonlStorageCannotEscapeTheRepositoryWorktree()
     {
         string externalJsonl = Path.Combine(Path.GetTempPath(), "agenttrace-jsonl-shared-" + Guid.NewGuid().ToString("N"));

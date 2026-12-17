@@ -248,6 +248,111 @@ public sealed class NativeHookTests
     }
 
     [Test]
+    public async Task RouteSchemaAndKeyAreValidatedAndBindingContentionIsBounded()
+    {
+        using HookFixture fx = new();
+        string origin = fx.NewRepo("route-version-origin");
+        string other = fx.NewRepo("route-version-other");
+        string route = AgentTraceSettings.RouteFile("codex", "route-version-session", fx.SettingsPath);
+        JsonObject start = HookFixture.Payload("codex", "sessionStart", origin);
+        start["session_id"] = "route-version-session";
+        await Assert.That((await fx.Ingest("codex", start, origin, settings: fx.SettingsPath)).ExitCode).IsEqualTo(0);
+
+        JsonObject stored = JsonNode.Parse(await File.ReadAllTextAsync(route))!.AsObject();
+        await Assert.That(stored["schemaVersion"]!.GetValue<int>()).IsEqualTo(1);
+        byte[] validRoute = await File.ReadAllBytesAsync(route);
+        stored["schemaVersion"] = 2;
+        await File.WriteAllTextAsync(route, stored.ToJsonString());
+        byte[] corruptRoute = await File.ReadAllBytesAsync(route);
+
+        JsonObject callback = HookFixture.Payload("codex", "preShell", other);
+        callback["session_id"] = "route-version-session";
+        ProcessResult rejected = await fx.Ingest("codex", callback, other, settings: fx.SettingsPath);
+        await Assert.That(rejected.ExitCode).IsEqualTo(1);
+        await Assert.That(rejected.Stderr).Contains("session route metadata is invalid");
+        await Assert.That(rejected.Stderr).DoesNotContain(origin);
+        await Assert.That(await File.ReadAllBytesAsync(route)).IsEquivalentTo(corruptRoute);
+        await Assert.That(Directory.Exists(Path.Combine(other, ".agenttrace"))).IsFalse();
+
+        stored["schemaVersion"] = 1;
+        stored["nativeSession"] = "different-key";
+        await File.WriteAllTextAsync(route, stored.ToJsonString());
+        ProcessResult wrongKey = await fx.Ingest("codex", callback, other, settings: fx.SettingsPath);
+        await Assert.That(wrongKey.ExitCode).IsEqualTo(1);
+        await Assert.That(wrongKey.Stderr).Contains("session route metadata is invalid");
+        await File.WriteAllBytesAsync(route, validRoute);
+        stored = JsonNode.Parse(await File.ReadAllTextAsync(route))!.AsObject();
+        stored.Remove("storePath");
+        await File.WriteAllTextAsync(route, stored.ToJsonString());
+        ProcessResult missingRequired = await fx.Ingest("codex", callback, other, settings: fx.SettingsPath);
+        await Assert.That(missingRequired.ExitCode).IsEqualTo(1);
+        await Assert.That(missingRequired.Stderr).Contains("session route metadata");
+
+        await File.WriteAllBytesAsync(route, validRoute);
+        stored = JsonNode.Parse(await File.ReadAllTextAsync(route))!.AsObject();
+        stored.Remove("schemaVersion");
+        await File.WriteAllTextAsync(route, stored.ToJsonString());
+        ProcessResult missingVersion = await fx.Ingest("codex", callback, other, settings: fx.SettingsPath);
+        await Assert.That(missingVersion.ExitCode).IsEqualTo(1);
+        await Assert.That(missingVersion.Stderr).Contains("session route metadata");
+
+        string contendedSession = "route-lock-contention";
+        string contendedRoute = AgentTraceSettings.RouteFile("codex", contendedSession, fx.SettingsPath);
+        Directory.CreateDirectory(AgentTraceSettings.RoutesDirectory(fx.SettingsPath));
+        string originLog = Directory.EnumerateFiles(Path.Combine(origin, ".agenttrace", "sessions"), "*.jsonl").Single();
+        byte[] originBytes = await File.ReadAllBytesAsync(originLog);
+        using FileStream held = new(contendedRoute + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        JsonObject independentStart = HookFixture.Payload("codex", "sessionStart", other);
+        independentStart["session_id"] = "independent-route-key";
+        ProcessResult independent = await fx.Ingest("codex", independentStart, other, settings: fx.SettingsPath);
+        await Assert.That(independent.ExitCode).IsEqualTo(0);
+        await Assert.That(File.Exists(AgentTraceSettings.RouteFile("codex", "independent-route-key", fx.SettingsPath))).IsTrue();
+
+        JsonObject contendedStart = HookFixture.Payload("codex", "sessionStart", origin);
+        contendedStart["session_id"] = contendedSession;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        ProcessResult busy = await fx.Ingest("codex", contendedStart, origin, settings: fx.SettingsPath);
+        timer.Stop();
+        await Assert.That(busy.ExitCode).IsEqualTo(1);
+        await Assert.That(busy.Stderr).Contains("session route is busy; retry on a later callback");
+        await Assert.That(timer.Elapsed < TimeSpan.FromSeconds(5)).IsTrue();
+        await Assert.That(File.Exists(contendedRoute)).IsFalse();
+        await Assert.That(await File.ReadAllBytesAsync(originLog)).IsEquivalentTo(originBytes);
+        using JsonDocument independentEvents = await fx.Export(other, "codex:independent-route-key");
+        await Assert.That(independentEvents.RootElement.GetProperty("events").GetArrayLength()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ConcurrentSessionStartsKeepOneAtomicProviderSessionBinding()
+    {
+        using HookFixture fx = new();
+        string firstRoot = fx.NewRepo("same-key-first-root");
+        string secondRoot = fx.NewRepo("same-key-second-root");
+        const string nativeSession = "same-key-race";
+        JsonObject firstPayload = HookFixture.Payload("codex", "sessionStart", firstRoot);
+        JsonObject secondPayload = HookFixture.Payload("codex", "sessionStart", secondRoot);
+        firstPayload["session_id"] = nativeSession;
+        secondPayload["session_id"] = nativeSession;
+
+        ProcessResult[] starts = await Task.WhenAll(
+            fx.Ingest("codex", firstPayload, firstRoot, settings: fx.SettingsPath),
+            fx.Ingest("codex", secondPayload, secondRoot, settings: fx.SettingsPath)
+        );
+        await Assert.That(starts.Select(result => result.ExitCode)).IsEquivalentTo([0, 0]);
+
+        string routePath = AgentTraceSettings.RouteFile("codex", nativeSession, fx.SettingsPath);
+        JsonObject route = JsonNode.Parse(await File.ReadAllTextAsync(routePath))!.AsObject();
+        string boundRoot = route["root"]!.GetValue<string>();
+        await Assert.That(boundRoot == firstRoot || boundRoot == secondRoot).IsTrue();
+        string otherRoot = boundRoot == firstRoot ? secondRoot : firstRoot;
+        using JsonDocument exported = await fx.Export(boundRoot, "codex:" + nativeSession);
+        JsonElement events = exported.RootElement.GetProperty("events");
+        await Assert.That(events.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(events.EnumerateArray().Count(item => item.TryGetProperty("cwdOutsideSessionRoot", out JsonElement mismatch) && mismatch.GetBoolean())).IsEqualTo(1);
+        await Assert.That(Directory.Exists(Path.Combine(otherRoot, ".agenttrace"))).IsFalse();
+    }
+
+    [Test]
     public async Task ConcurrentIdenticalCommandsPairByNativeInvocationNotArrivalOrder()
     {
         using HookFixture fx = new();

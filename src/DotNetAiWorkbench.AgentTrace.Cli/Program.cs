@@ -614,7 +614,7 @@ Command configCommand = new("config", "Inspect repository configuration and mana
 }
 root.Subcommands.Add(configCommand);
 
-// Native hook ingestion: one documented payload on stdin, no stdout, never exit 2, never blocking. Deliberately bypasses the
+// Native hook ingestion: one documented payload on stdin, no stdout, never exit 2, with bounded lock waits. Deliberately bypasses the
 // metrics wrapper and the generic Catch so that no metrics are enabled implicitly and only exit 0 or 1 is returned.
 Command ingest = new Command(
     "ingest",
@@ -625,7 +625,7 @@ foreach (string source in new[] { "claude", "codex" })
 {
     Command ingestSource = new Command(
         source,
-        $"Read one {source} hook JSON payload from stdin. Prints nothing on success or skip; exits 1 with a sanitized message on malformed supported input."
+        $"Read one {source} hook JSON payload from stdin. Prints nothing on success or skip; exits 1 with a sanitized message on malformed input, invalid configuration or bounded lock contention."
     );
 
     // Test seam only: registered hooks never pass it, so the installed default operator settings file is used.
@@ -781,7 +781,6 @@ static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 static int IngestHookPayload(string source, string? settingsArgument)
 {
     string payload;
-
     try
     {
         payload = Console.In.ReadToEnd();
@@ -790,7 +789,6 @@ static int IngestHookPayload(string source, string? settingsArgument)
     {
         payload = string.Empty;
     }
-
     try
     {
         string? settingsPath = null;

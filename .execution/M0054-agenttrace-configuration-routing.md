@@ -3,7 +3,7 @@
 > Planner-seeded operational inventory. The milestone is authoritative; this is not a test-to-obligation matrix.
 
 **Milestone:** docs/milestones/M0054-agenttrace-configuration-routing.md
-**Updated:** 2026-12-17 (implementation, complete validation, native deployment smoke and benchmarks complete)
+**Updated:** 2026-12-17 (C1 implementation and complete AgentTrace validation; final native artifact and benchmark evidence pending)
 
 ## Planned obligations
 
@@ -12,14 +12,14 @@
 | AC-01 | Source-local provider/identifier and consistent command-capture policy | complete | Schema-2 repository policy drives both manual and native capture; focused capture/config tests pass. |
 | AC-02 | Central named SQLite locations, atomic administration and effective-config inspection | complete | Set/list/remove is atomic and non-destructive; show is read-only. Focused admin/fail-closed tests pass. |
 | AC-03 | One destination resolver across recording, reading and destination protection | complete | Manual, hook, readers, SQL and metrics use the resolved destination; tested actual SQLite/JSONL stores and metrics protection. |
-| AC-04 | Durable provider-native session-to-origin/destination binding and lifecycle | reopened | Hashed locked route records pin provider sessions across processes/cwd changes; remap refusal and restoration tested. |
+| AC-04 | Durable provider-native session-to-origin/destination binding and lifecycle | in progress | Route metadata now carries schema version 1 and validates its complete key/destination contract; binding lock is capped at three seconds. Focused schema, key, malformed metadata, contention, and concurrent binding regressions pass; final published-binary proof pending. |
 | AC-05 | Quiet unattributable skips and observed-root mismatch evidence without orphan logs | complete | Unknown sessions skip silently; valid root mismatch is true-only in raw/SQL, missing cwd remains attributable. |
 | AC-06 | Preservation of native event and integrated M0053 token accounting, manual and analytical semantics | complete | M0053 `TokenUsageTests` 22/22 and full AgentTrace 84/84 passed; additive SQL mismatch field and export contracts verified. |
-| AC-07 | Repeatable opt-in process benchmarks and comparable baseline/native latency evidence | reopened | Exact published M0053 and final native artifacts measured with the same fresh-process harness; raw samples, artifact SHA-256, host and limitations are in `docs/research/experiments/M0054/benchmark-results.json`. Native median reductions were 61.3–83.1% across seven cells. |
-| AC-08 | Early ingestion dispatch and economical storage path preserving correctness | reopened | Exact registered ingest bypasses the command graph; existing SQLite avoids recurring DDL/journal changes; first-use remains locked/WAL-backed. Full AgentTrace validation passed. |
-| AC-09 | Whole AgentTrace CLI Native AOT win-x64 with published-binary behavior | complete | Final clean-commit Native AOT executable passed the disposable published-binary checks for configuration, hooks, reports, SQL, exports, metrics and embedded assets; SHA-256 is recorded with benchmark evidence. |
+| AC-07 | Repeatable opt-in process benchmarks and comparable baseline/native latency evidence | in progress | Harness now covers PostToolUse, SQLite SessionStart, 10k-row SQLite, Claude, changed-CWD, and unknown-session with exact fixture verification. Even-count medians are corrected from retained raw baseline/previous-candidate samples. Final candidate samples and revised durable statistics pending. |
+| AC-08 | Early ingestion dispatch and economical storage path preserving correctness | in progress | Existing SQLite append now validates and records through one connection without waiting on first-use lock; first-use remains initialization-locked/WAL-backed. Focused regression and final AgentTrace validation pass; final native smoke pending. |
+| AC-09 | Whole AgentTrace CLI Native AOT win-x64 with published-binary behavior | complete | Unaffected deployment verification remains valid. C1 final candidate requires the single requested native publish and focused published-binary regression before closure. |
 | AC-10 | Standard local deployment installs and safely replaces genuine native AgentTrace beside managed Autoformat | complete | One clean-source deployment smoke passed: genuine x64 PE with no CLR header or managed AgentTrace runtime sidecars, managed Autoformat preserved, PATH/build identity, channel isolation, recognition, replacement, recovery and refusal checks. No workstation state was touched. |
-| DOC-01 | Direct documentation, help, skill, manual transition, deployment and benchmark instructions | reopened | README, architecture, engineering, planning extension, embedded skill and deployment/help text updated. |
+| DOC-01 | Direct documentation, help, skill, manual transition, deployment and benchmark instructions | in progress | README, architecture, engineering, embedded skill and ingest help explain the route schema, bounded contention response and corrected benchmark matrix/statistics. Final result references pending. |
 
 ## Implementation progress / resume context
 
@@ -42,4 +42,6 @@ Preserve every obligation ID. Keep entries current through checkpoints and inter
 
 ## C1 review correction
 
-AC-04, AC-07, AC-08 and DOC-01 reopened; prior completion evidence retained as historical. See milestone C1. Revalidate affected AC-06/09 behavior without duplicating unaffected checks. Pending implementation.
+AC-04, AC-07, AC-08 and DOC-01 reopened; prior completion evidence retained as historical. Route schema/lock and SQLite single-connection changes are implemented. Focused regressions passed: `NativeHookTests.RouteSchemaAndKeyAreValidatedAndBindingContentionIsBounded` (1/1, 5.646 s), `NativeHookTests.ConcurrentSessionStartsKeepOneAtomicProviderSessionBinding` (1/1, 1.845 s), and `EventRecorderTests.ExistingSqliteAppendDoesNotWaitForFirstUseInitializationLock` (1/1, 1.456 s). Final declared AgentTrace validation `eng/agenttrace/validate.ps1` passed 87/87, 0 failed/skipped, 41.2 s. Final native publish, smoke, and corrected performance evidence pending.
+
+Correction latency diagnostic samples are retained in `docs/research/experiments/M0054/latency-diagnostic.json`. Temporary stage instrumentation was removed from product source before final validation. It measured managed Release execution with synthetic payloads and process timings as follows (median ms): JSONL stdin 3.700, parse 5.136, route lookup/bind 29.508, policy destination check 4.901, translation 3.837, store open 0.956, durable append 34.867; SQLite stdin 3.929, parse 5.242, route lookup/bind 27.483, policy check 5.889, translation 3.782, store open 14.746, SQLite open/identity validation 44.805, transaction commit 49.168, durable append 96.332. These separately measured stage distributions identify configuration/routing and storage/durability work as callback costs; they are not subtracted from process measurements because they are instrumented managed runs and not the final Native AOT process. Final candidate results will qualify residual latency without weakening recording guarantees.
