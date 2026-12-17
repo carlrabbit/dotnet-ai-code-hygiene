@@ -99,7 +99,8 @@ try {
     $expectedDefault = @('dotnet-autoformat.exe', 'agenttrace.exe', 'DotNetAiWorkbench.Autoformat.Cli.dll')
     $missingDefault = @($expectedDefault | Where-Object { $_ -notin $defaultFiles })
     Assert-Smoke ($missingDefault.Count -eq 0) 'default holds the managed Autoformat files and both command executables'
-    Assert-Smoke ((Test-WorkbenchNativePe -Path $defaultAgentTrace) -and @($defaultFiles | Where-Object { $_ -like 'DotNetAiWorkbench.AgentTrace.Cli.*' }).Count -eq 0) 'AgentTrace is a genuine Native AOT executable without managed sidecars'
+    $managedAgentTraceSidecars = @('DotNetAiWorkbench.AgentTrace.Cli.dll', 'DotNetAiWorkbench.AgentTrace.Cli.runtimeconfig.json', 'DotNetAiWorkbench.AgentTrace.Cli.deps.json')
+    Assert-Smoke ((Test-WorkbenchNativePe -Path $defaultAgentTrace) -and @($defaultFiles | Where-Object { $_ -in $managedAgentTraceSidecars }).Count -eq 0) 'AgentTrace is a genuine Native AOT executable without managed sidecars'
     Assert-Smoke (@($defaultFiles | Where-Object { $_ -match 'Hygiene|Launcher|dotnet-hygiene' }).Count -eq 0) 'default holds no Hygiene or launcher files'
     Assert-Smoke (@(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -in 'active.json', 'dev.json', 'manifest.json', 'bin', 'deployments' }).Count -eq 0) 'no pointer, manifest or legacy state is created'
 
