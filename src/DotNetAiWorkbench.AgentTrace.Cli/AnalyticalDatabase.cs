@@ -1019,7 +1019,18 @@ internal sealed class AnalyticalDatabase : IDisposable
             if (originId is null && observedStreams > 1)
             {
                 effectiveDecisions.Add(
-                    ["claude", group.Key, null, null, null, diagnosticCaptureTime, null, null, "partial", "ambiguous-native-origin"]
+                    [
+                        "claude",
+                        group.Key,
+                        null,
+                        null,
+                        null,
+                        diagnosticCaptureTime,
+                        null,
+                        null,
+                        "partial",
+                        "ambiguous-native-origin"
+                    ]
                 );
 
                 continue;
@@ -1048,7 +1059,18 @@ internal sealed class AnalyticalDatabase : IDisposable
             {
                 // Native origin was present but cannot be mapped to an AgentTrace session.
                 effectiveDecisions.Add(
-                    ["claude", group.Key, null, null, null, diagnosticCaptureTime, null, null, "partial", "native-origin-unmapped"]
+                    [
+                        "claude",
+                        group.Key,
+                        null,
+                        null,
+                        null,
+                        diagnosticCaptureTime,
+                        null,
+                        null,
+                        "partial",
+                        "native-origin-unmapped"
+                    ]
                 );
 
                 continue;

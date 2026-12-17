@@ -536,8 +536,11 @@ public sealed class TokenUsageTests
                 Lower = DateTimeOffset.Parse("2026-12-16T08:01:59Z"),
                 Upper = DateTimeOffset.Parse("2026-12-16T08:02:01Z")
             };
+
             ReportTable timedQuality = TraceReports.Build("tokens", snapshot, timestampWindow, "jsonl")
-                .Tables.Single(x => x.Name == "capture_quality");
+                .Tables.Single(
+                    x => x.Name == "capture_quality"
+                );
 
             await Assert.That(timedQuality.Rows.Sum(row => (long)row[count]!)).IsEqualTo(1L);
             await Assert.That(timedQuality.Rows.Single()[status]).IsEqualTo("partial");
@@ -580,10 +583,18 @@ public sealed class TokenUsageTests
             UsageTimestampUtc = sourceTime
         };
 
-        async Task AssertCounts(TraceSnapshot snapshot, long partial, long complete, long recovered)
+        async Task AssertCounts(
+            TraceSnapshot snapshot,
+            long partial,
+            long complete,
+            long recovered
+        )
         {
             ReportTable quality = TraceReports.Build("tokens", snapshot, ReportSelection.Unfiltered, "jsonl")
-                .Tables.Single(x => x.Name == "capture_quality");
+                .Tables.Single(
+                    x => x.Name == "capture_quality"
+                );
+
             int statusColumn = quality.Columns.ToList().IndexOf("capture_status");
             int countColumn = quality.Columns.ToList().IndexOf("capture_records");
             var counts = quality.Rows.ToDictionary(row => (string)row[statusColumn]!, row => (long)row[countColumn]!);
@@ -603,6 +614,7 @@ public sealed class TokenUsageTests
             DateTimeOffset.Parse("2026-12-16T08:00:00Z"),
             DateTimeOffset.Parse("2026-12-16T08:00:00Z")
         );
+
         TraceSnapshot beforeReplay = TraceSnapshot.Build([new StoredEvent(1, original)]);
 
         await AssertCounts(beforeReplay, partial: 0, complete: 1, recovered: 0);
@@ -616,6 +628,7 @@ public sealed class TokenUsageTests
             DateTimeOffset.Parse("2026-12-16T08:01:00Z"),
             DateTimeOffset.Parse("2026-12-16T08:01:00Z")
         );
+
         TraceSnapshot afterIncompleteReplay = TraceSnapshot.Build(
             [new StoredEvent(1, original), new StoredEvent(2, copiedIncomplete)]
         );
@@ -631,6 +644,7 @@ public sealed class TokenUsageTests
             DateTimeOffset.Parse("2026-12-16T07:59:00Z"),
             DateTimeOffset.Parse("2026-12-16T07:59:00Z")
         );
+
         TraceEvent ownerComplete = Observation(
             ownerSession,
             ownerSession,
@@ -640,6 +654,7 @@ public sealed class TokenUsageTests
             DateTimeOffset.Parse("2026-12-16T08:00:00Z"),
             DateTimeOffset.Parse("2026-12-16T08:00:00Z")
         );
+
         TraceSnapshot recoveredOwner = TraceSnapshot.Build(
             [new StoredEvent(1, ownerIncomplete), new StoredEvent(2, ownerComplete)]
         );
@@ -1488,10 +1503,15 @@ public sealed class TokenUsageTests
             var beforeStore = TraceRepository.Open(repo).Store;
             TraceSnapshot before = TraceSnapshot.Build(beforeStore.ReadAll());
             using AnalyticalDatabase beforeDb = new(before);
+
             ReportTable beforeQuality = TraceReports.Build("tokens", before, ReportSelection.Unfiltered, "jsonl")
-                .Tables.Single(x => x.Name == "capture_quality");
+                .Tables.Single(
+                    x => x.Name == "capture_quality"
+                );
+
             int beforeStatus = beforeQuality.Columns.ToList().IndexOf("capture_status");
             int beforeCount = beforeQuality.Columns.ToList().IndexOf("capture_records");
+
             var beforeCounts = beforeQuality.Rows.ToDictionary(
                 row => (string)row[beforeStatus]!,
                 row => (long)row[beforeCount]!
@@ -1503,8 +1523,12 @@ public sealed class TokenUsageTests
 
             var pendingIdentities = before.Sessions.SelectMany(session => session.Events)
                 .Select(item => item.Event)
-                .Where(e => e.Type == "token-capture" && e.CaptureReason == "usage-backlog-pending")
-                .Select(e => e.CaptureIdentity)
+                .Where(
+                    e => e.Type == "token-capture" && e.CaptureReason == "usage-backlog-pending"
+                )
+                .Select(
+                    e => e.CaptureIdentity
+                )
                 .Distinct()
                 .ToArray();
 
@@ -1517,10 +1541,15 @@ public sealed class TokenUsageTests
             var afterStore = TraceRepository.Open(repo).Store;
             TraceSnapshot after = TraceSnapshot.Build(afterStore.ReadAll());
             using AnalyticalDatabase afterDb = new(after);
+
             ReportTable afterQuality = TraceReports.Build("tokens", after, ReportSelection.Unfiltered, "jsonl")
-                .Tables.Single(x => x.Name == "capture_quality");
+                .Tables.Single(
+                    x => x.Name == "capture_quality"
+                );
+
             int afterStatus = afterQuality.Columns.ToList().IndexOf("capture_status");
             int afterCount = afterQuality.Columns.ToList().IndexOf("capture_records");
+
             var afterCounts = afterQuality.Rows.ToDictionary(
                 row => (string)row[afterStatus]!,
                 row => (long)row[afterCount]!
@@ -1533,7 +1562,9 @@ public sealed class TokenUsageTests
 
             var coverage = after.Sessions.SelectMany(session => session.Events)
                 .Select(item => item.Event)
-                .Where(e => e.Type == "token-capture" && e.CaptureIdentity == pendingIdentities[0])
+                .Where(
+                    e => e.Type == "token-capture" && e.CaptureIdentity == pendingIdentities[0]
+                )
                 .ToArray();
 
             await Assert.That(coverage.Any(e => e.CaptureStatus == "partial")).IsTrue();

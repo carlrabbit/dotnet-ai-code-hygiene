@@ -1182,8 +1182,15 @@ internal static class TokenUsageCollector
                     ? actor[(session.Length + 1)..]
                     : null;
 
-    private static bool HasPendingCoverage(long observedEnd, long durableOffset, bool incompleteTail, bool skipIncomplete) =>
-        observedEnd > durableOffset || incompleteTail || skipIncomplete;
+    private static bool HasPendingCoverage(
+        long observedEnd,
+        long durableOffset,
+        bool incompleteTail,
+        bool skipIncomplete
+    ) =>
+        observedEnd > durableOffset
+            || incompleteTail
+            || skipIncomplete;
 
     private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail,
         bool SkippedOversizedLine, bool SkipIncomplete, long SkipStartOffset, bool BacklogRemains, long ObservedEnd)
