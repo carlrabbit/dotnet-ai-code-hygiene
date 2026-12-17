@@ -418,3 +418,12 @@ Technical implementation seeds: `docs/milestones/M0052-hygiene-scanner-redesign-
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C1.md`.
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C2.md`.
 Correction: `docs/milestones/M0052-hygiene-scanner-redesign-C3.md`.
+
+## M0054 — AgentTrace source-local configuration and stable native session routing
+**State:** planning draft — contract prepared; ready after accepted M0053 integration and planner reconciliation
+**Mode:** AI-executed; ordinary independent PR review
+
+Repository-owned capture policy and logical SQLite destination selection, one operator-local mapping, common resolver, stable provider-session binding, quiet unattributable callbacks and observational CWD mismatch evidence. Preserve native token accounting, existing stores and transient analytics; no orphan logging, deployment or history migration.
+
+Primary milestone: `docs/milestones/M0054-agenttrace-configuration-routing.md`.
+Planner-seeded ledger: `.execution/M0054-agenttrace-configuration-routing.md`.
