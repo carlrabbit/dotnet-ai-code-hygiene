@@ -3,7 +3,7 @@
 > Planner-seeded operational inventory. The milestone is authoritative; this is not a test-to-obligation matrix.
 
 **Milestone:** docs/milestones/M0054-agenttrace-configuration-routing.md
-**Updated:** 2026-12-17 (planning)
+**Updated:** 2026-12-17 (combined planning)
 
 ## Planned obligations
 
@@ -15,11 +15,15 @@
 | AC-04 | Durable provider-native session-to-origin/destination binding and lifecycle | pending | |
 | AC-05 | Quiet unattributable skips and observed-root mismatch evidence without orphan logs | pending | |
 | AC-06 | Preservation of native event and integrated M0053 token accounting, manual and analytical semantics | pending | |
-| DOC-01 | Direct documentation, help, skill, project authority and manual transition instructions | pending | |
+| AC-07 | Repeatable opt-in process benchmarks and comparable baseline/native latency evidence | pending | |
+| AC-08 | Early ingestion dispatch and economical storage path preserving correctness | pending | |
+| AC-09 | Whole AgentTrace CLI Native AOT win-x64 with published-binary behavior | pending | |
+| AC-10 | Standard local deployment installs and safely replaces genuine native AgentTrace beside managed Autoformat | pending | |
+| DOC-01 | Direct documentation, help, skill, manual transition, deployment and benchmark instructions | pending | |
 
 ## Implementation progress / resume context
 
-- Await accepted M0053 integration and planner reconciliation of the planning branch before implementation pickup. No implementation or validation has begun.
+- Await accepted M0053 integration, planner reconciliation of the planning branch and existing Windows Native AOT toolchain preflight before implementation pickup. First implementation stage: capture comparable accepted-M0053 process baseline, then change routing/hot path and AOT/deployment together. No implementation, native publish or validation has begun.
 
 ## Completion accounting
 
