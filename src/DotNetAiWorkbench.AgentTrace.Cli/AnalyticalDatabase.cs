@@ -58,7 +58,8 @@ internal static class AnalyticalSchema
                 "native_root_turn_id TEXT",
                 "native_response_id TEXT",
                 "native_origin_session_id TEXT",
-                "capture_identity TEXT"
+                "capture_identity TEXT",
+                "cwd_outside_session_root INTEGER"
             ],
             [
                 new(
@@ -122,7 +123,8 @@ internal static class AnalyticalSchema
                 new("native_root_turn_id", "Provider-native Codex root turn identity when available."),
                 new("native_response_id", "Provider-native Codex response identity when available."),
                 new("native_origin_session_id", "Provider-native Claude origin session when available."),
-                new("capture_identity", "Stable logical turn/stream identity for a coverage observation.")
+                new("capture_identity", "Stable logical turn/stream identity for a coverage observation."),
+                new("cwd_outside_session_root", "1 when a hook callback reported an existing directory rooted outside the session's original worktree; NULL when not observed or false.")
             ]
         ),
         new(
@@ -758,7 +760,8 @@ internal sealed class AnalyticalDatabase : IDisposable
                         recorded.NativeRootTurnId,
                         recorded.NativeResponseId,
                         recorded.NativeOriginSessionId,
-                        recorded.CaptureIdentity
+                        recorded.CaptureIdentity,
+                        recorded.CwdOutsideSessionRoot is null ? null : Flag(recorded.CwdOutsideSessionRoot.Value)
                     ]
                 );
 

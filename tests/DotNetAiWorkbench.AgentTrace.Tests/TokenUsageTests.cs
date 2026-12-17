@@ -106,6 +106,7 @@ public sealed class TokenUsageTests
         foreach (var (ownerId, copyId) in new[] { ("session-a", "session-z"), ("session-z", "session-a") })
         {
             string repo = fx.NewRepo("claude-origin-" + ownerId);
+            string settings = Path.Combine(fx.Root, ownerId + "-" + copyId + "-settings.json");
             string ownerPath = Path.Combine(fx.Root, ownerId + ".jsonl");
             string copyPath = Path.Combine(fx.Root, copyId + ".jsonl");
 
@@ -118,7 +119,7 @@ public sealed class TokenUsageTests
 
                 start["session_id"] = sid;
                 start["transcript_path"] = path;
-                await Assert.That((await fx.Ingest("claude", start, repo)).ExitCode).IsEqualTo(0);
+                await Assert.That((await fx.Ingest("claude", start, repo, settings: settings)).ExitCode).IsEqualTo(0);
             }
 
             File.AppendAllText(
@@ -141,7 +142,7 @@ public sealed class TokenUsageTests
             ownerStop["session_id"] = ownerId;
             ownerStop["hook_event_name"] = "Stop";
             ownerStop["transcript_path"] = ownerPath;
-            await Assert.That((await fx.Ingest("claude", ownerStop, repo)).ExitCode).IsEqualTo(0);
+            await Assert.That((await fx.Ingest("claude", ownerStop, repo, settings: settings)).ExitCode).IsEqualTo(0);
 
             File.AppendAllText(
                 copyPath,
@@ -163,7 +164,7 @@ public sealed class TokenUsageTests
             copyStop["session_id"] = copyId;
             copyStop["hook_event_name"] = "Stop";
             copyStop["transcript_path"] = copyPath;
-            await Assert.That((await fx.Ingest("claude", copyStop, repo)).ExitCode).IsEqualTo(0);
+            await Assert.That((await fx.Ingest("claude", copyStop, repo, settings: settings)).ExitCode).IsEqualTo(0);
 
             var store = TraceRepository.Open(repo).Store;
             TraceSnapshot snapshot = TraceSnapshot.Build(store.ReadAll());
@@ -943,10 +944,7 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("sqlite-tokens", gitignore: null);
 
-        File.WriteAllText(
-            Path.Combine(repo, ".agenttrace.json"),
-            "{\"schemaVersion\":1,\"storage\":{\"provider\":\"sqlite\",\"path\":\"trace.db\"}}"
-        );
+        fx.ConfigureSqlite(repo, "claude-usage", Path.Combine(fx.Root, "trace.db"));
 
         string transcript = Path.Combine(fx.Root, "sqlite-claude.jsonl");
 
@@ -1219,7 +1217,7 @@ public sealed class TokenUsageTests
 
         using (new SessionLock(lockDirectory, key))
         {
-            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath);
 
             await Assert.That(contended.Warning).IsNull();
         }
@@ -1259,10 +1257,7 @@ public sealed class TokenUsageTests
         using HookFixture fx = new();
         string repo = fx.NewRepo("codex-sqlite-lock", gitignore: null);
 
-        File.WriteAllText(
-            Path.Combine(repo, ".agenttrace.json"),
-            "{\"schemaVersion\":1,\"storage\":{\"provider\":\"sqlite\",\"path\":\"trace.db\"}}"
-        );
+        string settings = fx.ConfigureSqlite(repo, "codex-lock", Path.Combine(fx.Root, "trace.db"));
 
         string transcript = Path.Combine(fx.Root, "codex-sqlite-lock.jsonl");
 
@@ -1285,19 +1280,19 @@ public sealed class TokenUsageTests
         stop["turn_id"] = "turn-1";
 
         string session = "codex:codex-thread-1";
-        string storeLockDirectory = TraceRepository.Open(repo).Store.LockDirectory;
+        string storeLockDirectory = TraceRepository.Open(TraceRepository.Resolve(repo, settings)).Store.LockDirectory;
         var timer = System.Diagnostics.Stopwatch.StartNew();
 
         using (new SessionLock(storeLockDirectory, session))
         {
-            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+            HookIngestOutcome contended = NativeHookRecorder.Ingest("codex", stop.ToJsonString(), settings);
 
             await Assert.That(contended.Warning).IsNull();
         }
 
         await Assert.That(timer.Elapsed < TimeSpan.FromSeconds(2)).IsTrue();
 
-        HookIngestOutcome retry = NativeHookRecorder.Ingest("codex", stop.ToJsonString());
+        HookIngestOutcome retry = NativeHookRecorder.Ingest("codex", stop.ToJsonString(), settings);
 
         await Assert.That(retry.Warning).IsNull();
 
@@ -1437,7 +1432,7 @@ public sealed class TokenUsageTests
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 
         start["transcript_path"] = transcript;
-        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         File.AppendAllText(
             transcript,
@@ -1453,7 +1448,7 @@ public sealed class TokenUsageTests
 
         for (int i = 0; i < 5; i++)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
         }
 
         var store = TraceRepository.Open(repo).Store;
@@ -1485,20 +1480,22 @@ public sealed class TokenUsageTests
         {
             string repo = fx.NewRepo(name);
             string transcript = Path.Combine(fx.Root, name + ".jsonl");
+            string settings = Path.Combine(fx.Root, name + "-settings.json");
 
             File.WriteAllText(transcript, string.Empty);
 
             JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 
             start["transcript_path"] = transcript;
-            await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString(), settings).Warning).IsNull();
             File.AppendAllText(transcript, incompleteText);
 
             JsonObject sessionEnd = HookFixture.Payload("codex", "sessionStart", repo);
+            sessionEnd["hook_event_name"] = "SessionEnd";
 
             sessionEnd["hook_event_name"] = "SessionEnd";
             sessionEnd["transcript_path"] = transcript;
-            await Assert.That(NativeHookRecorder.Ingest("codex", sessionEnd.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", sessionEnd.ToJsonString(), settings).Warning).IsNull();
 
             var beforeStore = TraceRepository.Open(repo).Store;
             TraceSnapshot before = TraceSnapshot.Build(beforeStore.ReadAll());
@@ -1536,7 +1533,9 @@ public sealed class TokenUsageTests
             await Assert.That(pendingIdentities[0]).IsNotNull();
 
             File.AppendAllText(transcript, completion);
-            await Assert.That(NativeHookRecorder.Ingest("codex", sessionEnd.ToJsonString()).Warning).IsNull();
+            HookIngestOutcome recovered = NativeHookRecorder.Ingest("codex", sessionEnd.ToJsonString(), settings);
+            await Assert.That(recovered.Recorded).IsTrue();
+            await Assert.That(recovered.Warning).IsNull();
 
             var afterStore = TraceRepository.Open(repo).Store;
             TraceSnapshot after = TraceSnapshot.Build(afterStore.ReadAll());
@@ -1554,6 +1553,7 @@ public sealed class TokenUsageTests
                 row => (string)row[afterStatus]!,
                 row => (long)row[afterCount]!
             );
+
 
             await Assert.That(afterCounts.GetValueOrDefault("partial")).IsEqualTo(partialBeforeDrain - 1);
             await Assert.That(afterCounts.GetValueOrDefault("complete")).IsEqualTo(1L);
@@ -1600,7 +1600,7 @@ public sealed class TokenUsageTests
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 
         start["transcript_path"] = transcript;
-        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         JsonObject stop = HookFixture.Payload("codex", "sessionStart", repo);
 
@@ -1612,11 +1612,11 @@ public sealed class TokenUsageTests
         // the newly observed suffix visible as pending as soon as baseline initialization completes.
         for (int i = 0; i < 1; i++)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
         }
 
         File.AppendAllText(transcript, CodexResponse("new-after-attach", 7, 0, 3, 0, 10, 0) + "\n");
-        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         using (AnalyticalDatabase pendingDb = new(TraceSnapshot.Build(TraceRepository.Open(repo).Store.ReadAll())))
         {
@@ -1636,7 +1636,7 @@ public sealed class TokenUsageTests
 
         for (int i = 0; i < 4; i++)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
         }
 
         var store = TraceRepository.Open(repo).Store;
@@ -1662,7 +1662,7 @@ public sealed class TokenUsageTests
         await Assert.That(backlog.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
         await Assert.That(backlog[^1].CaptureStatus).IsEqualTo("complete");
 
-        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         var replay = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase replayDb = new(TraceSnapshot.Build(replay.ReadAll()));
@@ -1692,7 +1692,7 @@ public sealed class TokenUsageTests
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 
         start["transcript_path"] = transcript;
-        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         const int continuationReadBudget = 262_144;
         const int oversizedContinuationBytes = continuationReadBudget * 2;
@@ -1704,7 +1704,7 @@ public sealed class TokenUsageTests
         stop["hook_event_name"] = "Stop";
         stop["transcript_path"] = transcript;
         stop["turn_id"] = "turn-1";
-        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         var pendingStore = TraceRepository.Open(repo).Store;
         TraceSnapshot pending = TraceSnapshot.Build(pendingStore.ReadAll());
@@ -1739,7 +1739,7 @@ public sealed class TokenUsageTests
 
         for (int i = 0; i < callbackAllowance && !delimiterConsumed; i++)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
             var intermediate = TraceRepository.Open(repo).Store;
 
@@ -1792,7 +1792,7 @@ public sealed class TokenUsageTests
 
         if (immediatelyCaptured == 0)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
         }
 
         var store = TraceRepository.Open(repo).Store;
@@ -1822,7 +1822,7 @@ public sealed class TokenUsageTests
 
         await Assert.That(resolvedCoverage.Select(e => e.CaptureIdentity).Distinct().Count()).IsEqualTo(1);
         await Assert.That(resolvedCoverage[^1].CaptureStatus).IsEqualTo("complete");
-        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         var replay = TraceRepository.Open(repo).Store;
         using AnalyticalDatabase replayDb = new(TraceSnapshot.Build(replay.ReadAll()));
@@ -1846,7 +1846,7 @@ public sealed class TokenUsageTests
         JsonObject start = HookFixture.Payload("codex", "sessionStart", repo);
 
         start["transcript_path"] = transcript;
-        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString()).Warning).IsNull();
+        await Assert.That(NativeHookRecorder.Ingest("codex", start.ToJsonString(), fx.SettingsPath).Warning).IsNull();
 
         File.AppendAllText(transcript, CodexResponse("new-after-historical-oversize", 9, 0, 2, 0, 11, 0) + "\n");
 
@@ -1857,7 +1857,7 @@ public sealed class TokenUsageTests
 
         for (int i = 0; i < 3; i++)
         {
-            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString()).Warning).IsNull();
+            await Assert.That(NativeHookRecorder.Ingest("codex", stop.ToJsonString(), fx.SettingsPath).Warning).IsNull();
         }
 
         var store = TraceRepository.Open(repo).Store;

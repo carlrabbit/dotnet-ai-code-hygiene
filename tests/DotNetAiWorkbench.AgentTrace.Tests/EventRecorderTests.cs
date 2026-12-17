@@ -13,6 +13,7 @@ public sealed class EventRecorderTests
     public async Task RecordsExactCommandsAndReportedFailuresWithoutExecutingThem()
     {
         using var repo = new TemporaryRepository();
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
         await Assert.That((await repo.Cli("--help")).Stdout).Contains("command");
         await Assert.That((await repo.Cli("--help")).Stdout).DoesNotContain("run --");
         string expectedVersion = typeof(TraceException).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
@@ -241,19 +242,15 @@ public sealed class EventRecorderTests
     }
 
     [Test]
-    public async Task ConcurrentWritersShareConfiguredJsonlAcrossRepositories()
+    public async Task JsonlStorageCannotEscapeTheRepositoryWorktree()
     {
         string externalJsonl = Path.Combine(Path.GetTempPath(), "agenttrace-jsonl-shared-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(externalJsonl);
-        using var first = new TemporaryRepository { ExternalDirectory = externalJsonl };
-        using var second = new TemporaryRepository { ExternalDirectory = externalJsonl };
+        using var first = new TemporaryRepository();
         await first.SetConfigAsync("jsonl", externalJsonl);
-        await second.SetConfigAsync("jsonl", externalJsonl);
-        ProcessResult[] writes = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => (i % 2 == 0 ? first : second).Cli("mark", "--session", "shared-session", "--actor", "agent-" + (i % 2), "--note", "mark-" + i)));
-        await Assert.That(writes.All(write => write.ExitCode == 0)).IsTrue();
-        using JsonDocument export = JsonDocument.Parse((await first.Cli("export", "--session", "shared-session")).Stdout);
-        await Assert.That(export.RootElement.GetProperty("events").GetArrayLength()).IsEqualTo(10);
-        await Assert.That(export.RootElement.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("note").GetString()).Distinct().Count()).IsEqualTo(10);
+        ProcessResult result = await first.Cli("mark", "--session", "shared-session", "--note", "must-not-escape");
+        await Assert.That(result.ExitCode).IsNotEqualTo(0);
+        await Assert.That(Directory.Exists(externalJsonl)).IsFalse();
+        await Assert.That(Directory.Exists(System.IO.Path.Combine(first.Path, ".agenttrace"))).IsFalse();
     }
 
     [Test]
@@ -336,23 +333,16 @@ public sealed class EventRecorderTests
         await Assert.That(await File.ReadAllBytesAsync(databasePath)).IsEquivalentTo(sentinel);
     }
 
-    // Metrics destinations (MET-03): a destination inside the configured store, even when it lies outside the repository, is refused before the store is touched.
+    // Metrics destinations (MET-03): a destination inside the configured JSONL store is refused before the store is touched.
     [Test]
-    public async Task MetricsDestinationInsideAnExternalConfiguredStoreIsRefused()
+    public async Task MetricsDestinationInsideConfiguredJsonlStoreIsRefused()
     {
         using var repo = new TemporaryRepository();
-        string store = Path.Combine(Path.GetTempPath(), "agenttrace-store-" + Guid.NewGuid().ToString("N"));
-        string destination = Path.Combine(store, "metrics.json");
-        try
-        {
-            Directory.CreateDirectory(store);
-            await repo.SetConfigAsync("jsonl", store);
-            ProcessResult result = await repo.Cli("mark", "--session", "guarded", "--note", "store-guard", "--metrics", destination);
-
-            await Assert.That(result.ExitCode).IsNotEqualTo(0);
-            await Assert.That(File.Exists(destination)).IsFalse();
-        }
-        finally { if (Directory.Exists(store)) { Directory.Delete(store, recursive: true); } }
+        await repo.SetConfigAsync("jsonl", Path.Combine(".agenttrace", "sessions"));
+        string destination = Path.Combine(repo.Path, ".agenttrace", "sessions", "metrics.json");
+        ProcessResult result = await repo.Cli("mark", "--session", "guarded", "--note", "store-guard", "--metrics", destination);
+        await Assert.That(result.ExitCode).IsNotEqualTo(0);
+        await Assert.That(File.Exists(destination)).IsFalse();
     }
 
     // SQLite sidecars and the lock directory are protected even when the database file itself does not exist yet.
@@ -449,6 +439,7 @@ internal sealed class TemporaryRepository : IDisposable
 {
     private readonly string _cli;
     public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agenttrace-tests-" + Guid.NewGuid().ToString("N"));
+    public string SettingsPath => System.IO.Path.Combine(Path, "operator-settings.json");
     public string? ExternalDirectory { get; set; }
 
     public TemporaryRepository()
@@ -466,14 +457,24 @@ internal sealed class TemporaryRepository : IDisposable
 
     public async Task SetConfigAsync(string provider, string path)
     {
-        object config = new { schemaVersion = 1, storage = new { provider, path } };
+        object config;
+        if (provider == "sqlite")
+        {
+            object settings = new { schemaVersion = 2, storageLocations = new Dictionary<string, string> { ["test-db"] = System.IO.Path.GetFullPath(path) } };
+            await File.WriteAllTextAsync(SettingsPath, JsonSerializer.Serialize(settings));
+            config = new { schemaVersion = 2, storage = new { provider, identifier = "test-db" }, capture = new { commandCapture = "fingerprint" } };
+        }
+        else
+        {
+            config = new { schemaVersion = 2, storage = new { provider, path }, capture = new { commandCapture = "fingerprint" } };
+        }
         await File.WriteAllTextAsync(System.IO.Path.Combine(Path, ".agenttrace.json"), JsonSerializer.Serialize(config));
     }
 
-    public Task<ProcessResult> Cli(params string[] args) => RunAsync("dotnet", [_cli, .. args, "--repo", Path]);
+    public Task<ProcessResult> Cli(params string[] args) => RunAsync("dotnet", [_cli, .. args, "--repo", Path, "--settings", SettingsPath]);
 
     /// <summary>Runs the CLI from a given working directory without --repo, so repository discovery is exercised.</summary>
-    public Task<ProcessResult> CliFrom(string workingDirectory, params string[] args) => RunAsync("dotnet", [_cli, .. args], workingDirectory);
+    public Task<ProcessResult> CliFrom(string workingDirectory, params string[] args) => RunAsync("dotnet", [_cli, .. args, "--settings", SettingsPath], workingDirectory);
 
     private Task<ProcessResult> RunAsync(string executable, string[] args) => RunAsync(executable, args, Path);
 

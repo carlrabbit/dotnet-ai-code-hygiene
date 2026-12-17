@@ -7,9 +7,24 @@ using DotNetAiWorkbench.AgentTrace;
 using DotNetAiWorkbench.BuildInfo;
 using DotNetAiWorkbench.ExecutionMetrics.CommandLine;
 
+// Registered runtime callbacks take the direct path before constructing analytical CLI metadata and commands.
+if (args.Length == 2 && args[0] == "ingest" && args[1] is "claude" or "codex")
+{
+    return IngestHookPayload(args[1], null);
+}
+if (args.Length == 4 && args[0] == "ingest" && args[1] is "claude" or "codex" && args[2] == "--settings")
+{
+    return IngestHookPayload(args[1], args[3]);
+}
+
 var root = new RootCommand(
     "Local append-only event recorder for agent sessions. It never executes recorded commands. Use caller-selected session and optional actor keys.\n" + BuildInformation.HelpPointer
 );
+var settingsOption = new Option<string?>("--settings")
+{
+    Hidden = true,
+    Description = "Absolute AgentTrace operator settings file for disposable isolated use."
+};
 
 Option<bool> version = new Option<bool>("--version") { Description = "Show AgentTrace version." };
 Option<bool> buildInfo = new Option<bool>("--build-info") { Description = BuildInformation.BuildInfoDescription };
@@ -45,24 +60,32 @@ Option<string?> Optional(string name, string description) => new(name) { Descrip
 Option<string> Required(string name, string description) => new(name) { Required = true, Description = description };
 
 DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? activeScope = null;
+string? activeSettingsPath = null;
 
-TraceService Service(string? repo) => new(repo, activeScope);
+TraceService Service(string? repo) => new(TraceRepository.Resolve(repo, activeSettingsPath), activeScope);
 
-void Handle(Command command, Func<ParseResult, Task<int>> action) =>
+void Handle(Command command, Func<ParseResult, Task<int>> action)
+{
+    command.Options.Add(settingsOption);
     command.SetAction(
-        parse => metrics.ExecuteAsync(
-            parse,
-            OperationName(parse),
-            () => ForbiddenDirectories(parse),
-            () => ForbiddenFiles(parse),
-            invocation =>
-            {
-                activeScope = invocation.Root;
-                return Catch(() => action(parse));
-            },
-            Console.Error
-        )
+        parse =>
+        {
+            activeSettingsPath = parse.GetValue(settingsOption);
+            return metrics.ExecuteAsync(
+                parse,
+                OperationName(parse),
+                () => ForbiddenDirectories(parse),
+                () => ForbiddenFiles(parse),
+                invocation =>
+                {
+                    activeScope = invocation.Root;
+                    return Catch(() => action(parse));
+                },
+                Console.Error
+            );
+        }
     );
+}
 
 void AddLifecycle(string name, string description)
 {
@@ -145,15 +168,19 @@ Command commandStart = new Command("start", "Append the exact command text and i
 
     Handle(
         commandStart,
-        p => Record(
-            () => Service(p.GetValue(repo)).RecordCommandStart(
+        p =>
+        {
+            TraceService service = Service(p.GetValue(repo));
+            return Record(
+                () => service.RecordCommandStart(
                 p.GetValue(session)!,
                 p.GetValue(actor),
                 p.GetValue(text)!,
                 p.GetValue(label),
-                p.GetValue(sensitive)
+                p.GetValue(sensitive) || service.CaptureMode != CommandCaptureMode.Full
             )
-        )
+            );
+        }
     );
 }
 
@@ -197,17 +224,21 @@ Command commandEnd = new Command(
 
     Handle(
         commandEnd,
-        p => Record(
-            () => Service(p.GetValue(repo)).RecordCommandEnd(
+        p =>
+        {
+            TraceService service = Service(p.GetValue(repo));
+            return Record(
+                () => service.RecordCommandEnd(
                 p.GetValue(session)!,
                 p.GetValue(actor),
                 p.GetValue(text)!,
                 p.GetValue(label),
-                p.GetValue(sensitive),
+                p.GetValue(sensitive) || service.CaptureMode != CommandCaptureMode.Full,
                 p.GetValue(exitCode),
                 p.GetValue(status)
             )
-        )
+            );
+        }
     );
 }
 
@@ -552,33 +583,35 @@ Command exportCommand = new Command(
     root.Subcommands.Add(exportCommand);
 }
 
-// Operator-local policy. Command capture is the only setting; it lives outside every repository (see CommandCapturePolicy).
-Command configCommand = new Command(
-    "config",
-    "Show or set operator-local AgentTrace policy. Only command capture is configurable."
-);
-
+Command configCommand = new("config", "Inspect repository configuration and manage operator-local SQLite locations.");
 {
-    Command capture = new Command(
-        "capture",
-        "Show the effective command-capture mode for a repository, or set it with --mode. Full capture is operator-only."
-    );
+    Command storage = new("storage", "Manage named local SQLite database destinations.");
+    Command set = new("set", "Add or replace one named SQLite destination.");
+    var setIdentifier = new Argument<string>("identifier");
+    var setPath = new Argument<string>("database-path");
+    set.Arguments.Add(setIdentifier);
+    set.Arguments.Add(setPath);
+    Handle(set, p => Task.FromResult(RunStorageSet(p.GetValue(setIdentifier)!, p.GetValue(setPath)!, p.GetValue(settingsOption))));
 
-    var mode = Optional("--mode", "full or fingerprint. Omit to show the effective mode without changing anything.");
-    var repo = Repo();
+    Command list = new("list", "List configured SQLite destinations without opening any database.");
+    Handle(list, p => Task.FromResult(RunStorageList(p.GetValue(settingsOption))));
 
-    var settings = Optional(
-        "--settings",
-        "Absolute operator settings file for disposable administration; default is the OS LocalApplicationData file."
-    );
+    Command remove = new("remove", "Remove a named mapping without deleting its database.");
+    var removeIdentifier = new Argument<string>("identifier");
+    remove.Arguments.Add(removeIdentifier);
+    Handle(remove, p => Task.FromResult(RunStorageRemove(p.GetValue(removeIdentifier)!, p.GetValue(settingsOption))));
 
-    capture.Options.Add(mode);
-    capture.Options.Add(repo);
-    capture.Options.Add(settings);
-    Handle(capture, p => Task.FromResult(RunCaptureConfig(p.GetValue(mode), p.GetValue(repo), p.GetValue(settings))));
-    configCommand.Subcommands.Add(capture);
+    storage.Subcommands.Add(set);
+    storage.Subcommands.Add(list);
+    storage.Subcommands.Add(remove);
+    configCommand.Subcommands.Add(storage);
+
+    Command show = new("show", "Show the effective repository configuration without opening a trace store.");
+    var showRepo = Repo();
+    show.Options.Add(showRepo);
+    Handle(show, p => Task.FromResult(RunConfigShow(p.GetValue(showRepo), p.GetValue(settingsOption))));
+    configCommand.Subcommands.Add(show);
 }
-
 root.Subcommands.Add(configCommand);
 
 // Native hook ingestion: one documented payload on stdin, no stdout, never exit 2, never blocking. Deliberately bypasses the
@@ -663,13 +696,13 @@ static string ProductVersion() => Assembly.GetExecutingAssembly().GetCustomAttri
 // The report must never land in the repository whose store is written (including .agenttrace and .git), nor in the
 // explicit --out target. Without --repo the invocation directory is the conservative boundary.
 // The metrics destination is refused before the action when it would land in the repository, the configured store or its lock.
-static string[] ForbiddenDirectories(ParseResult parse) => TraceProtection(parse).Directories;
+string[] ForbiddenDirectories(ParseResult parse) => TraceProtection(parse).Directories;
 
-static string[] ForbiddenFiles(ParseResult parse) => TraceProtection(parse).Files;
+string[] ForbiddenFiles(ParseResult parse) => TraceProtection(parse).Files;
 
 // Protected locations for --metrics, from the resolved trace repository (no store is opened or created here): the working
 // directory, the resolved repository root, the configured store and lock, and the explicit --out file.
-static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
+(string[] Directories, string[] Files) TraceProtection(ParseResult parse)
 {
     string cwd = Environment.CurrentDirectory;
     string? repo = parse.GetValue(ProtectedOptions.Repo);
@@ -678,13 +711,15 @@ static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
 
     try
     {
-        ResolvedTrace resolved = TraceRepository.Resolve(repo);
+        string? configuredSettings = parse.GetValue(settingsOption);
+        ResolvedTrace resolved = TraceRepository.Resolve(repo, configuredSettings);
 
         directories.Add(resolved.Root);
         (string[] storeDirectories, string[] storeFiles) = TraceRepository.ProtectedStoragePaths(resolved);
         directories.AddRange(storeDirectories);
         files.AddRange(storeFiles);
     }
+
     catch (TraceException)
     {
         // Unresolvable configuration: protect the actual worktree and any explicit repository; the command reports the real error.
@@ -700,6 +735,12 @@ static (string[] Directories, string[] Files) TraceProtection(ParseResult parse)
             directories.Add(Path.GetFullPath(repo));
         }
     }
+
+    string settings = AgentTraceSettings.ResolveSettingsPath(parse.GetValue(settingsOption));
+    directories.Add(settings + ".routes");
+    directories.Add(settings + ".token-state");
+    files.Add(settings);
+    files.Add(Path.Combine(Path.GetDirectoryName(settings)!, "agenttrace-settings.lock"));
 
     if (ProtectedOptions.Outputs.TryGetValue(parse.CommandResult.Command.Name, out Option<string?>? outputOption)
         && parse.GetValue(outputOption) is string output)
@@ -724,7 +765,16 @@ static string OperationName(ParseResult parse)
     return names.Count == 0 ? "root" : string.Join('.', names);
 }
 
-static int ShowBuildInfo() { Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly())); return 0; }
+static int ShowBuildInfo()
+{
+#if AGENTTRACE_NATIVE_AOT
+    const bool nativeAot = true;
+#else
+    const bool nativeAot = false;
+#endif
+    Console.WriteLine(BuildInformation.Json("agenttrace", Assembly.GetExecutingAssembly(), nativeAot));
+    return 0;
+}
 
 static Task<int> Record(Action action) { action(); return Task.FromResult(0); }
 
@@ -803,16 +853,10 @@ static int WriteSessions(IReadOnlyList<TraceSessionSummary> sessions, string for
 {
     if (format == "json")
     {
-        Console.WriteLine(
-            JsonSerializer.Serialize(
-                new
-                {
-                    schemaVersion = 1,
-                    sessions
-                },
-                new JsonSerializerOptions(TraceJson.Options) { WriteIndented = true }
-            )
-        );
+        Console.WriteLine(JsonSerializer.Serialize(
+            new SessionsExportDocument(1, sessions),
+            TraceJson.Pretty.SessionsExportDocument
+        ));
     }
     else if (format == "text")
     {
@@ -954,129 +998,58 @@ static void WriteContent(string content, string? output)
     }
 }
 
-// config capture: read-only without --mode (creates nothing); with --mode, adopted repositories only, serialized and atomic.
-static int RunCaptureConfig(
-    string? mode,
-    string? repo,
-    string? settings
-)
+static int RunStorageSet(string identifier, string path, string? settings)
 {
-    string settingsPath = SettingsPath(settings);
-    string root = CaptureRepository(repo);
+    AgentTraceSettings.SetLocation(identifier, path, settings, remove: false);
+    Console.WriteLine($"SQLite destination '{identifier}' set to {Path.GetFullPath(path)}.");
+    return 0;
+}
 
-    if (mode is null)
+static int RunStorageRemove(string identifier, string? settings)
+{
+    AgentTraceSettings.SetLocation(identifier, "", settings, remove: true);
+    Console.WriteLine($"SQLite destination '{identifier}' mapping removed if it existed. Database files are not changed.");
+    return 0;
+}
+
+static int RunStorageList(string? settings)
+{
+    string path = AgentTraceSettings.ResolveSettingsPath(settings);
+    AgentTraceSettings.CentralSettings current = AgentTraceSettings.Load(path);
+    Console.WriteLine($"settings: {path}");
+    foreach (var entry in current.Locations.OrderBy(x => x.Key, StringComparer.Ordinal))
     {
-        try
-        {
-            CommandCapturePolicy.Load(settingsPath);
-        }
-        catch (TraceException ex)
-        {
-            Console.Error.WriteLine(ex.Message);
-            return 1;
-        }
-
-        (CommandCaptureMode effective, _) = CommandCapturePolicy.Effective(settingsPath, root);
-
-        Console.WriteLine(
-            $"command capture: {(effective == CommandCaptureMode.Full ? "full" : "fingerprint")} for {root}"
-        );
-
-        Console.WriteLine(
-            $"settings: {settingsPath} ({(File.Exists(settingsPath) ? "present" : "absent; fingerprint is the default")})"
-        );
-
-        Console.WriteLine(
-            effective == CommandCaptureMode.Full
-                ? "Full mode stores exact command text on hook command starts only; it can contain sensitive values."
-                : "Fingerprint mode stores a SHA-256 fingerprint and sensitivity flag, never command text."
-        );
-
-        return 0;
+        Console.WriteLine($"{entry.Key}: {entry.Value}");
     }
+    return 0;
+}
 
-    if (mode is not ("full" or "fingerprint"))
-    {
-        throw new TraceException("config capture --mode must be full or fingerprint.");
-    }
-
+static int RunConfigShow(string? repo, string? settings)
+{
+    ResolvedTrace resolved = TraceRepository.Resolve(repo, settings);
+    string settingsPath = AgentTraceSettings.ResolveSettingsPath(settings);
+    bool adopted;
     try
     {
-        if (!NativeHookRecorder.IsAdopted(root))
-        {
-            throw new TraceException(
-                $"Repository '{root}' is not adopted by AgentTrace; add .agenttrace.json or the .gitignore entry first. Nothing was changed."
-            );
-        }
+        adopted = NativeHookRecorder.IsAdopted(resolved.Root, settings);
     }
     catch (HookIngestException ex)
     {
         throw new TraceException(ex.Message);
     }
-
-    bool changed = CommandCapturePolicy.Set(
-        settingsPath,
-        root,
-        mode == "full" ? CommandCaptureMode.Full : CommandCaptureMode.Fingerprint
-    );
-
-    Console.WriteLine(
-        changed
-            ? $"command capture set to {mode} for {root}."
-            : $"command capture is already {mode} for {root}; no change."
-    );
-
+    Console.WriteLine($"repository: {resolved.Root}");
+    Console.WriteLine($"native adoption: {(adopted ? "adopted" : "not adopted")}");
+    Console.WriteLine($"command capture: {(resolved.CaptureMode == CommandCaptureMode.Full ? "full" : "fingerprint")}");
+    Console.WriteLine($"provider: {resolved.Provider}");
+    if (resolved.Identifier is not null)
+    {
+        Console.WriteLine($"identifier: {resolved.Identifier}");
+    }
+    Console.WriteLine($"resolved path: {resolved.StorePath}");
     Console.WriteLine($"settings: {settingsPath}");
-
-    if (mode == "full")
+    if (resolved.CaptureMode == CommandCaptureMode.Full)
     {
-        Console.WriteLine(
-            "Full capture stores exact command text on hook command starts for this repository. It is operator-only: ordinary agents must not enable it, and commands carrying secrets are then stored as written."
-        );
+        Console.WriteLine("Full capture stores exact command text on command starts and can include secrets; use only with trusted repository configuration.");
     }
-
     return 0;
-}
-
-static string SettingsPath(string? settings)
-{
-    if (string.IsNullOrWhiteSpace(settings))
-    {
-        return CommandCapturePolicy.DefaultPath();
-    }
-
-    if (!Path.IsPathFullyQualified(settings))
-    {
-        throw new TraceException("--settings must be an absolute file path.");
-    }
-
-    return Path.GetFullPath(settings);
-}
-
-static string CaptureRepository(string? repo)
-{
-    if (!string.IsNullOrWhiteSpace(repo))
-    {
-        string target = Path.GetFullPath(repo);
-
-        if (Directory.Exists(Path.Combine(target, ".git")) || File.Exists(Path.Combine(target, ".git")))
-        {
-            return target;
-        }
-
-        throw new TraceException("--repo must be the root of a Git repository.");
-    }
-
-    DirectoryInfo? directory = new(Environment.CurrentDirectory);
-
-    while (directory is not null
-        && !Directory.Exists(Path.Combine(directory.FullName, ".git"))
-        && !File.Exists(Path.Combine(directory.FullName, ".git")))
-    {
-        directory = directory.Parent;
-    }
-
-    return directory?.FullName ?? throw new TraceException(
-        "Current directory is not inside a Git repository. Supply --repo <path>."
-    );
 }

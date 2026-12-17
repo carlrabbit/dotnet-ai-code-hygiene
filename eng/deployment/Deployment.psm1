@@ -1,7 +1,7 @@
 #requires -Version 7.0
-# Direct local installation of the two active workbench products (M0049 A3). One saved installation root holds two fixed
-# directories, <root>\default and <root>\dev. Each directory is a flat copy of the real framework-dependent SDK publish output:
-# the command-named apphosts (dotnet-autoformat.exe, agenttrace.exe), their managed DLLs, runtime configuration and dependencies.
+# Direct local installation of the two active workbench products (M0054). One saved installation root holds two fixed
+# directories, <root>\default and <root>\dev. Each channel contains the managed Autoformat publish and single-file Native AOT
+# AgentTrace executable, under their command names, plus the product dependencies. AgentTrace's separately published NuGet tool stays managed.
 # There is no launcher, channel pointer, manifest, protocol, migration or backup. A channel is replaced by moving the previous
 # directory aside, moving a verified staged directory into place, and deleting the aside copy only after success.
 # Everything here is local: no package feed, no release version, no environment selection and no PATH change.
@@ -57,6 +57,7 @@ function Get-WorkbenchProducts {
             AssemblyName = $assembly
             Apphost      = "$assembly.exe"
             Entrypoint   = $script:Entrypoints[$key]
+            NativeAot    = ($key -ceq 'agenttrace')
         }
     }
 }
@@ -229,13 +230,50 @@ function Assert-WorkbenchBuildInfo {
     if ($Info.sourceState -cne 'clean') { throw "Build information for '$Key' does not verify a clean source state." }
 }
 
+function Test-WorkbenchNativePe {
+    <# Verify a win-x64 PE executable without a CLR runtime header; filenames and build-info claims are not proof of AOT. #>
+    param([Parameter(Mandatory)][string] $Path)
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        $reader = [IO.BinaryReader]::new($stream)
+        try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { return $false }
+            $stream.Position = 0x3c
+            $peOffset = $reader.ReadInt32()
+            if ($peOffset -lt 64 -or $peOffset -gt ($stream.Length - 96)) { return $false }
+            $stream.Position = $peOffset
+            if ($reader.ReadUInt32() -ne 0x00004550 -or $reader.ReadUInt16() -ne 0x8664) { return $false }
+            $stream.Position += 14 # Remaining COFF fields through the number of symbols
+            $optionalSize = $reader.ReadUInt16()
+            $stream.Position += 2 # Characteristics follows SizeOfOptionalHeader in the COFF header
+            $optionalStart = $stream.Position
+            $magic = $reader.ReadUInt16()
+            $directoryStart = if ($magic -eq 0x20b) { $optionalStart + 112 } elseif ($magic -eq 0x10b) { $optionalStart + 96 } else { return $false }
+            if ($directoryStart + (15 * 8) -gt ($optionalStart + $optionalSize)) { return $false }
+            $stream.Position = $directoryStart + (14 * 8)
+            $clrRva = $reader.ReadUInt32()
+            $clrSize = $reader.ReadUInt32()
+            return ($clrRva -eq 0 -and $clrSize -eq 0)
+        }
+        finally { $reader.Dispose() }
+    }
+    catch { return $false }
+}
+
 function Test-WorkbenchDirectInstall {
-    <# A directory is recognizably a previous direct Workbench channel when both real entrypoints and their managed assemblies are present. #>
+    <# Recognize the managed Autoformat assembly and either prior managed or current verified native AgentTrace shape. #>
     param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Products)
     foreach ($product in $Products) {
-        foreach ($name in @($product.Entrypoint, "$($product.AssemblyName).dll")) {
-            if (-not (Test-Path -LiteralPath (Join-Path $Path $name) -PathType Leaf)) { return $false }
+        if (-not (Test-Path -LiteralPath (Join-Path $Path $product.Entrypoint) -PathType Leaf)) { return $false }
+        $assembly = Join-Path $Path "$($product.AssemblyName).dll"
+        if ($product.NativeAot) {
+            # Previous channels may contain the managed fallback or the new AOT shape; never infer native from filename alone.
+            if (Test-Path -LiteralPath $assembly -PathType Leaf) {
+                if (-not (Test-Path -LiteralPath (Join-Path $Path "$($product.AssemblyName).runtimeconfig.json") -PathType Leaf)) { return $false }
+            }
+            elseif (-not (Test-WorkbenchNativePe -Path (Join-Path $Path $product.Entrypoint))) { return $false }
         }
+        elseif (-not (Test-Path -LiteralPath $assembly -PathType Leaf)) { return $false }
     }
     $true
 }
@@ -268,8 +306,10 @@ function Publish-WorkbenchProduct {
         [Parameter(Mandatory)][string] $Sha
     )
     $project = Join-Path $SourceRoot $Product.Project
-    $arguments = @('publish', $project, '-c', 'Release', '-r', $script:RuntimeIdentifier, '--self-contained', 'false', '-o', $OutputDirectory, '--nologo',
+    $selfContained = if ($Product.NativeAot) { 'true' } else { 'false' }
+    $arguments = @('publish', $project, '-c', 'Release', '-r', $script:RuntimeIdentifier, '--self-contained', $selfContained, '-o', $OutputDirectory, '--nologo',
         "-p:WorkbenchDeploymentId=$DeploymentId", "-p:WorkbenchSourceRevision=$Sha", '-p:WorkbenchSourceState=clean')
+    if ($Product.NativeAot) { $arguments += '-p:AgentTraceLocalNative=true' }
     $result = Invoke-WorkbenchProcess -FilePath 'dotnet' -Arguments $arguments
     if ($result.ExitCode -ne 0) {
         throw "Publishing $($Product.Key) failed with exit code $($result.ExitCode). Its output: $($result.Stdout)$($result.Stderr)"
@@ -316,11 +356,19 @@ function Assert-WorkbenchStagedChannel {
     param([Parameter(Mandatory)][string] $Directory, [Parameter(Mandatory)] $Products, [Parameter(Mandatory)][string] $DeploymentId, [Parameter(Mandatory)][string] $Sha)
     $infos = [ordered]@{}
     foreach ($product in $Products) {
-        foreach ($name in @($product.Entrypoint, "$($product.AssemblyName).dll", "$($product.AssemblyName).runtimeconfig.json", "$($product.AssemblyName).deps.json")) {
+        $required = if ($product.NativeAot) { @($product.Entrypoint) } else { @($product.Entrypoint, "$($product.AssemblyName).dll", "$($product.AssemblyName).runtimeconfig.json", "$($product.AssemblyName).deps.json") }
+        foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf)) { throw "The staged $($product.Key) product lacks '$name'. Nothing was replaced." }
+        }
+        if ($product.NativeAot) {
+            foreach ($name in @("$($product.AssemblyName).dll", "$($product.AssemblyName).runtimeconfig.json", "$($product.AssemblyName).deps.json")) {
+                if (Test-Path -LiteralPath (Join-Path $Directory $name) -PathType Leaf) { throw "The staged Native AOT AgentTrace unexpectedly contains managed sidecar '$name'. Nothing was replaced." }
+            }
+            if (-not (Test-WorkbenchNativePe -Path (Join-Path $Directory $product.Entrypoint))) { throw 'The staged AgentTrace is not a native x64 PE without a CLR header. Nothing was replaced.' }
         }
         $info = Get-WorkbenchBuildInfo -Apphost (Join-Path $Directory $product.Entrypoint)
         Assert-WorkbenchBuildInfo -Info $info -Key $product.Key -DeploymentId $DeploymentId -Sha $Sha
+        if ($product.NativeAot -and $info.nativeAot -ne $true) { throw 'The staged AgentTrace does not report its local Native AOT build mode. Nothing was replaced.' }
         $infos[$product.Key] = $info
     }
     $versions = @($infos.Values | ForEach-Object { $_.version } | Sort-Object -Unique)
@@ -449,5 +497,5 @@ function Get-WorkbenchChannelReport {
 Export-ModuleMember -Function Get-WorkbenchEntrypoints, Get-WorkbenchChannelDirectoryName, Get-WorkbenchObsoleteVariables, Get-WorkbenchProducts,
     Get-WorkbenchSettingsPath, Get-WorkbenchValidatedRoot, Assert-WorkbenchRootUsable, Read-WorkbenchSetup, Save-WorkbenchSetup,
     Resolve-WorkbenchRoot, Get-WorkbenchSourceIdentity, Invoke-WorkbenchProcess, Get-WorkbenchBuildInfo, Assert-WorkbenchBuildInfo,
-    Assert-WorkbenchChannelReplaceable, Publish-WorkbenchProduct, Compose-WorkbenchChannelDirectory, Assert-WorkbenchStagedChannel,
+    Test-WorkbenchNativePe, Test-WorkbenchDirectInstall, Assert-WorkbenchChannelReplaceable, Publish-WorkbenchProduct, Compose-WorkbenchChannelDirectory, Assert-WorkbenchStagedChannel,
     Install-WorkbenchChannelDirectory, Invoke-WorkbenchDeploy, Get-WorkbenchChannelReport

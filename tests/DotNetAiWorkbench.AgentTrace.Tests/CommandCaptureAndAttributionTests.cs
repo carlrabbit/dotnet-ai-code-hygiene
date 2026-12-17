@@ -12,46 +12,25 @@ namespace DotNetAiWorkbench.AgentTrace.Tests;
 public sealed class CommandCaptureTests
 {
     [Test]
-    public async Task CaptureConfigurationIsReadOnlyWithoutCreatingFilesAndSetsAreIdempotentAcrossInvocations()
+    public async Task ObsoleteOperatorCaptureCommandIsRemovedAndConfigShowReadsRepositoryPolicy()
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("policy-app");
         string settings = Path.Combine(fx.Root, "absent-directory", "agenttrace-settings.json");
+        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
 
-        ProcessResult show = await fx.Cli(repo, "config", "capture", "--repo", repo, "--settings", settings);
+        ProcessResult show = await fx.Cli(repo, "config", "show", "--repo", repo, "--settings", settings);
         await Assert.That(show.ExitCode).IsEqualTo(0);
-        await Assert.That(show.Stdout.Contains("command capture: fingerprint", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(show.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(File.Exists(settings)).IsFalse();
         await Assert.That(Directory.Exists(Path.Combine(fx.Root, "absent-directory"))).IsFalse();
 
-        ProcessResult noChange = await fx.Cli(repo, "config", "capture", "--mode", "fingerprint", "--repo", repo, "--settings", settings);
-        await Assert.That(noChange.ExitCode).IsEqualTo(0);
-        await Assert.That(noChange.Stdout.Contains("already fingerprint", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(Directory.Exists(Path.Combine(fx.Root, "absent-directory"))).IsFalse();
-
-        ProcessResult set = await fx.Cli(repo, "config", "capture", "--mode", "full", "--repo", repo, "--settings", settings);
-        await Assert.That(set.ExitCode).IsEqualTo(0);
-        await Assert.That(set.Stdout.Contains("set to full", StringComparison.Ordinal)).IsTrue();
-        string written = File.ReadAllText(settings);
-
-        ProcessResult again = await fx.Cli(repo, "config", "capture", "--mode", "full", "--repo", repo, "--settings", settings);
-        await Assert.That(again.Stdout.Contains("already full", StringComparison.Ordinal)).IsTrue();
-        await Assert.That(File.ReadAllText(settings)).IsEqualTo(written);
-
-        ProcessResult fresh = await fx.Cli(repo, "config", "capture", "--repo", repo, "--settings", settings);
-        await Assert.That(fresh.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
-
-        ProcessResult reset = await fx.Cli(repo, "config", "capture", "--mode", "fingerprint", "--repo", repo, "--settings", settings);
-        await Assert.That(reset.Stdout.Contains("set to fingerprint", StringComparison.Ordinal)).IsTrue();
-        using JsonDocument afterReset = JsonDocument.Parse(File.ReadAllText(settings));
-        await Assert.That(afterReset.RootElement.GetProperty("commandCapture").GetArrayLength()).IsEqualTo(0);
-
-        ProcessResult invalid = await fx.Cli(repo, "config", "capture", "--mode", "everything", "--repo", repo, "--settings", settings);
-        await Assert.That(invalid.ExitCode).IsNotEqualTo(0);
-        await Assert.That(invalid.Stderr.Contains("full or fingerprint", StringComparison.Ordinal)).IsTrue();
+        ProcessResult obsolete = await fx.Cli(repo, "config", "capture", "--repo", repo, "--settings", settings);
+        await Assert.That(obsolete.ExitCode).IsNotEqualTo(0);
     }
 
     [Test]
-    public async Task CaptureMatchesExactCanonicalRootsWithoutPrefixesAndKeepsOtherRootsWhenChanged()
+    public async Task CapturePolicyIsSourceLocalPerWorktreeAndDoesNotUseRootPrefixMatching()
     {
         using var fx = new HookFixture();
         string app = fx.NewRepo("app");
@@ -61,84 +40,133 @@ public sealed class CommandCaptureTests
         File.WriteAllText(Path.Combine(worktree, ".git"), "gitdir: C:/example/.git/worktrees/app-worktree\n");
         File.WriteAllText(Path.Combine(worktree, ".gitignore"), ".agenttrace/\n");
         string settings = Path.Combine(fx.Root, "roots-settings.json");
+        File.WriteAllText(Path.Combine(app, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
+        File.WriteAllText(Path.Combine(worktree, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
 
-        await Assert.That((await fx.Cli(app, "config", "capture", "--mode", "full", "--repo", app, "--settings", settings)).ExitCode).IsEqualTo(0);
-        await Assert.That((await fx.Cli(worktree, "config", "capture", "--mode", "full", "--repo", worktree, "--settings", settings)).ExitCode).IsEqualTo(0);
-
-        ProcessResult appShow = await fx.Cli(app, "config", "capture", "--repo", app, "--settings", settings);
+        ProcessResult appShow = await fx.Cli(app, "config", "show", "--repo", app, "--settings", settings);
         await Assert.That(appShow.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
-        ProcessResult similarShow = await fx.Cli(similar, "config", "capture", "--repo", similar, "--settings", settings);
+        ProcessResult similarShow = await fx.Cli(similar, "config", "show", "--repo", similar, "--settings", settings);
         await Assert.That(similarShow.Stdout.Contains("command capture: fingerprint", StringComparison.Ordinal)).IsTrue();
 
         if (OperatingSystem.IsWindows())
         {
-            ProcessResult caseVariant = await fx.Cli(app, "config", "capture", "--repo", app.ToUpperInvariant(), "--settings", settings);
+            ProcessResult caseVariant = await fx.Cli(app, "config", "show", "--repo", app.ToUpperInvariant(), "--settings", settings);
             await Assert.That(caseVariant.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
         }
 
-        await Assert.That((await fx.Cli(similar, "config", "capture", "--mode", "fingerprint", "--repo", similar, "--settings", settings)).Stdout.Contains("already fingerprint", StringComparison.Ordinal)).IsTrue();
-        ProcessResult stillApp = await fx.Cli(app, "config", "capture", "--repo", app, "--settings", settings);
+        ProcessResult stillApp = await fx.Cli(app, "config", "show", "--repo", app, "--settings", settings);
         await Assert.That(stillApp.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
 
-        ProcessResult worktreeShow = await fx.Cli(worktree, "config", "capture", "--repo", worktree, "--settings", settings);
+        ProcessResult worktreeShow = await fx.Cli(worktree, "config", "show", "--repo", worktree, "--settings", settings);
         await Assert.That(worktreeShow.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
-        await Assert.That((await fx.Cli(app, "config", "capture", "--mode", "fingerprint", "--repo", app, "--settings", settings)).ExitCode).IsEqualTo(0);
-        ProcessResult worktreeAfter = await fx.Cli(worktree, "config", "capture", "--repo", worktree, "--settings", settings);
+        ProcessResult worktreeAfter = await fx.Cli(worktree, "config", "show", "--repo", worktree, "--settings", settings);
         await Assert.That(worktreeAfter.Stdout.Contains("command capture: full", StringComparison.Ordinal)).IsTrue();
     }
 
     [Test]
-    public async Task MalformedDuplicateOrUnknownSettingsFailClosedForIngestionAndAreNeverOverwritten()
+    public async Task InvalidRepositoryAndCentralConfigurationFailClosedWithoutCreatingFallbackStores()
     {
         using var fx = new HookFixture();
-        string repo = fx.NewRepo("failclosed-app");
         string settings = Path.Combine(fx.Root, "failclosed-settings.json");
-        string[] invalidDocuments =
-        [
+        string[] invalidDocuments = [
             "{not json",
-            $$"""{"schemaVersion":1,"commandCapture":[{"repositoryRoot":"{{Path.GetFullPath(repo).Replace("\\", "\\\\")}}","mode":"full"},{"repositoryRoot":"{{Path.GetFullPath(repo).Replace("\\", "\\\\")}}","mode":"fingerprint"}]}""",
-            $$"""{"schemaVersion":1,"commandCapture":[{"repositoryRoot":"{{Path.GetFullPath(repo).Replace("\\", "\\\\")}}","mode":"everything"}]}""",
-            """{"schemaVersion":2,"commandCapture":[]}""",
+            """{"schemaVersion":1,"storageLocations":{}}""",
+            """{"schemaVersion":2,"storageLocations":{"bad/name":"C:/trace.db"}}"""
         ];
-
-        foreach (string document in invalidDocuments)
+        for (int i = 0; i < invalidDocuments.Length; i++)
         {
+            string repo = fx.NewRepo("failclosed-app-" + i, gitignore: null);
+            File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"sqlite","identifier":"development"}}""");
+            string document = invalidDocuments[i];
             File.WriteAllText(settings, document);
-            ProcessResult set = await fx.Cli(repo, "config", "capture", "--mode", "full", "--repo", repo, "--settings", settings);
+            ProcessResult set = await fx.Cli(fx.Root, "config", "storage", "set", "development", Path.Combine(fx.Root, "trace.db"), "--settings", settings);
             await Assert.That(set.ExitCode).IsNotEqualTo(0);
             await Assert.That(File.ReadAllText(settings)).IsEqualTo(document);
-
-            ProcessResult show = await fx.Cli(repo, "config", "capture", "--repo", repo, "--settings", settings);
-            await Assert.That(show.ExitCode).IsNotEqualTo(0);
-
-            const string secret = "SENTINEL-FAILCLOSED-COMMAND";
-            JsonObject payload = HookFixture.Payload("claude", "preBashOk", repo);
-            payload["tool_input"]!.AsObject()["command"] = "echo " + secret;
-            ProcessResult ingest = await fx.Ingest("claude", payload, repo, null, settings);
-            await Assert.That(ingest.ExitCode).IsEqualTo(0);
+            ProcessResult ingest = await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", repo), repo, null, settings);
+            await Assert.That(ingest.ExitCode).IsEqualTo(1);
             await Assert.That(ingest.Stdout).IsEqualTo("");
-            await Assert.That(ingest.Stderr.Contains("unusable", StringComparison.Ordinal)).IsTrue();
-            await Assert.That(ingest.Stderr.Contains(secret, StringComparison.Ordinal)).IsFalse();
-            await Assert.That(fx.ReadStore(repo).Contains(secret, StringComparison.Ordinal)).IsFalse();
+            await Assert.That(Directory.Exists(Path.Combine(repo, ".agenttrace"))).IsFalse();
             await Assert.That(File.ReadAllText(settings)).IsEqualTo(document);
-            File.Delete(settings);
-            Directory.Delete(Path.Combine(repo, ".agenttrace"), recursive: true);
         }
     }
 
     [Test]
-    public async Task OnlyTheExplicitOperatorSettingsEnableFullCaptureNotStaleEnvironmentOrRepositoryFiles()
+    public async Task TrustedSourceConfigurationEnablesFullCaptureAndStaleEnvironmentHasNoEffect()
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("no-env-app");
-        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":1,"storage":{"provider":"jsonl","path":".agenttrace/sessions"},"commandCapture":"full"}""");
+        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
         string settings = fx.SettingsFile("empty-settings.json");
         var stale = new Dictionary<string, string?> { ["AGENTTRACE_CAPTURE_COMMANDS"] = "1" };
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", repo), repo, stale, settings)).ExitCode).IsEqualTo(0);
         JsonObject payload = HookFixture.Payload("claude", "preBashOk", repo);
-        payload["tool_input"]!.AsObject()["command"] = "echo SENTINEL-ENV-COMMAND";
+        payload["tool_input"]!.AsObject()["command"] = "echo SOURCE-FULL-COMMAND";
         ProcessResult result = await fx.Ingest("claude", payload, repo, stale, settings);
         await Assert.That(result.ExitCode).IsEqualTo(0);
-        await Assert.That(fx.ReadStore(repo).Contains("SENTINEL-ENV-COMMAND", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(fx.ReadStore(repo).Contains("SOURCE-FULL-COMMAND", StringComparison.Ordinal)).IsTrue();
+    }
+}
+
+public sealed class M0054ConfigurationTests
+{
+    [Test]
+    public async Task NamedStorageAdministrationAndShowAreNonDestructiveUntilARecordOpensTheStore()
+    {
+        using HookFixture fx = new();
+        string repo = fx.NewRepo("configured-sqlite", gitignore: null);
+        string settings = Path.Combine(fx.Root, "settings", "agenttrace-settings.json");
+        string database = Path.Combine(fx.Root, "operator", "development.db");
+        ProcessResult set = await fx.Cli(fx.Root, "config", "storage", "set", "development", database, "--settings", settings);
+        await Assert.That(set.ExitCode).IsEqualTo(0);
+        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"sqlite","identifier":"development"},"capture":{"commandCapture":"fingerprint"}}""");
+
+        ProcessResult show = await fx.Cli(fx.Root, "config", "show", "--repo", repo, "--settings", settings);
+        await Assert.That(show.ExitCode).IsEqualTo(0);
+        await Assert.That(show.Stdout.Contains(database, StringComparison.OrdinalIgnoreCase)).IsTrue();
+        await Assert.That(File.Exists(database)).IsFalse();
+
+        ProcessResult record = await fx.Cli(repo, "start", "--session", "cfg-session", "--repo", repo, "--settings", settings);
+        await Assert.That(record.ExitCode).IsEqualTo(0);
+        await Assert.That(File.Exists(database)).IsTrue();
+        await Assert.That(Directory.Exists(Path.Combine(repo, ".agenttrace"))).IsFalse();
+
+        ProcessResult listed = await fx.Cli(fx.Root, "config", "storage", "list", "--settings", settings);
+        await Assert.That(listed.Stdout.Contains("development:", StringComparison.Ordinal)).IsTrue();
+        ProcessResult removed = await fx.Cli(fx.Root, "config", "storage", "remove", "development", "--settings", settings);
+        await Assert.That(removed.ExitCode).IsEqualTo(0);
+        await Assert.That(File.Exists(database)).IsTrue();
+    }
+
+    [Test]
+    public async Task ManualAndNativeCommandCaptureShareSourcePolicyAndSensitiveCanOnlyReduceCapture()
+    {
+        using HookFixture fx = new();
+        string full = fx.NewRepo("full-policy");
+        File.WriteAllText(Path.Combine(full, ".agenttrace.json"), """{"schemaVersion":2,"storage":{"provider":"jsonl"},"capture":{"commandCapture":"full"}}""");
+
+        await Assert.That((await fx.Ingest("claude", HookFixture.Payload("claude", "sessionStart", full), full)).ExitCode).IsEqualTo(0);
+        JsonObject native = HookFixture.Payload("claude", "preBashOk", full);
+        native["tool_input"]!.AsObject()["command"] = "echo FULL-POLICY";
+        await Assert.That((await fx.Ingest("claude", native, full)).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(full, "command", "start", "--session", "manual-full", "--command", "echo MANUAL-FULL")).ExitCode).IsEqualTo(0);
+        await Assert.That((await fx.Cli(full, "command", "start", "--session", "manual-sensitive", "--command", "echo SENSITIVE-FULL", "--sensitive")).ExitCode).IsEqualTo(0);
+
+        using JsonDocument nativeExport = await fx.Export(full, "claude:claude-sess-1");
+        JsonElement nativeStart = nativeExport.RootElement.GetProperty("events")[1];
+        await Assert.That(nativeStart.GetProperty("commandText").GetString()).IsEqualTo("echo FULL-POLICY");
+        await Assert.That(nativeStart.GetProperty("sensitive").GetBoolean()).IsFalse();
+        string store = fx.ReadStore(full);
+        await Assert.That(store.Contains("echo MANUAL-FULL", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(store.Contains("echo SENSITIVE-FULL", StringComparison.Ordinal)).IsFalse();
+
+        string fingerprint = fx.NewRepo("fingerprint-policy");
+        await Assert.That((await fx.Cli(fingerprint, "command", "start", "--session", "manual-default", "--command", "echo DEFAULT-FINGERPRINT")).ExitCode).IsEqualTo(0);
+        string defaultStore = fx.ReadStore(fingerprint);
+        await Assert.That(defaultStore.Contains("DEFAULT-FINGERPRINT", StringComparison.Ordinal)).IsFalse();
+        using JsonDocument fingerprintExport = await fx.Export(fingerprint, "manual-default");
+        JsonElement manualStart = fingerprintExport.RootElement.GetProperty("events")[0];
+        await Assert.That(manualStart.GetProperty("sensitive").GetBoolean()).IsTrue();
+        await Assert.That(manualStart.TryGetProperty("commandText", out _)).IsFalse();
     }
 }
 
@@ -155,7 +183,7 @@ public sealed class NativeAttributionTests
     {
         using var fx = new HookFixture();
         string repo = fx.NewRepo("concurrent-app", gitignore: null);
-        File.WriteAllText(Path.Combine(repo, ".agenttrace.json"), """{"schemaVersion":1,"storage":{"provider":"sqlite","path":"trace.db"}}""");
+        fx.ConfigureSqlite(repo, "shared", Path.Combine(fx.Root, "trace.db"));
         var stale = new Dictionary<string, string?> { ["AGENTTRACE_SESSION"] = "shared", ["AGENTTRACE_ACTOR"] = "one" };
         const string command = "dotnet build";
 

@@ -15,7 +15,7 @@ Use Windows 11, PowerShell 7, Git and the .NET 11 SDK. Keep a clean source check
 & '<absolute path to workbench checkout>\eng\deploy.ps1'
 ```
 
-The root holds two independent fixed directories, `default` and optional `dev`, each containing the real published `dotnet-autoformat.exe`, `agenttrace.exe` and their dependencies. Add only `<absolute path to installation root>\default` to user PATH and open a fresh shell. There is no launcher or runtime selection. Setup saves the root under LocalApplicationData in `DotNetAiWorkbench/setup.json`. Deploy and status accept `-InstallationRoot` as a one-invocation override; `-SettingsPath` selects a disposable settings file. None changes persistent PATH, hooks or environment settings.
+The root holds two independent fixed directories, `default` and optional `dev`. Autoformat is a managed framework-dependent apphost; AgentTrace is a single-file local Native AOT win-x64 executable. Add only `<absolute path to installation root>\default` to user PATH and open a fresh shell. There is no launcher or runtime selection. Setup saves the root under LocalApplicationData in `DotNetAiWorkbench/setup.json`. Deploy and status accept `-InstallationRoot` as a one-invocation override; `-SettingsPath` selects a disposable settings file. None changes persistent PATH, hooks or environment settings. The local AgentTrace publish requires the installed Windows Native AOT C++ toolchain; the separate managed NuGet tool remains the distribution fallback and is not qualified by local deployment.
 
 For an existing launcher-based installation, use the same configured root or a fresh root. After deploying default, replace its old `bin` entry in user PATH with the new `default` entry exactly once; leave historical files and deployments untouched. Existing environment selectors have no effect. Restart terminals and agent runtimes so they inherit the new PATH. Do not put dev on persistent PATH. If SDK first-run initialization grows PATH, `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false` is an operator setting, not a Workbench deployment requirement.
 
@@ -92,11 +92,11 @@ agenttrace report --session PR-45 --format markdown --out trace-report.md
 agenttrace export --session PR-45 --format json
 ```
 
-`command start` records the exact command text and SHA-256 fingerprint; it never runs it. `command end` supplies the same command text so the event can be correlated by session, actor, fingerprint, and optional matching `--label`. Identical overlapping commands pair FIFO and are reported as ambiguous; labels can disambiguate them. `start`, `pause`, `resume`, and `stop` are ordinary annotations, so repeated or late recording remains valid. If agents omit `--actor`, their events share an undifferentiated stream.
+`command start` applies the repository capture policy and never runs the command. In the default fingerprint mode it stores the SHA-256 fingerprint and sensitivity flag; `commandCapture: "full"` additionally stores exact text on starts. `command end` supplies the same text so events can be correlated by session, actor, fingerprint and optional `--label`. Identical overlapping commands pair FIFO and are reported as ambiguous; labels can disambiguate them. `start`, `pause`, `resume`, and `stop` are ordinary annotations, so repeated or late recording remains valid. If agents omit `--actor`, their events share an undifferentiated stream.
 
 For a sensitive command, pass `--sensitive` on both start and end. A `--label` is optional and may identify or disambiguate the event; AgentTrace stores only the unkeyed SHA-256 fingerprint, sensitivity flag, optional label and end outcome. It does not store command text, parameters, executable names or inferred names. The hash supports equality matching but does not protect low-entropy secrets against guessing; command text may also appear in shell history or process listings. The `--name` option belongs only to declared `operation` events, not commands.
 
-With no config, events append to JSONL under ignored `.agenttrace/sessions/`. Optional root `.agenttrace.json` can select JSONL or SQLite. Repository-relative and explicit absolute paths are supported; a shared local SQLite example is `{"schemaVersion":1,"storage":{"provider":"sqlite","path":"C:/AgentTrace/traces.db"}}`. Changing stores does not migrate or combine previous events. SQLite WAL is intended for a local database, not a shared network filesystem.
+With no config, events append to JSONL under ignored `.agenttrace/sessions/`. Root `.agenttrace.json` schema 2 selects JSONL or a named operator-local SQLite mapping, for example `{"schemaVersion":2,"storage":{"provider":"sqlite","identifier":"team"},"capture":{"commandCapture":"fingerprint"}}`. Use `agenttrace config storage set|list|remove` to manage physical database mappings and `agenttrace config show --repo <path>` to inspect effective settings without opening the store. Changing stores does not migrate or combine previous events. SQLite WAL is intended for a local database, not a shared network filesystem.
 
 Command durations are differences between separate UTC event timestamps; they include the interval between the agent's start and end logging calls and are not precise process-runtime measurements. Actor pauses are annotations that affect only that actor's interpreted coverage. Reports show observed event windows, pairing anomalies and unattributed gaps; these gaps are not model thinking time and do not prove no work occurred.
 
@@ -132,7 +132,7 @@ Run these commands only for the runtimes you use, after deploying the updated Wo
 
 **Runtime approval (operator, required for Codex).** In Codex Desktop, open **Settings > Hooks** after registration, review the AgentTrace entries (`agenttrace ingest codex`) and explicitly approve/trust them. Do not wait for a chat approval prompt: Windows field testing confirmed that the hooks needed approval in settings without an automatic prompt. If the composer offers **Review hooks**, that is an alternative entry point. In Codex CLI, use `/hooks` to review and trust the registered definitions. Codex skips new or changed unmanaged hooks until trusted; review them again when their definitions change. See the [official Codex hook trust documentation](https://learn.chatgpt.com/docs/hooks). For Claude Code, review the registration using the runtime's `/hooks` interface. Do not bypass hook trust or ask an implementation agent to approve hooks. Verify actual recording in an adopted repository after approval.
 
-**Adoption (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. Other repositories are skipped without creating any files. Each callback is routed to the Git root of its payload's working directory, so a runtime that moves between repositories records each callback in the repository it reports.
+**Adoption and routing (per repository, explicit).** Automatic recording happens only in a Git repository that opts in, with either a valid root `.agenttrace.json` or a root `.gitignore` entry covering the default store (`.agenttrace/`). With default JSONL storage, add `.agenttrace/` to the root `.gitignore`. A supported `SessionStart` binds that provider-native session to the adopted Git root and destination. Later callbacks, including callbacks after a process restart or a cwd change, stay with that original session destination. Unknown sessions and unattributable starts quietly skip without creating a store. A known session still records ordinary events when cwd is absent or unusable; an observed different Git root is marked `cwdOutsideSessionRoot: true` in export and SQL without retaining the path. Restore the original destination mapping to resume a session after a mapping change, or start a new native session.
 
 **Native identity (no launch variables).** Each hook event carries the runtime's own identity. The session is `<runtime>:<native session id>` (for example `claude:<id>` or `codex:<id>`), and the actor is that session, or `<session>:<agent id>` for a subagent. Two concurrent sessions therefore never share a stream, even when they use the same tool-use identifier. Use the printed key with reports: `agenttrace sessions` lists them, `agenttrace report --session <key>` reports one session (add `--actor <actor>` to select a subagent), and `agenttrace report --all` reports every session with no cross-session pairing. Launch keys such as `AGENTTRACE_SESSION`, `AGENTTRACE_ACTOR` and `AGENTTRACE_CAPTURE_COMMANDS` are no longer read and are reported by status if they remain set.
 
@@ -155,18 +155,48 @@ FROM token_captures GROUP BY provider, provider_version, agenttrace_version, cap
 
 Use `agenttrace sql --schema` to inspect the full table and column definitions. Raw reports and `agenttrace export` retain recorded usage facts and snapshot revisions; sum the effective provider tables instead. AgentTrace stores recognized numeric metrics, bounded model/version labels, offsets and counters. It does not retain transcript paths, prompts, responses or tool output, estimate costs, combine provider totals, or allocate tokens to commands. Codex threads remain separate; existing copied/forked history is baselined at the first eligible callback, and ambiguous cross-thread parentage is not inferred. Source counters can omit work upstream, and a process that cannot run its final hook cannot be observed. Capture status describes parsing and accounting coverage, not a guarantee of billed usage.
 
-**Command capture policy (operator, per repository).** By default a hook records the command fingerprint, never the command text. Full command text on command starts is an explicit operator setting stored outside the repository, in `DotNetAiWorkbench/agenttrace-settings.json` under your local application data folder, for one canonical repository root:
+**Configuration and command capture policy.** Repository storage and capture policy live in a versioned root `.agenttrace.json`. The default needs no file: it uses local JSONL under `.agenttrace/sessions` and fingerprint-only command capture. For example:
 
-```powershell
-agenttrace config capture --repo '<absolute path to repository>' --mode full
-agenttrace config capture --repo '<absolute path to repository>' --mode fingerprint
+```json
+{
+  "schemaVersion": 2,
+  "storage": { "provider": "jsonl", "path": ".agenttrace/sessions" },
+  "capture": { "commandCapture": "fingerprint" }
+}
 ```
 
-Matching is an exact, case-insensitive canonical-root comparison on Windows. A malformed, duplicate or unknown policy fails closed to fingerprint capture, and the hook prints a sanitized warning on stderr; the runtime is never blocked.
+Full command text on command starts is an explicit repository choice (`"commandCapture": "full"`). The file is versioned project configuration; review its capture choice before committing it. A manual `--sensitive` flag always reduces capture for that one event. Tool responses, prompts, file contents, transcript paths and raw hook JSON are never persisted.
+
+For SQLite, first set a named local mapping in the operator settings file under LocalApplicationData (`DotNetAiWorkbench/agenttrace-settings.json` by default), then reference only its identifier from repository configuration:
+
+```powershell
+agenttrace config storage set team C:\traces\team.db
+agenttrace config storage list
+agenttrace config show --repo '<absolute path to repository>'
+```
+
+```json
+{"schemaVersion":2,"storage":{"provider":"sqlite","identifier":"team"},"capture":{"commandCapture":"fingerprint"}}
+```
+
+`config storage remove team` removes only the mapping; it never deletes the database. `config show` is read-only and reports the effective destination without opening it. Manual recording, reports, export, SQL, hooks and metrics protection use the same resolved store. Do not copy a physical SQLite path into the repository file.
+
+Schema-1 repository/operator configuration is intentionally rejected. For the one-time manual transition, back up and rename the old operator settings, add a named mapping for each SQLite file you want to keep, edit each repository's `.agenttrace.json` to schema 2 with its provider/identifier and capture choice, run `agenttrace config show --repo <root>`, then start a new native session. Existing records remain in their files; no automatic migration or history rewrite occurs.
 
 Launch from the adopted repository. After the runtime exits, from that same repository run `agenttrace sessions`, identify the recorded native session that is yours, and run `agenttrace report --session <that key>`; if several concurrent sessions make yours uncertain, use `agenttrace report --all` and disclose the uncertainty. For another repository, append `--repo` followed by its actual path. No launch variables are needed; use the `claude:<native session id>` or `codex:<native session id>` keys that `sessions` lists.
 
-**Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. The operator capture policy above stores the full text on command starts only for a repository configured with `--mode full`. Tool responses, error strings, prompts, file contents, patch text, transcript paths, arbitrary tool arguments and raw hook JSON are never persisted. Hooks never print decisions and never exit 2. A malformed supported payload or recorder failure exits 1 with a sanitized stderr message; the runtime is not blocked. Hooks are synchronous with a 5-second timeout.
+**Recording policy.** By default a hook records the command fingerprint with the sensitivity flag, never the command text. Source-local full capture stores the text only on command starts. Manual recording and hooks apply the same policy. Invalid supported configuration and recorder faults produce a sanitized stderr message and exit 1; valid unattributable sessions quietly skip. Hooks are synchronous with a 5-second timeout.
+
+**Optional process benchmarks.** Maintainers can measure an exact published executable with fresh disposable processes; this is not routine validation and has no timing assertions. It exercises startup, quiet skip, initial JSONL/SQLite writes, ordinary edges and an eligible synthetic Codex usage boundary, then checks the stored rows outside the timed interval:
+
+```powershell
+pwsh -NoProfile -File ./eng/agenttrace/benchmark.ps1 `
+  -Executable '<absolute path to agenttrace.exe>' `
+  -WorkDirectory '<absolute disposable work directory>' `
+  -Variant 'M0054-native' -Scenario sqlite -Count 20
+```
+
+Use the accepted M0053 published apphost with `-Variant M0053-published -SchemaVersion 1` for the old configuration shape. Keep each variant on the same host and inspect median, nearest-rank p95, first invocation and individual samples. Results measure direct process launch on this host; native runtime dispatch latency is not inferred.
 
 **Coverage limits.** Hook observation is not complete process monitoring. Background commands, cancellations before a hook fires, input rewrites, missing terminal hooks and runtime switches can leave gaps, which reports show as unmatched or unattributed. Claude `PostToolUseFailure` is used only for Claude. Codex `PostToolUse` means a result arrived and has no reliable native exit code, so its outcome is recorded as `observed-result`. Native exit codes are never inferred from text. Compaction pairs first in, first out by actor, scoped to the native session.
 

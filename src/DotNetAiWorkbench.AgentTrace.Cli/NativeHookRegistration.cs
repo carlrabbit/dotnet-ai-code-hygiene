@@ -82,7 +82,7 @@ internal static class NativeHookRegistration
                 hooks[evt] = groups;
             }
 
-            groups.Add(OwnedGroup(NativeHooks.Command(runtime)));
+            groups.Add((JsonNode?)OwnedGroup(NativeHooks.Command(runtime)));
             added++;
         }
 

@@ -9,16 +9,26 @@ internal sealed class TraceService
 {
     private readonly DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope;
     private readonly (string Root, ITraceStore Store) _repository;
+    private readonly ResolvedTrace _resolved;
 
     public TraceService(string? repo, DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope = null)
+        : this(TraceRepository.Resolve(repo), scope)
+    {
+    }
+
+    public TraceService(ResolvedTrace resolved, DotNetAiWorkbench.ExecutionMetrics.ExecutionScope? scope = null)
     {
         this.scope = scope;
+        _resolved = resolved;
 
         using var open = scope?.Child("store.open");
 
-        _repository = TraceRepository.Open(repo);
+        _repository = TraceRepository.Open(resolved);
         open?.Finish(DotNetAiWorkbench.ExecutionMetrics.ExecutionOutcome.Complete);
     }
+
+    public string RepositoryRoot => _resolved.Root;
+    public CommandCaptureMode CaptureMode => _resolved.CaptureMode;
 
     private static DateTimeOffset Now() => DateTimeOffset.UtcNow;
 
@@ -35,6 +45,12 @@ internal sealed class TraceService
 
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+            if (_resolved.SettingsPath is not null
+                && !StringComparerForSettings.Equals(_resolved.SettingsPath, AgentTraceSettings.DefaultPath))
+            {
+                return _resolved.SettingsPath + ".token-state" + Path.DirectorySeparatorChar + key;
+            }
+
             if (string.IsNullOrWhiteSpace(local))
             {
                 local = Path.GetTempPath();
@@ -43,6 +59,8 @@ internal sealed class TraceService
             return Path.Combine(local, "DotNetAiWorkbench", "AgentTrace", "token-state", key);
         }
     }
+
+    private static StringComparer StringComparerForSettings => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     public void RecordMarker(
         string session,
@@ -297,105 +315,68 @@ internal sealed class TraceService
     public string ExportJson(string session)
     {
         EventProjection projection = Projection(session);
-
-        return JsonSerializer.Serialize(
-            new
-            {
-                schemaVersion = 1,
-                session,
-                store = _repository.Store.Provider,
-                events = projection.Events.Select(item => item.Event).ToArray(),
-                derived = Derived(projection)
-            },
-            new JsonSerializerOptions(TraceJson.Options) { WriteIndented = true }
-        );
+        TraceExportDocument document = new(1, session, _repository.Store.Provider, projection.Events.Select(item => item.Event).ToArray(), Derived(projection));
+        return JsonSerializer.Serialize(document, TraceJson.Pretty.TraceExportDocument);
     }
 
     public string ExportJsonl(string session)
     {
         EventProjection projection = Projection(session);
 
-        List<string> lines = [
-            JsonSerializer.Serialize(
-                new { schemaVersion = 1, recordType = "metadata", session, store = _repository.Store.Provider },
-                TraceJson.Options
-            )
-        ];
+        List<string> lines = [JsonSerializer.Serialize(
+            new TraceExportLine(1, "metadata", session, _repository.Store.Provider),
+            TraceJsonContext.Default.TraceExportLine
+        )];
 
         foreach (StoredEvent item in projection.Events)
         {
-            lines.Add(
-                JsonSerializer.Serialize(
-                    new
-                    {
-                        schemaVersion = 1,
-                        recordType = "event",
-                        @event = item.Event
-                    },
-                    TraceJson.Options
-                )
-            );
+            lines.Add(JsonSerializer.Serialize(
+                new TraceExportLine(1, "event", Event: item.Event),
+                TraceJsonContext.Default.TraceExportLine
+            ));
         }
 
-        lines.Add(
-            JsonSerializer.Serialize(
-                new
-                {
-                    schemaVersion = 1,
-                    recordType = "derived",
-                    value = Derived(projection)
-                },
-                TraceJson.Options
-            )
-        );
+        lines.Add(JsonSerializer.Serialize(
+            new TraceExportLine(1, "derived", Value: Derived(projection)),
+            TraceJsonContext.Default.TraceExportLine
+        ));
 
         return string.Join(Environment.NewLine, lines) + Environment.NewLine;
     }
 
-    private static object Derived(EventProjection projection)
+    private static TraceDerivedInterpretation Derived(EventProjection projection)
     {
         IReadOnlyList<Interval> commands = TraceIntervals.Matched(projection, projection.Commands);
         IReadOnlyList<Interval> operations = TraceIntervals.Matched(projection, projection.Operations);
         IReadOnlyList<Interval> pauses = TraceIntervals.Matched(projection, projection.Pauses);
 
-        return new
-        {
-            recordType = "derivedInterpretation",
-            commands = projection.Commands.Select(
-                pair => new
-                {
-                    startIndex = pair.StartIndex,
-                    endIndex = pair.EndIndex,
-                    durationMilliseconds = pair.DurationMilliseconds,
-                    pair.Ambiguous,
-                    pair.ClockInvalid,
-                    sensitive = projection.Events[pair.StartIndex].Event.Sensitive
-                        || projection.Events[pair.EndIndex].Event.Sensitive
-                }
-            ),
-            unmatchedCommandStarts = projection.UnmatchedCommandStarts,
-            unmatchedCommandEnds = projection.UnmatchedCommandEnds,
-            repeatedCommands = RepeatedCommands(projection),
-            operations = projection.Operations.Select(
-                pair => new { startIndex = pair.StartIndex, endIndex = pair.EndIndex, durationMilliseconds = pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid }
-            ),
-            unmatchedOperationStarts = projection.UnmatchedOperationStarts,
-            unmatchedOperationEnds = projection.UnmatchedOperationEnds,
-            pauses = projection.Pauses.Select(
-                pair => new { startIndex = pair.StartIndex, endIndex = pair.EndIndex, durationMilliseconds = pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid }
-            ),
-            unmatchedPauses = projection.UnmatchedPauses,
-            unmatchedResumes = projection.UnmatchedResumes,
-            actorCoverageMilliseconds = ActorCoverage(projection, commands, operations, pauses),
-            commandUnionMilliseconds = TraceIntervals.Union(TraceIntervals.WithActorPauses(commands, pauses)),
-            declaredOperationUnionMilliseconds = TraceIntervals.Union(
-                TraceIntervals.WithActorPauses(operations, pauses)
-            ),
-            crossActorCommandOverlaps = CrossActorOverlaps(projection, commands)
-        };
+        return new TraceDerivedInterpretation(
+            "derivedInterpretation",
+            projection.Commands.Select(pair => new TraceCommandSpan(
+                pair.StartIndex,
+                pair.EndIndex,
+                pair.DurationMilliseconds,
+                pair.Ambiguous,
+                pair.ClockInvalid,
+                projection.Events[pair.StartIndex].Event.Sensitive || projection.Events[pair.EndIndex].Event.Sensitive
+            )).ToArray(),
+            projection.UnmatchedCommandStarts.ToArray(),
+            projection.UnmatchedCommandEnds.ToArray(),
+            RepeatedCommands(projection).ToArray(),
+            projection.Operations.Select(pair => new TraceCommandSpan(pair.StartIndex, pair.EndIndex, pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid)).ToArray(),
+            projection.UnmatchedOperationStarts.ToArray(),
+            projection.UnmatchedOperationEnds.ToArray(),
+            projection.Pauses.Select(pair => new TraceCommandSpan(pair.StartIndex, pair.EndIndex, pair.DurationMilliseconds, pair.Ambiguous, pair.ClockInvalid)).ToArray(),
+            projection.UnmatchedPauses.ToArray(),
+            projection.UnmatchedResumes.ToArray(),
+            ActorCoverage(projection, commands, operations, pauses),
+            TraceIntervals.Union(TraceIntervals.WithActorPauses(commands, pauses)),
+            TraceIntervals.Union(TraceIntervals.WithActorPauses(operations, pauses)),
+            CrossActorOverlaps(projection, commands).ToArray()
+        );
     }
 
-    private static object ActorCoverage(
+    private static TraceActorCoverage[] ActorCoverage(
         EventProjection projection,
         IReadOnlyList<Interval> commands,
         IReadOnlyList<Interval> operations,
@@ -406,24 +387,23 @@ internal sealed class TraceService
         actor => actor,
         StringComparer.Ordinal
     ).Select(
-        actor => new
-        {
-            actor = actor ?? "(unspecified)",
-            commandCoverageMilliseconds = TraceIntervals.Union(
+        actor => new TraceActorCoverage(
+            actor ?? "(unspecified)",
+            TraceIntervals.Union(
                 TraceIntervals.WithActorPauses(commands.Where(interval => interval.Actor == actor), pauses)
             ),
-            operationCoverageMilliseconds = TraceIntervals.Union(
+            TraceIntervals.Union(
                 TraceIntervals.WithActorPauses(operations.Where(interval => interval.Actor == actor), pauses)
             ),
-            pausedMilliseconds = TraceIntervals.Union(
+            TraceIntervals.Union(
                 TraceIntervals.PausesFor(pauses, actor).Select(interval => interval with { Pauses = [] })
             )
-        }
+        )
     ).ToArray();
 
-    private static IReadOnlyList<object> CrossActorOverlaps(EventProjection projection, IReadOnlyList<Interval> commands)
+    private static IReadOnlyList<TraceCrossActorOverlap> CrossActorOverlaps(EventProjection projection, IReadOnlyList<Interval> commands)
     {
-        List<object> overlaps = new();
+        List<TraceCrossActorOverlap> overlaps = new();
 
         for (int i = 0; i < commands.Count; i++)
         {
@@ -439,17 +419,16 @@ internal sealed class TraceService
                 }
 
                 overlaps.Add(
-                    new
-                    {
-                        firstStartIndex = left.StartIndex,
-                        secondStartIndex = right.StartIndex,
-                        firstActor = left.Actor,
-                        secondActor = right.Actor,
-                        overlapMilliseconds = (Math.Min(left.End.UtcTicks, right.End.UtcTicks) - Math.Max(
+                    new TraceCrossActorOverlap(
+                        left.StartIndex,
+                        right.StartIndex,
+                        left.Actor,
+                        right.Actor,
+                        (Math.Min(left.End.UtcTicks, right.End.UtcTicks) - Math.Max(
                             left.Start.UtcTicks,
                             right.Start.UtcTicks
                         )) / TimeSpan.TicksPerMillisecond
-                    }
+                    )
                 );
             }
         }
@@ -493,13 +472,6 @@ internal sealed class TraceService
             )
             .ToArray();
 
-    private sealed record RepeatedCommand(
-        string Identity,
-        int Count,
-        double DurationMilliseconds,
-        string? Actor,
-        string? Label
-    );
 }
 
 internal sealed class TokenAppendDeferredException(Exception? inner = null) : Exception(

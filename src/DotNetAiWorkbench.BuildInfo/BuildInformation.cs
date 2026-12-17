@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace DotNetAiWorkbench.BuildInfo;
 
@@ -35,19 +36,15 @@ internal static class BuildInformation
     internal static string? DeploymentId(Assembly assembly) => Metadata(assembly, DeploymentIdKey);
 
     /// <summary>The JSON build-info document (indented, camelCase, no other stdout) for one product.</summary>
-    internal static string Json(string tool, Assembly assembly)
+    internal static string Json(string tool, Assembly assembly, bool nativeAot = false)
     {
         string? deploymentId = DeploymentId(assembly);
         string? sourceRevision = SourceRevision(assembly);
         bool verified = deploymentId is not null && sourceRevision is not null && Metadata(assembly, SourceStateKey) == "clean";
-        return JsonSerializer.Serialize(new
-        {
-            tool,
-            version = Version(assembly),
-            sourceRevision,
-            deploymentId,
-            sourceState = verified ? "clean" : "unknown",
-        }, new JsonSerializerOptions { WriteIndented = true });
+        return JsonSerializer.Serialize(
+            new BuildInfoDocument(tool, Version(assembly), sourceRevision, deploymentId, verified ? "clean" : "unknown", nativeAot),
+            BuildInfoJsonContext.Default.BuildInfoDocument
+        );
     }
 
     private static string? Metadata(Assembly assembly, string key)
@@ -56,3 +53,19 @@ internal static class BuildInformation
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 }
+
+internal sealed record BuildInfoDocument(
+    string Tool,
+    string Version,
+    string? SourceRevision,
+    string? DeploymentId,
+    string SourceState,
+    bool NativeAot
+);
+
+[System.Text.Json.Serialization.JsonSourceGenerationOptions(
+    PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true
+)]
+[System.Text.Json.Serialization.JsonSerializable(typeof(BuildInfoDocument))]
+internal partial class BuildInfoJsonContext : JsonSerializerContext { }

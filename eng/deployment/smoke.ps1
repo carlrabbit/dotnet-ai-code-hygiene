@@ -1,13 +1,13 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Bounded disposable smoke for the direct installation of the two active products (M0049 A3).
+Bounded disposable smoke for the managed Autoformat and native AgentTrace direct installation (M0054).
 
 .DESCRIPTION
 Runs against this checkout's clean committed source with an owned temporary base that holds a consumer directory whose path contains
-spaces, a settings file and an installation root. PATH and the environment are process-local. Exactly one real publish of each product
-happens per channel (default, then development). Replacement, restoration, staging and refusal behavior are proven with cheap copies of
-already verified output and a fault seam, never with extra builds. No Hygiene or launcher file, channel pointer or manifest is used.
+spaces, a settings file and an installation root. PATH and the environment are process-local. One real publish per product creates the
+default output; the verified files are copied to dev so channel isolation and replacement are checked without a second AOT publish.
+Replacement, restoration, staging and refusal behavior use cheap copies and a fault seam. No Hygiene or launcher file, channel pointer or manifest is used.
 #>
 [CmdletBinding()]
 param([switch] $KeepTemporaryRoot, [switch] $Help)
@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 
 if ($Help) {
     Write-Output 'Usage: pwsh -NoProfile -File eng/deployment/smoke.ps1 [-KeepTemporaryRoot]'
-    Write-Output 'Bounded disposable smoke: setup, one real publish per channel, PATH and build identity, stale environment selectors,'
+    Write-Output 'Bounded disposable smoke: setup, one real publish, verified Native AOT shape, copied dev isolation, build identity,'
     Write-Output 'dev isolation, same-channel replacement, failed staging and replacement, refusals, status and PATH shadowing.'
     return
 }
@@ -52,6 +52,23 @@ function Invoke-Pwsh {
     Invoke-WorkbenchProcess -FilePath $pwshPath -Arguments (@('-NoProfile', '-File') + $Arguments)
 }
 
+function Invoke-WorkbenchHook {
+    param([Parameter(Mandatory)][string] $Apphost, [Parameter(Mandatory)][string] $SettingsPath, [Parameter(Mandatory)][string] $Payload)
+    $start = [Diagnostics.ProcessStartInfo]::new($Apphost)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('ingest', 'codex', '--settings', $SettingsPath)) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    $process.StandardInput.WriteLine($Payload)
+    $process.StandardInput.Close()
+    if (-not $process.WaitForExit(30000)) { $process.Kill($true); throw 'Native AgentTrace hook smoke timed out.' }
+    [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $stdout.Result; Stderr = $stderr.Result }
+}
+
 try {
     $source = Get-WorkbenchSourceIdentity -SourceRoot $sourceRoot
     New-Item -ItemType Directory -Path $consumer -Force | Out-Null
@@ -79,14 +96,92 @@ try {
     $timings['default publish'] = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     Assert-Smoke ($deployDefault.ExitCode -eq 0 -and $deployDefault.Stdout -match 'Channel: default') 'default deploy succeeds from the saved setup'
     $defaultFiles = @(Get-ChildItem -LiteralPath $defaultDirectory -File | ForEach-Object Name)
-    $expectedDefault = @('dotnet-autoformat.exe', 'agenttrace.exe', 'DotNetAiWorkbench.Autoformat.Cli.dll', 'DotNetAiWorkbench.AgentTrace.Cli.dll')
+    $expectedDefault = @('dotnet-autoformat.exe', 'agenttrace.exe', 'DotNetAiWorkbench.Autoformat.Cli.dll')
     $missingDefault = @($expectedDefault | Where-Object { $_ -notin $defaultFiles })
-    Assert-Smoke ($missingDefault.Count -eq 0) 'default holds both command apphosts and their managed assemblies'
+    Assert-Smoke ($missingDefault.Count -eq 0) 'default holds the managed Autoformat files and both command executables'
+    Assert-Smoke ((Test-WorkbenchNativePe -Path $defaultAgentTrace) -and @($defaultFiles | Where-Object { $_ -like 'DotNetAiWorkbench.AgentTrace.Cli.*' }).Count -eq 0) 'AgentTrace is a genuine Native AOT executable without managed sidecars'
     Assert-Smoke (@($defaultFiles | Where-Object { $_ -match 'Hygiene|Launcher|dotnet-hygiene' }).Count -eq 0) 'default holds no Hygiene or launcher files'
     Assert-Smoke (@(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -in 'active.json', 'dev.json', 'manifest.json', 'bin', 'deployments' }).Count -eq 0) 'no pointer, manifest or legacy state is created'
 
     $defaultIdentity = Get-WorkbenchBuildInfo -Apphost $defaultAgentTrace
     Assert-WorkbenchBuildInfo -Info $defaultIdentity -Key 'agenttrace' -DeploymentId $defaultIdentity.deploymentId -Sha $source.Head
+    Assert-Smoke ($defaultIdentity.nativeAot -eq $true) 'AgentTrace build-info identifies Native AOT'
+    $versionProbe = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('--version')
+    Assert-Smoke ($versionProbe.ExitCode -eq 0 -and $versionProbe.Stdout.Trim() -ceq $defaultIdentity.version) 'the native --version contract matches build-info'
+    $skillProbe = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('skill', 'show')
+    $skillBytesMatch = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($skillProbe.Stdout)) -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $sourceRoot 'src/DotNetAiWorkbench.AgentTrace.Cli/Skill/SKILL.md')))
+    Assert-Smoke ($skillProbe.ExitCode -eq 0 -and $skillBytesMatch) 'the native embedded AgentTrace skill matches the source bytes'
+
+    Write-Output '== Native AgentTrace configuration, hooks, storage and reports'
+    $traceRepo = Join-Path $consumer 'trace repo'
+    $observedRepo = Join-Path $consumer 'observed repo'
+    New-Item -ItemType Directory -Path (Join-Path $traceRepo '.git') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $observedRepo '.git') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $observedRepo '.gitignore'), ".agenttrace/`n")
+    $operatorSettings = Join-Path $base 'agenttrace-settings.json'
+    $traceDatabase = Join-Path $base 'agenttrace-smoke.db'
+    $repoConfig = @{ schemaVersion = 2; storage = @{ provider = 'sqlite'; identifier = 'smoke' }; capture = @{ commandCapture = 'full' } } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $traceRepo '.agenttrace.json'), $repoConfig)
+    $stored = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('config', 'storage', 'set', 'smoke', $traceDatabase, '--settings', $operatorSettings)
+    Assert-Smoke ($stored.ExitCode -eq 0) 'native config storage set creates a named SQLite location'
+    $shown = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('config', 'show', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($shown.ExitCode -eq 0 -and $shown.Stdout.Contains($traceDatabase, [StringComparison]::OrdinalIgnoreCase)) 'native config show resolves the named SQLite destination'
+    $listed = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('config', 'storage', 'list', '--settings', $operatorSettings)
+    Assert-Smoke ($listed.ExitCode -eq 0 -and $listed.Stdout.Contains('smoke:')) 'native config storage list reads the operator mapping'
+
+    $hookConfig = Join-Path $base 'claude-hooks.json'
+    foreach ($action in @('install', 'status', 'uninstall')) {
+        $hookResult = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('hooks', $action, 'claude', '--config', $hookConfig)
+        Assert-Smoke ($hookResult.ExitCode -eq 0) "native hooks $action works against disposable configuration"
+    }
+
+    $transcript = Join-Path $base 'codex-smoke.jsonl'
+    [IO.File]::WriteAllText($transcript, '')
+    $sessionId = 'codex-native-smoke'
+    $sessionKey = "codex:$sessionId"
+    $sessionStart = @{ session_id = $sessionId; cwd = $traceRepo; hook_event_name = 'SessionStart'; transcript_path = $transcript } | ConvertTo-Json -Compress
+    $hookResult = Invoke-WorkbenchHook -Apphost $defaultAgentTrace -SettingsPath $operatorSettings -Payload $sessionStart
+    Assert-Smoke ($hookResult.ExitCode -eq 0 -and $hookResult.Stdout -eq '' -and $hookResult.Stderr -eq '') 'native SessionStart binds the adopted repository silently'
+    $pre = @{ session_id = $sessionId; cwd = $traceRepo; hook_event_name = 'PreToolUse'; tool_name = 'Bash'; tool_use_id = 'smoke-call'; tool_input = @{ command = 'git status --short' } } | ConvertTo-Json -Depth 4 -Compress
+    $hookResult = Invoke-WorkbenchHook -Apphost $defaultAgentTrace -SettingsPath $operatorSettings -Payload $pre
+    Assert-Smoke ($hookResult.ExitCode -eq 0 -and $hookResult.Stdout -eq '') 'native pre-tool observation appends to the bound SQLite store'
+    $post = @{ session_id = $sessionId; cwd = $observedRepo; hook_event_name = 'PostToolUse'; tool_name = 'Bash'; tool_use_id = 'smoke-call'; tool_input = @{ command = 'git status --short' }; tool_response = @{ output = 'discarded output' } } | ConvertTo-Json -Depth 4 -Compress
+    $hookResult = Invoke-WorkbenchHook -Apphost $defaultAgentTrace -SettingsPath $operatorSettings -Payload $post
+    Assert-Smoke ($hookResult.ExitCode -eq 0 -and $hookResult.Stdout -eq '') 'a changed cwd stays on the session route'
+    $unknown = @{ session_id = 'unknown-smoke'; cwd = $observedRepo; hook_event_name = 'PreToolUse'; tool_name = 'Bash'; tool_use_id = 'unknown'; tool_input = @{ command = 'git status --short' } } | ConvertTo-Json -Depth 4 -Compress
+    $hookResult = Invoke-WorkbenchHook -Apphost $defaultAgentTrace -SettingsPath $operatorSettings -Payload $unknown
+    Assert-Smoke ($hookResult.ExitCode -eq 0 -and $hookResult.Stdout -eq '' -and $hookResult.Stderr -eq '' -and -not (Test-Path -LiteralPath (Join-Path $observedRepo '.agenttrace'))) 'an unknown session skips without an orphan store'
+    $usageRecord = @{ type = 'token_usage_record'; timestamp = '2026-12-14T08:00:00Z'; payload = @{ thread_id = $sessionId; session_id = $sessionId; turn_id = 'turn-1'; root_turn_id = 'turn-1'; response_id = 'smoke-response'; model = 'gpt-model'; usage = @{ input_tokens = 100; cached_input_tokens = 20; cache_write_input_tokens = 5; output_tokens = 10; reasoning_output_tokens = 2; total_tokens = 110 } } } | ConvertTo-Json -Depth 5 -Compress
+    [IO.File]::AppendAllText($transcript, $usageRecord + "`n")
+    $sessionEnd = @{ session_id = $sessionId; hook_event_name = 'SessionEnd'; transcript_path = $transcript } | ConvertTo-Json -Compress
+    $hookResult = Invoke-WorkbenchHook -Apphost $defaultAgentTrace -SettingsPath $operatorSettings -Payload $sessionEnd
+    Assert-Smoke ($hookResult.ExitCode -eq 0 -and $hookResult.Stdout -eq '') 'a terminal callback without cwd records lifecycle and eligible Codex usage'
+
+    $manual = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('command', 'start', '--session', 'manual-smoke', '--command', 'echo manual-capture', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($manual.ExitCode -eq 0) 'native manual recording uses the configured store and capture policy'
+    $sessions = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($sessions.ExitCode -eq 0 -and $sessions.Stdout.Contains($sessionKey)) 'native sessions reads the configured SQLite store'
+    $report = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('report', '--session', $sessionKey, '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($report.ExitCode -eq 0 -and $report.Stdout.Contains('cwdOutsideSessionRoot')) 'native JSON report includes cwd mismatch evidence'
+    $tokens = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('report', 'tokens', '--session', $sessionKey, '--source', 'codex', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($tokens.ExitCode -eq 0 -and $tokens.Stdout.Contains('100')) 'native token report reads the eligible synthetic Codex usage row'
+    $sql = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sql', 'SELECT cwd_outside_session_root FROM events WHERE type=''command-end''', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($sql.ExitCode -eq 0 -and $sql.Stdout.Contains('1')) 'native SQL returns numeric cwd mismatch metadata'
+    $sqlNull = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sql', 'SELECT cwd_outside_session_root FROM events WHERE type=''start''', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($sqlNull.ExitCode -eq 0 -and $sqlNull.Stdout.Contains('null')) 'native SQL preserves null for events without a cwd mismatch'
+    $jsonExport = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('export', '--session', $sessionKey, '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
+    $jsonlExport = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('export', '--session', $sessionKey, '--format', 'jsonl', '--repo', $traceRepo, '--settings', $operatorSettings)
+    Assert-Smoke ($jsonExport.ExitCode -eq 0 -and $jsonExport.Stdout.Contains('token-usage') -and $jsonlExport.ExitCode -eq 0 -and $jsonlExport.Stdout.Contains('recordType')) 'native JSON and JSONL export preserve events and derived rows'
+    $metricsPath = Join-Path $base 'agenttrace-metrics.jsonl'
+    $metrics = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--repo', $traceRepo, '--settings', $operatorSettings, '--metrics', $metricsPath)
+    Assert-Smoke ($metrics.ExitCode -eq 0 -and (Test-Path -LiteralPath $metricsPath)) 'native metrics writes an ordinary opt-in record'
+    $databaseHash = (Get-FileHash -LiteralPath $traceDatabase -Algorithm SHA256).Hash
+    $protected = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--repo', $traceRepo, '--settings', $operatorSettings, '--metrics', $traceDatabase)
+    Assert-Smoke ($protected.ExitCode -ne 0 -and (Get-FileHash -LiteralPath $traceDatabase -Algorithm SHA256).Hash -ceq $databaseHash) 'native metrics refuses the configured trace database without changing it'
+    $routesDirectory = $operatorSettings + '.routes'
+    $routesBefore = Get-Fingerprint -Directory $routesDirectory
+    $protectedRoutes = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--repo', $traceRepo, '--settings', $operatorSettings, '--metrics', $routesDirectory)
+    Assert-Smoke ($protectedRoutes.ExitCode -ne 0 -and (Get-Fingerprint -Directory $routesDirectory) -ceq $routesBefore) 'native metrics refuses routing state without changing it'
     Write-Output "Default build identity: deployment $($defaultIdentity.deploymentId), source $($defaultIdentity.sourceRevision), state $($defaultIdentity.sourceState)"
 
     Write-Output '== PATH resolution from a consumer directory (process-local PATH)'
@@ -116,15 +211,15 @@ try {
     }
     finally { $env:PATH = $originalPath }
 
-    Write-Output '== Development publish leaves the default directory byte-identical'
+    Write-Output '== Development channel receives the verified pair without another publish'
     $beforeDev = Get-Fingerprint -Directory $defaultDirectory
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    $deployDev = Invoke-Pwsh @((Join-Path $sourceRoot 'eng/deploy.ps1'), '-Dev', '-SettingsPath', $settings)
-    $timings['development publish'] = [math]::Round($watch.Elapsed.TotalSeconds, 1)
-    Assert-Smoke ($deployDev.ExitCode -eq 0 -and $deployDev.Stdout -match 'Channel: development') 'development deploy succeeds'
-    Assert-Smoke ((Get-Fingerprint -Directory $defaultDirectory) -ceq $beforeDev) 'development deploy leaves default bytes unchanged'
+    $devStaging = Join-Path $root '.staging-smoke-dev-copy'
+    Copy-Item -LiteralPath $defaultDirectory -Destination $devStaging -Recurse
+    [void](Assert-WorkbenchStagedChannel -Directory $devStaging -Products $products -DeploymentId $defaultIdentity.deploymentId -Sha $source.Head)
+    [void](Install-WorkbenchChannelDirectory -Root $root -DirectoryName 'dev' -Staging $devStaging)
+    Assert-Smoke ((Get-Fingerprint -Directory $defaultDirectory) -ceq $beforeDev) 'creating the dev copy leaves default bytes unchanged'
     $devIdentity = Get-WorkbenchBuildInfo -Apphost (Join-Path $devDirectory 'dotnet-autoformat.exe')
-    Assert-Smoke ($devIdentity.tool -ceq 'autoformat' -and $devIdentity.deploymentId -cne $defaultIdentity.deploymentId) 'the development apphost runs from its full path with its own deployment identity'
+    Assert-Smoke ($devIdentity.tool -ceq 'autoformat' -and $devIdentity.deploymentId -ceq $defaultIdentity.deploymentId) 'the verified Autoformat build identity is preserved in the isolated dev copy'
     Push-Location $consumer
     try {
         $devHelp = Invoke-WorkbenchProcess -FilePath (Join-Path $devDirectory 'agenttrace.exe') -Arguments @('--help')
@@ -177,6 +272,13 @@ try {
     Assert-Smoke ($failedStaging -match "lacks 'agenttrace.exe'") 'an incomplete staged directory fails verification before any replacement'
     Assert-Smoke ((Get-Fingerprint -Directory $defaultDirectory) -ceq $beforeDev) 'a failed staging verification leaves the default directory unchanged'
     Remove-Item -LiteralPath $incomplete -Recurse -Force
+
+    $managedShape = Join-Path $root '.managed-shape-smoke'
+    Copy-Item -LiteralPath $defaultDirectory -Destination $managedShape -Recurse
+    Set-Content -LiteralPath (Join-Path $managedShape 'DotNetAiWorkbench.AgentTrace.Cli.dll') -Value 'managed fallback shape' -Encoding utf8
+    Set-Content -LiteralPath (Join-Path $managedShape 'DotNetAiWorkbench.AgentTrace.Cli.runtimeconfig.json') -Value '{}' -Encoding utf8
+    Assert-Smoke ((Test-WorkbenchDirectInstall -Path $managedShape -Products $products) -and (Test-WorkbenchNativePe -Path (Join-Path $managedShape 'agenttrace.exe'))) 'replacement recognition accepts both the prior managed shape and the verified native shape'
+    Remove-Item -LiteralPath $managedShape -Recurse -Force
 
     New-Item -ItemType Directory -Path (Join-Path $otherRoot 'default') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $otherRoot 'default/notes.txt') -Value 'operator notes' -Encoding utf8
