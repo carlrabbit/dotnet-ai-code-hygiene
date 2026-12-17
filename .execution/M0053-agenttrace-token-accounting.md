@@ -3,7 +3,7 @@
 > Planner-seeded operational completeness inventory. The ready milestone is authoritative.
 
 **Milestone:** `docs/milestones/M0053-agenttrace-token-accounting.md`
-**Updated:** 2026-12-17 (C6 follow-up implementation complete)
+**Updated:** 2026-12-17 (final planner acceptance; owner authorized merge)
 
 ## Planned obligations
 
@@ -27,8 +27,8 @@
 | C3 (2026-12-14) | Corrected nullable Codex metrics, frozen-baseline straddling records and latest-effective capture quality. Reopened AC-03.1, AC-04, AC-05, AC-06 and VAL-01 during implementation; all are complete below. |
 | C4 (2026-12-14) | Preserved immutable baseline high-water marks across bounded reads and changed capture quality to aggregate one latest effective status per identity. AC-01, AC-04, AC-05, AC-06 and VAL-01 reopened during implementation; all are complete below. |
 | C5 (2026-12-16) | Reused durable bounded line skipping for oversized baseline continuations and aligned capture-quality owner/provenance with effective usage. Reopened AC-01, AC-04, AC-05, AC-06 and VAL-01; all are complete. |
-| C6 (2026-12-16) | Unified baseline batch finalization and moved quality owner/status/provenance/exclusion decisions to one private transient projection. Reopened AC-01, AC-04, AC-05, AC-06 and VAL-01; final suite remains after scoped Autoformat. |
-| C6 follow-up (2026-12-17) | Reused baseline pending-coverage criteria in normal ingestion, limited recovery to the effective owner stream, and added deterministic capture times for unattributed diagnostics. Reopened AC-01, AC-04, AC-05, AC-06 and VAL-01; all are complete. |
+| C6 (2026-12-16) | Unified baseline batch finalization and moved quality owner/status/provenance/exclusion decisions to one private transient projection. Reopened AC-01, AC-04, AC-05, AC-06 and VAL-01; C6 final suite passed 78/78 after scoped Autoformat. |
+| C7 (C6 follow-up, 2026-12-17) | Reused baseline pending-coverage criteria in normal ingestion, limited recovery to the effective owner stream, and added deterministic capture times for unattributed diagnostics. Reopened AC-01, AC-04, AC-05, AC-06 and VAL-01; all are complete. |
 
 ## Implementation progress / resume context
 
@@ -81,3 +81,7 @@
 ## Completion accounting
 
 Keep all IDs and dispositions. Before COMPLETE, effective obligations must match the ready milestone and all must be done; pending, reopened, in progress or blocked prevents COMPLETE. Only a planning amendment may supersede outcomes; preserve original rows and replacement IDs. Actual interruption preserves outstanding work. Use the milestone's separate focused validation for correctness. Record meaningful discoveries and actual blockers here; no one-test-per-obligation proof registry.
+
+## Final acceptance
+
+Reviewed implementation: `1ee5343cbd97c346753c2767fc3b1c73da18fc19` (PR #82). The C7 follow-up (recorded by the implementer as C6 follow-up) resolves all three remaining findings: shared pending-coverage criteria for baseline and normal ingestion, authoritative-stream recovery, and time-window visibility of unattributed diagnostics. Planner independently reviewed changed production code and focused regression assertions; implementer reported 22/22 focused tests and 80/80 final AgentTrace tests (zero failures/skips, 49.5 s script duration) after scoped Autoformat. Earlier bounded native-runtime and performance evidence is accepted at its original scope without repetition. No independent Windows test execution. All eight effective obligations are accepted; AC-03 remains superseded by AC-03.1. Owner authorized closure and merge. Known limits remain: late provider flushes require a later eligible callback, unresolved native ownership is withheld from consumption, and installed-hook qualification is deferred to operator/release work. No publication or deployment authorized.
