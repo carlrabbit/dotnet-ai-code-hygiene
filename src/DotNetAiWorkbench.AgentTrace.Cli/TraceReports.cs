@@ -413,7 +413,7 @@ internal static class TraceReports
             database.Query(
                 "capture_quality",
                 "WITH effective AS (SELECT d.provider,d.provider_version,d.agenttrace_version,d.session,d.actor,d.source_time_utc,d.capture_time_utc," +
-                    "CASE WHEN d.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=d.provider AND p.usage_identity=d.usage_identity AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE d.capture_status END effective_status," +
+                "CASE WHEN d.capture_status='complete' AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=d.provider AND p.usage_identity=d.usage_identity AND p.session=d.session AND p.actor IS d.actor AND p.capture_status IN ('partial','failed')) THEN 'recovered' ELSE d.capture_status END effective_status," +
                     "d.provider || ':' || d.usage_identity quality_identity FROM effective_token_decisions d), " +
                     "raw AS (SELECT t.provider,t.provider_version,t.agenttrace_version,t.session,t.actor,t.source_time_utc,t.capture_time_utc," +
                     "CASE WHEN t.capture_status='complete' AND ((t.capture_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.capture_identity=t.capture_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id)) OR (t.usage_identity IS NOT NULL AND EXISTS (SELECT 1 FROM token_captures p WHERE p.provider=t.provider AND p.usage_identity=t.usage_identity AND p.capture_status IN ('partial','failed') AND p.event_id<t.event_id))) THEN 'recovered' " +

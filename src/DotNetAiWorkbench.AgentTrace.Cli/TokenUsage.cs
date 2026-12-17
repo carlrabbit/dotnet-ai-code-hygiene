@@ -298,11 +298,7 @@ internal static class TokenUsageCollector
                             );
                         }
 
-                        bool unreadObservedUsage = observedEnd > next.Offset;
-
-                        if (unreadObservedUsage
-                            || partialTail
-                            || skipIncomplete)
+                        if (HasPendingCoverage(observedEnd, next.Offset, partialTail, skipIncomplete))
                         {
                             RecordCapture(
                                 source,
@@ -547,6 +543,10 @@ internal static class TokenUsageCollector
 
                 if (read.SkippedOversizedLine)
                 {
+                    long skippedRecordStart = cursor.SkippingOversizedLine
+                        ? cursor.OversizedLineStartOffset ?? read.SkipStartOffset
+                        : read.SkipStartOffset;
+
                     RecordCapture(
                         source,
                         session,
@@ -555,14 +555,14 @@ internal static class TokenUsageCollector
                         "oversized-transcript-record-skipped",
                         service,
                         next.Line,
-                        captureIdentity: "oversized:" + Hash(full + "\n" + read.SkipStartOffset)
+                        captureIdentity: "oversized:" + Hash(full + "\n" + skippedRecordStart)
                     );
 
                     next = next with
                     {
                         Offset = read.CompleteOffset,
                         SkippingOversizedLine = read.SkipIncomplete,
-                        OversizedLineStartOffset = read.SkipIncomplete ? read.SkipStartOffset : null
+                        OversizedLineStartOffset = read.SkipIncomplete ? skippedRecordStart : null
                     };
                 }
 
@@ -597,7 +597,7 @@ internal static class TokenUsageCollector
                     };
                 }
 
-                if (read.BacklogRemains)
+                if (HasPendingCoverage(read.ObservedEnd, next.Offset, read.PartialTail, read.SkipIncomplete))
                 {
                     string identity = "backlog:" + Hash(source + "\n" + session + "\n" + actor + "\n" + full);
 
@@ -1181,6 +1181,9 @@ internal static class TokenUsageCollector
                 : actor.StartsWith(session + ":", StringComparison.Ordinal)
                     ? actor[(session.Length + 1)..]
                     : null;
+
+    private static bool HasPendingCoverage(long observedEnd, long durableOffset, bool incompleteTail, bool skipIncomplete) =>
+        observedEnd > durableOffset || incompleteTail || skipIncomplete;
 
     private static (List<(string Text, long EndOffset)> Lines, long CompleteOffset, long Line, bool PartialTail,
         bool SkippedOversizedLine, bool SkipIncomplete, long SkipStartOffset, bool BacklogRemains, long ObservedEnd)

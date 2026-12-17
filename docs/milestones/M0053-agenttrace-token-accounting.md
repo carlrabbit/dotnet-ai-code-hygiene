@@ -1,7 +1,7 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** C6 implementation complete — awaiting review (2026-12-16)
+**State:** C6 accepted; follow-up defect repairs in progress (2026-12-17)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
 
@@ -200,3 +200,9 @@ C6 routes ordinary, oversized-skip and straddling baseline batches through one l
 Analytical reconciliation now emits a private transient effective-decision row for each Claude and Codex usage identity, including Claude identities withheld for unmapped origin, ambiguous actor streams or uncertain subagent lineage. Capture quality consumes this shared decision for owner, actor, timestamps, versions, status and exclusions; raw observations remain available for standalone diagnostics and matching-gap recovery but cannot assign excluded usage or replace authoritative NULL provenance. The decision projection is temporary and absent from the public SQL schema.
 
 In-process regressions verify the 80-record baseline's appended suffix before draining; the oversized straddling baseline's consumed `session_meta` version and pending suffix at the `SessionEnd` boundary; exactly one new response (9 input tokens), resolved stable coverage and replay; both Claude lexical replay orders with unknown authoritative versions/source time and capture-time fallback; and all-session-only partial quality for unmapped and multi-actor excluded identities. The retained C4 backlog/conflict exact-count and C5 known-owner tests remain covered. Focused TokenUsageTests passed 20/20; after scoped Autoformat from clean checkpoint `cedbc3f`, the final affected AgentTrace suite passed 78/78 with zero failures or skips. The inspected native Codex session report covered a 57:30:31.704 event window with 01:00:52.973 command/operation coverage and 56:29:38.730 unattributed gaps. Earlier runtime and performance evidence was reused; no new live investigation or performance run was made. Remaining known limits are unchanged: late provider flushes require a later eligible callback to become observable, ambiguous Claude ownership stays unassigned, and installed runtime hook registration qualification remains an operator/release step. Persistent runtime hook configuration was not changed.
+
+### C6 follow-up defect repairs (2026-12-17)
+
+The follow-up reuses the C6 pending-coverage predicate for normal ingestion, so unread suffixes, incomplete tails and unfinished oversized skips all retain the stable backlog identity until drained. Oversized continuation diagnostics preserve the original line start across callbacks. Capture recovery for reconciled usage now checks partial/failed history only in the effective owner session and actor, preventing copied incomplete replays from changing a complete owner request to recovered while preserving recovery in the authoritative stream. Excluded Claude identities retain the earliest deterministic observed capture time for all-session time-window diagnostics; ownership, source time and provider/AgentTrace provenance remain unknown.
+
+In-process regressions cover incomplete tails and unfinished oversized skips with exact quality totals before and after drain, original/copy/owner-stream recovery counts, and time-window visibility of unattributed identities. Focused and final validation results and remaining limitations are recorded in the execution ledger.

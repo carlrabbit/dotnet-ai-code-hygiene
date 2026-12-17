@@ -1014,11 +1014,12 @@ internal sealed class AnalyticalDatabase : IDisposable
                 );
 
             var observedStreams = group.Select(x => (x.Session, x.Item.Event.Actor)).Distinct().Count();
+            string diagnosticCaptureTime = CommandDisplay.Utc(group.Min(x => x.Item.Event.TimestampUtc));
 
             if (originId is null && observedStreams > 1)
             {
                 effectiveDecisions.Add(
-                    ["claude", group.Key, null, null, null, null, null, null, "partial", "ambiguous-native-origin"]
+                    ["claude", group.Key, null, null, null, diagnosticCaptureTime, null, null, "partial", "ambiguous-native-origin"]
                 );
 
                 continue;
@@ -1047,7 +1048,7 @@ internal sealed class AnalyticalDatabase : IDisposable
             {
                 // Native origin was present but cannot be mapped to an AgentTrace session.
                 effectiveDecisions.Add(
-                    ["claude", group.Key, null, null, null, null, null, null, "partial", "native-origin-unmapped"]
+                    ["claude", group.Key, null, null, null, diagnosticCaptureTime, null, null, "partial", "native-origin-unmapped"]
                 );
 
                 continue;
@@ -1088,7 +1089,7 @@ internal sealed class AnalyticalDatabase : IDisposable
                         null,
                         null,
                         null,
-                        null,
+                        diagnosticCaptureTime,
                         null,
                         null,
                         "partial",
