@@ -102,6 +102,9 @@ function Invoke-Sample {
             if ($Event -eq 'PostToolUse') { $payload.tool_response = @{ output = 'synthetic-result' } }
             if ($runtime -eq 'claude') { $payload.transcript_path = Join-Path $repo 'claude-transcript.jsonl' }
         }
+        if ($runtime -eq 'codex' -and $Event -in @('SessionStart', 'SessionEnd')) {
+            $payload.transcript_path = Join-Path $repo 'codex-transcript.jsonl'
+        }
         $payload | ConvertTo-Json -Depth 5 -Compress
     }
 
@@ -257,7 +260,7 @@ function Invoke-Sample {
             } elseif ($Scenario -eq 'unknown-session' -and $SchemaVersion -eq 2) {
                 if (Test-Path -LiteralPath (Join-Path $other '.agenttrace')) { throw 'Unknown session created an orphan store.' }
                 $routeHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("codex`n$unknownSession"))).ToLowerInvariant()
-                $routeFile = Join-Path (Join-Path $settings '.routes') ($routeHash + '.json')
+                $routeFile = Join-Path ($settings + '.routes') ($routeHash + '.json')
                 if (Test-Path -LiteralPath $routeFile) { throw 'Unknown session unexpectedly created a route.' }
                 $events = @()
             } elseif ($Scenario -eq 'unknown-session') {
