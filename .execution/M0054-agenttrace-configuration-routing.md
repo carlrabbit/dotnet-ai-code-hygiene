@@ -36,6 +36,6 @@ Preserve every obligation ID. Keep entries current through checkpoints and inter
 
 ## Completion evidence
 
-- All AC-01 through AC-10 and DOC-01 delivered. Implementation commits: `ed4bbb8`, `033a1be`, `169ec09` (pending push to PR #83 at ledger update).
+- All AC-01 through AC-10 and DOC-01 delivered. Commits `ed4bbb8`, `033a1be`, `169ec09`, and `e4a575a` are pushed to `origin/planning/M0054-agenttrace-configuration-routing` for PR #83.
 - Preflight, baseline-before-edits ordering, focused regressions, full AgentTrace validation, Native AOT deployment smoke and final published-process benchmarks are recorded above. `git diff --check` passes.
 - Remaining qualification: real Claude/Codex installed-hook trust, actual workstation cutover and operator schema-1 migration remain deliberately deferred. Benchmark caveats are recorded with the durable samples. No package publication, merge, actual workstation deployment, hook registration or operator database modification occurred.
