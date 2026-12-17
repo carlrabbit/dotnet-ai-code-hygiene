@@ -19,12 +19,23 @@ internal static class NativeHooks
     public const string Codex = "codex";
     public const int HookTimeoutSeconds = 5;
 
-    private static readonly string[] SharedEvents = ["SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PreCompact", "PostCompact"];
+    private static readonly string[] SharedEvents = [
+        "SessionStart",
+        "SessionEnd",
+        "SubagentStart",
+        "SubagentStop",
+        "Stop",
+        "PreToolUse",
+        "PostToolUse",
+        "PreCompact",
+        "PostCompact"
+    ];
 
     public static bool IsSupported(string source) => source is Claude or Codex;
 
     /// <summary>Events registered for a runtime. PostToolUseFailure is a documented Claude Code event only.</summary>
-    public static IReadOnlyList<string> Events(string source) => source == Claude ? [.. SharedEvents, "PostToolUseFailure"] : SharedEvents;
+    public static IReadOnlyList<string> Events(string source) =>
+        source == Claude ? [.. SharedEvents, "PostToolUseFailure"] : SharedEvents;
 
     public static string Command(string source) => "agenttrace ingest " + source;
 }
@@ -32,7 +43,13 @@ internal static class NativeHooks
 /// <summary>Turns one documented native hook payload into at most one normalized AgentTrace event.</summary>
 internal static class NativeHookRecorder
 {
-    private static readonly string[] IgnoredIdentities = [".agenttrace/", "/.agenttrace/", ".agenttrace/sessions/", "/.agenttrace/sessions/", "**/.agenttrace/"];
+    private static readonly string[] IgnoredIdentities = [
+        ".agenttrace/",
+        "/.agenttrace/",
+        ".agenttrace/sessions/",
+        "/.agenttrace/sessions/",
+        "**/.agenttrace/"
+    ];
 
     /// <summary>
     /// The one-line sanitized stderr form of a warning. Hooks never print to stdout, so this is the only non-empty output on success.
@@ -45,10 +62,15 @@ internal static class NativeHookRecorder
     /// operator-local policy for the payload's Git root; <paramref name="settingsPath"/> is null for the installed default.
     /// Quiet skips (unsupported event, no repository, unadopted repository) return Recorded = false.
     /// </summary>
-    public static HookIngestOutcome Ingest(string source, string payloadText, string? settingsPath = null)
+    public static HookIngestOutcome Ingest(
+        string source,
+        string payloadText,
+        string? settingsPath = null
+    )
     {
         JsonObject payload = ParsePayload(payloadText);
         string eventName = RequiredString(payload, "hook_event_name");
+
         if (!NativeHooks.Events(source).Contains(eventName, StringComparer.Ordinal))
         {
             return new HookIngestOutcome(false, null);
@@ -56,6 +78,7 @@ internal static class NativeHookRecorder
 
         string nativeSession = RequiredString(payload, "session_id");
         string cwd = RequiredString(payload, "cwd");
+
         if (!Path.IsPathFullyQualified(cwd))
         {
             throw new HookIngestException("payload field 'cwd' must be an absolute path.");
@@ -63,6 +86,7 @@ internal static class NativeHookRecorder
 
         string? agentId = OptionalString(payload, "agent_id");
         string? root = FindGitRoot(cwd);
+
         if (root is null || !IsAdopted(root))
         {
             return new HookIngestOutcome(false, null);
@@ -70,22 +94,76 @@ internal static class NativeHookRecorder
 
         string session = $"{source}:{nativeSession}";
         string actor = agentId is null ? session : $"{session}:{agentId}";
-        (CommandCaptureMode mode, string? warning) = CommandCapturePolicy.Effective(settingsPath ?? CommandCapturePolicy.DefaultPath(), root);
 
-        TraceEvent? item = Translate(source, eventName, payload, nativeSession, agentId, session, actor, mode == CommandCaptureMode.Full);
-        if (item is null)
+        (CommandCaptureMode mode, string? warning) = CommandCapturePolicy.Effective(
+            settingsPath ?? CommandCapturePolicy.DefaultPath(),
+            root
+        );
+
+        TraceEvent? item = Translate(
+            source,
+            eventName,
+            payload,
+            nativeSession,
+            agentId,
+            session,
+            actor,
+            mode == CommandCaptureMode.Full
+        );
+
+        bool usageBoundary = eventName is "SessionStart"
+            or "SubagentStart"
+            or "Stop"
+            or "SubagentStop"
+            or "PreCompact"
+            or "PostCompact"
+            or "SessionEnd";
+
+        if (item is null && !usageBoundary)
         {
             return new HookIngestOutcome(false, null);
         }
 
-        new TraceService(root).RecordHookEvent(item);
+        TraceService service = new(root);
+
+        if (item is not null)
+        {
+            service.RecordHookEvent(item);
+        }
+
+        try
+        {
+            TokenUsageCollector.Collect(source, eventName, payload, root, session, actor, service);
+        }
+        catch (Exception)
+        {
+        // Usage capture is opportunistic; the lifecycle/operation event above remains recorded and the host hook stays quiet.
+        }
+
         return new HookIngestOutcome(true, warning);
     }
 
-    private static TraceEvent? Translate(string source, string eventName, JsonObject payload, string nativeSession, string? agentId, string session, string actor, bool capture)
+    private static TraceEvent? Translate(
+        string source,
+        string eventName,
+        JsonObject payload,
+        string nativeSession,
+        string? agentId,
+        string session,
+        string actor,
+        bool capture
+    )
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        TraceEvent Base(string type) => new() { Session = session, Actor = actor, Type = type, TimestampUtc = now, Source = source };
+
+        TraceEvent Base(string type) => new()
+        {
+            Session = session,
+            Actor = actor,
+            Type = type,
+            TimestampUtc = now,
+            Source = source
+        };
 
         switch (eventName)
         {
@@ -95,10 +173,24 @@ internal static class NativeHookRecorder
             case "SessionEnd":
             case "SubagentStop":
                 return Base("stop");
+            case "Stop":
+                // Stop is a usage flush trigger; it is not a session lifecycle stop.
+                return null;
             case "PreCompact":
-                return Base("operation-start") with { Kind = "compaction", Name = "context", InvocationId = Scope(nativeSession, agentId) };
+                return Base("operation-start") with
+                {
+                    Kind = "compaction",
+                    Name = "context",
+                    InvocationId = Scope(nativeSession, agentId)
+                };
             case "PostCompact":
-                return Base("operation-end") with { Kind = "compaction", Name = "context", InvocationId = Scope(nativeSession, agentId), Status = "complete" };
+                return Base("operation-end") with
+                {
+                    Kind = "compaction",
+                    Name = "context",
+                    InvocationId = Scope(nativeSession, agentId),
+                    Status = "complete"
+                };
             case "PreToolUse":
             case "PostToolUse":
             case "PostToolUseFailure":
@@ -111,6 +203,7 @@ internal static class NativeHookRecorder
         string? toolUseId = OptionalString(payload, "tool_use_id");
         string? invocation = toolUseId is null ? null : Invocation(nativeSession, agentId, toolUseId);
         string? command = ShellCommand(source, toolName, payload["tool_input"] as JsonObject);
+
         if (command is not null && IsDirectAgentTraceInvocation(command))
         {
             // The agent's own bookkeeping through the CLI is not product work; every shell edge skips it before fingerprinting.
@@ -120,30 +213,66 @@ internal static class NativeHookRecorder
         if (eventName == "PreToolUse")
         {
             return command is null
-                ? Base("operation-start") with { Kind = OperationKind(toolName), Name = toolName, InvocationId = invocation }
-                : Base("command-start") with { InvocationId = invocation, CommandText = capture ? command : null, CommandFingerprint = CommandFingerprint.Compute(command), Sensitive = !capture };
+                ? Base("operation-start") with
+                {
+                    Kind = OperationKind(toolName),
+                    Name = toolName,
+                    InvocationId = invocation
+                }
+                : Base("command-start") with
+                {
+                    InvocationId = invocation,
+                    CommandText = capture
+                        ? command
+                        : null,
+                    CommandFingerprint = CommandFingerprint.Compute(command),
+                    Sensitive = !capture
+                };
         }
 
         // Claude PostToolUse reports observed completion; Codex PostToolUse reports that a result arrived. Failures carry an interrupt flag.
         string status = eventName == "PostToolUseFailure"
-            ? (IsTrue(payload, "is_interrupt") ? "interrupted" : "failed")
-            : (source == NativeHooks.Claude ? "complete" : "observed-result");
+            ? (IsTrue(payload, "is_interrupt")
+                ? "interrupted"
+                : "failed")
+            : (source == NativeHooks.Claude
+                ? "complete"
+                : "observed-result");
 
         return command is null
-            ? Base("operation-end") with { Kind = OperationKind(toolName), Name = toolName, InvocationId = invocation, Status = status }
-            : Base("command-end") with { InvocationId = invocation, CommandFingerprint = CommandFingerprint.Compute(command), Sensitive = !capture, Status = status };
+            ? Base("operation-end") with
+            {
+                Kind = OperationKind(toolName),
+                Name = toolName,
+                InvocationId = invocation,
+                Status = status
+            }
+            : Base("command-end") with
+            {
+                InvocationId = invocation,
+                CommandFingerprint = CommandFingerprint.Compute(command),
+                Sensitive = !capture,
+                Status = status
+            };
     }
 
     /// <summary>Shell text is taken only from a string tool_input.command of a shell tool; anything else is a generic tool operation.</summary>
-    private static string? ShellCommand(string source, string toolName, JsonObject? toolInput)
+    private static string? ShellCommand(
+        string source,
+        string toolName,
+        JsonObject? toolInput
+    )
     {
-        bool shell = toolName == "Bash" || (source == NativeHooks.Claude && toolName == "PowerShell");
+        bool shell = toolName == "Bash"
+            || (source == NativeHooks.Claude && toolName == "PowerShell");
+
         if (!shell || toolInput is null)
         {
             return null;
         }
 
         string? text = OptionalRaw(toolInput, "command");
+
         return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
@@ -155,6 +284,7 @@ internal static class NativeHookRecorder
     private static bool IsDirectAgentTraceInvocation(string command)
     {
         string text = command.Trim();
+
         if (text.StartsWith('&'))
         {
             if (text.Length < 2 || !char.IsWhiteSpace(text[1]))
@@ -165,16 +295,21 @@ internal static class NativeHookRecorder
             text = text[1..].TrimStart();
         }
 
-        if (text.Length == 0 || text.IndexOfAny([';', '&', '|', '<', '>', '`', '\n', '\r']) >= 0 || text.Contains("$(", StringComparison.Ordinal))
+        if (text.Length == 0
+            || text.IndexOfAny([';', '&', '|', '<', '>', '`', '\n', '\r']) >= 0
+            || text.Contains("$(", StringComparison.Ordinal))
         {
             return false;
         }
 
         string executable;
+
         if (text[0] is '"' or '\'')
         {
             int close = text.IndexOf(text[0], 1);
-            if (close < 0 || (close + 1 < text.Length && !char.IsWhiteSpace(text[close + 1])))
+
+            if (close < 0
+                || (close + 1 < text.Length && !char.IsWhiteSpace(text[close + 1])))
             {
                 return false;
             }
@@ -184,6 +319,7 @@ internal static class NativeHookRecorder
         else
         {
             int space = text.IndexOfAny([' ', '\t']);
+
             executable = space < 0 ? text : text[..space];
         }
 
@@ -192,22 +328,33 @@ internal static class NativeHookRecorder
 
     private static bool IsAgentTraceExecutable(string executable)
     {
-        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        StringComparison comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
         string name = executable.Split(['\\', '/']).Last();
         bool named = name.Equals("agenttrace", comparison) || name.Equals("agenttrace.exe", comparison);
-        return named && (executable == name || Path.IsPathFullyQualified(executable));
+
+        return named
+            && (executable == name || Path.IsPathFullyQualified(executable));
     }
 
     private static string OperationKind(string toolName) => toolName switch
     {
         "Read" => "file-read",
-        "Edit" or "Write" or "MultiEdit" => "file-edit",
+        "Edit"
+            or "Write"
+            or "MultiEdit" => "file-edit",
         "apply_patch" => "file-patch",
         _ when toolName.StartsWith("mcp__", StringComparison.Ordinal) => "mcp",
         _ => "tool"
     };
 
-    private static string Invocation(string nativeSession, string? agentId, string toolUseId)
+    private static string Invocation(
+        string nativeSession,
+        string? agentId,
+        string toolUseId
+    )
         => JsonSerializer.Serialize(new[] { nativeSession, agentId ?? "", toolUseId });
 
     private static string Scope(string nativeSession, string? agentId)
@@ -217,7 +364,9 @@ internal static class NativeHookRecorder
     {
         try
         {
-            return JsonNode.Parse(text) as JsonObject ?? throw new HookIngestException("payload must be one JSON object on stdin.");
+            return JsonNode.Parse(text) as JsonObject ?? throw new HookIngestException(
+                "payload must be one JSON object on stdin."
+            );
         }
         catch (JsonException)
         {
@@ -226,27 +375,41 @@ internal static class NativeHookRecorder
     }
 
     private static string RequiredString(JsonObject payload, string name)
-        => OptionalString(payload, name) ?? throw new HookIngestException($"payload field '{name}' is missing or is not a nonempty string.");
+        => OptionalString(payload, name) ?? throw new HookIngestException(
+            $"payload field '{name}' is missing or is not a nonempty string."
+        );
 
     private static string? OptionalString(JsonObject payload, string name)
     {
         string? text = OptionalRaw(payload, name);
+
         return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     private static string? OptionalRaw(JsonObject payload, string name)
-        => payload.TryGetPropertyValue(name, out JsonNode? node) && node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+        =>
+            payload.TryGetPropertyValue(name, out JsonNode? node)
+                && node is JsonValue value
+                && value.TryGetValue(out string? text)
+                ? text
+                : null;
 
     private static bool IsTrue(JsonObject payload, string name)
-        => payload.TryGetPropertyValue(name, out JsonNode? node) && node is JsonValue value && value.TryGetValue(out bool flag) && flag;
+        =>
+            payload.TryGetPropertyValue(name, out JsonNode? node)
+                && node is JsonValue value
+                && value.TryGetValue(out bool flag)
+                && flag;
 
     /// <summary>Nearest ancestor of the payload cwd holding a .git directory or worktree .git file; the recorder's own directory is never consulted.</summary>
     private static string? FindGitRoot(string cwd)
     {
         DirectoryInfo? directory = new(cwd);
+
         while (directory is not null)
         {
-            if (Directory.Exists(Path.Combine(directory.FullName, ".git")) || File.Exists(Path.Combine(directory.FullName, ".git")))
+            if (Directory.Exists(Path.Combine(directory.FullName, ".git"))
+                || File.Exists(Path.Combine(directory.FullName, ".git")))
             {
                 return directory.FullName;
             }
@@ -275,6 +438,8 @@ internal static class NativeHookRecorder
         }
 
         string ignore = Path.Combine(root, ".gitignore");
-        return File.Exists(ignore) && File.ReadLines(ignore).Any(line => IgnoredIdentities.Contains(line.Trim(), StringComparer.Ordinal));
+
+        return File.Exists(ignore)
+            && File.ReadLines(ignore).Any(line => IgnoredIdentities.Contains(line.Trim(), StringComparer.Ordinal));
     }
 }

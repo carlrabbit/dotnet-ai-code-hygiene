@@ -3,7 +3,7 @@
 > Planner-seeded operational inventory. The milestone is authoritative; this is not a test-to-obligation matrix.
 
 **Milestone:** docs/milestones/M0054-agenttrace-configuration-routing.md
-**Updated:** 2026-12-17 (combined planning)
+**Updated:** 2026-12-17 (ready planning; M0053 integrated)
 
 ## Planned obligations
 
@@ -23,7 +23,7 @@
 
 ## Implementation progress / resume context
 
-- Await accepted M0053 integration, planner reconciliation of the planning branch and existing Windows Native AOT toolchain preflight before implementation pickup. First implementation stage: capture comparable accepted-M0053 process baseline, then change routing/hot path and AOT/deployment together. No implementation, native publish or validation has begun.
+- M0053 accepted and integrated at main `04e0f657af4cad26526ddcbe5411b7cb1d4b3137` (PR #82); planning branch reconciled. Owner confirmed the existing Native AOT toolchain. Ready for implementation: first confirm the existing SDK/toolchain with the small disposable native publish/run preflight (4.4), then capture the comparable accepted-M0053 process baseline (4.1), before changing routing/hot path and AOT/deployment together. No implementation, native publish, benchmark or validation has begun.
 
 ## Completion accounting
 
