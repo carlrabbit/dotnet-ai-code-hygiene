@@ -1,7 +1,7 @@
 # Milestone — AgentTrace provider-native token accounting
 
 **ID:** M0053-agenttrace-token-accounting
-**State:** C6 accepted; follow-up defect repairs in progress (2026-12-17)
+**State:** C6 accepted; follow-up defect repairs complete — awaiting review (2026-12-17)
 **Type:** feature
 **Planning base:** main `480bf57766d6c0f154cffd7a10baca9c76bfd75b`; pinned Agentic Project Guides 1.3.0, base + cli-tool; AI-executed, established Windows 11 executor; ordinary independent PR review.
 
@@ -205,4 +205,4 @@ In-process regressions verify the 80-record baseline's appended suffix before dr
 
 The follow-up reuses the C6 pending-coverage predicate for normal ingestion, so unread suffixes, incomplete tails and unfinished oversized skips all retain the stable backlog identity until drained. Oversized continuation diagnostics preserve the original line start across callbacks. Capture recovery for reconciled usage now checks partial/failed history only in the effective owner session and actor, preventing copied incomplete replays from changing a complete owner request to recovered while preserving recovery in the authoritative stream. Excluded Claude identities retain the earliest deterministic observed capture time for all-session time-window diagnostics; ownership, source time and provider/AgentTrace provenance remain unknown.
 
-In-process regressions cover incomplete tails and unfinished oversized skips with exact quality totals before and after drain, original/copy/owner-stream recovery counts, and time-window visibility of unattributed identities. Focused and final validation results and remaining limitations are recorded in the execution ledger.
+In-process regressions cover incomplete tails and unfinished oversized skips with exact quality totals before and after drain, original/copy/owner-stream recovery counts, and time-window visibility of unattributed identities. Focused TokenUsageTests passed 22/22; after scoped Autoformat from clean checkpoint `f3d8c53`, the one final affected AgentTrace suite passed 80/80, zero failures or skips. The current native Codex report covered a 72:18:57.242 event window, with 01:05:37.362 observed command/operation coverage and 71:13:19.880 unattributed gaps. Historical runtime/performance evidence was reused. No persistent hook settings changed. Remaining limits are late provider flushes requiring a later eligible callback, unresolved Claude ownership remaining unassigned, and installed-hook qualification remaining an operator/release step.
