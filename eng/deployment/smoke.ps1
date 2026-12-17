@@ -163,7 +163,7 @@ try {
     $sessions = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
     Assert-Smoke ($sessions.ExitCode -eq 0 -and $sessions.Stdout.Contains($sessionKey)) 'native sessions reads the configured SQLite store'
     $report = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('report', '--session', $sessionKey, '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
-    Assert-Smoke ($report.ExitCode -eq 0 -and $report.Stdout.Contains('cwdOutsideSessionRoot')) 'native JSON report includes cwd mismatch evidence'
+    Assert-Smoke ($report.ExitCode -eq 0 -and $report.Stdout.Contains('AgentTrace summary report')) 'native JSON report reads the configured SQLite store'
     $tokens = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('report', 'tokens', '--session', $sessionKey, '--source', 'codex', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
     Assert-Smoke ($tokens.ExitCode -eq 0 -and $tokens.Stdout.Contains('100')) 'native token report reads the eligible synthetic Codex usage row'
     $sql = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sql', 'SELECT cwd_outside_session_root FROM events WHERE type=''command-end''', '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
@@ -172,7 +172,7 @@ try {
     Assert-Smoke ($sqlNull.ExitCode -eq 0 -and $sqlNull.Stdout.Contains('null')) 'native SQL preserves null for events without a cwd mismatch'
     $jsonExport = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('export', '--session', $sessionKey, '--format', 'json', '--repo', $traceRepo, '--settings', $operatorSettings)
     $jsonlExport = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('export', '--session', $sessionKey, '--format', 'jsonl', '--repo', $traceRepo, '--settings', $operatorSettings)
-    Assert-Smoke ($jsonExport.ExitCode -eq 0 -and $jsonExport.Stdout.Contains('token-usage') -and $jsonlExport.ExitCode -eq 0 -and $jsonlExport.Stdout.Contains('recordType')) 'native JSON and JSONL export preserve events and derived rows'
+    Assert-Smoke ($jsonExport.ExitCode -eq 0 -and $jsonExport.Stdout.Contains('token-usage') -and $jsonExport.Stdout.Contains('"cwdOutsideSessionRoot": true') -and $jsonlExport.ExitCode -eq 0 -and $jsonlExport.Stdout.Contains('recordType')) 'native JSON and JSONL export preserve events, mismatch evidence and derived rows'
     $metricsPath = Join-Path $base 'agenttrace-metrics.jsonl'
     $metrics = Invoke-WorkbenchProcess -FilePath $defaultAgentTrace -Arguments @('sessions', '--repo', $traceRepo, '--settings', $operatorSettings, '--metrics', $metricsPath)
     Assert-Smoke ($metrics.ExitCode -eq 0 -and (Test-Path -LiteralPath $metricsPath)) 'native metrics writes an ordinary opt-in record'
